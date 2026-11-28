@@ -1,5 +1,7 @@
 import { bridgeRequest } from "./bridgeClient";
 import { analyticsService } from "../analytics";
+import type { NormalizedExplainPlan } from "./query";
+import type { IndexHealthReport } from "./indexHealth";
 
 // ── Re-export the types that the frontend needs ───────────────────────────
 // (These mirror the bridge types but kept local to avoid importing from bridge)
@@ -74,6 +76,45 @@ export interface AIAnalysisResult {
 }
 
 export interface AIChartResult extends ChartRecommendation {
+  cached: boolean;
+  createdAt?: string;
+}
+
+export interface AIRecommendedIndex {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns: string[];
+  unique?: boolean;
+  reason: string;
+  ddlPreview: string;
+  estimatedImpact?: "high" | "medium" | "low";
+}
+
+export interface AIDropIndexCandidate {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns?: string[];
+  reason: string;
+}
+
+export interface AIPerformanceAnalysisInput {
+  dialect: string;
+  query: string;
+  plan: NormalizedExplainPlan;
+  indexHealth?: IndexHealthReport;
+  redactLiterals?: boolean;
+}
+
+export interface AIPerformanceResult {
+  summary: string;
+  estimatedImpact: "high" | "medium" | "low";
+  rewrittenQuery?: string;
+  recommendedIndexes: AIRecommendedIndex[];
+  dropCandidates: AIDropIndexCandidate[];
+  warnings: string[];
+  redacted: boolean;
   cached: boolean;
   createdAt?: string;
 }
@@ -304,6 +345,35 @@ class AIService {
       reasoning: data?.reasoning ?? "",
       cached: data?.cached ?? false,
       createdAt: data?.createdAt,
+    };
+  }
+
+  /**
+   * Analyze a query execution plan and optional index health report with AI Copilot.
+   */
+  async analyzePerformance(
+    settings: AISettings,
+    input: AIPerformanceAnalysisInput,
+    options?: { skipCache?: boolean; datasourceName?: string },
+  ): Promise<AIPerformanceResult> {
+    analyticsService.trackAiChatOpened();
+    const result = await bridgeRequest("ai.analyzePerformance", {
+      settings,
+      input,
+      skipCache: options?.skipCache,
+      datasourceName: options?.datasourceName,
+    });
+    const data = result?.data ?? {};
+    return {
+      summary: data.summary ?? "",
+      estimatedImpact: data.estimatedImpact ?? "medium",
+      rewrittenQuery: data.rewrittenQuery,
+      recommendedIndexes: Array.isArray(data.recommendedIndexes) ? data.recommendedIndexes : [],
+      dropCandidates: Array.isArray(data.dropCandidates) ? data.dropCandidates : [],
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+      redacted: Boolean(data.redacted),
+      cached: Boolean(data.cached),
+      createdAt: data.createdAt,
     };
   }
 

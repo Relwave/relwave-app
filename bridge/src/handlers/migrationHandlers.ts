@@ -16,7 +16,8 @@ import { gitServiceInstance } from "../services/gitService";
 import { normalizeSchemaFile } from "../services/schemaSnapshotNormalizer";
 import { diffSchemas } from "../services/schemaDiffEngine";
 import { introspectLiveCanonicalAST } from "../services/liveSchemaIntrospector";
-import { generateMigrationFromDiff } from "../services/migrationGenerator";
+import { generateMigrationFromDiff, generateIndexMigration } from "../services/migrationGenerator";
+import { normalizeDialect } from "../services/schemaSnapshotNormalizer";
 import type { CanonicalSchemaAST, SchemaDiffResult } from "../types/schemaDiff";
 
 class RpcInputError extends Error {
@@ -1060,6 +1061,119 @@ export class MigrationHandlers {
       });
     } catch (e: any) {
       this.sendMigrationError(id, e, "migration.generateFromDiff failed");
+    }
+  }
+
+  /**
+   * Scaffold a SQL (.sql) or MongoDB (.mql.json) migration for creating/dropping indexes,
+   * optionally persisting it to the project's migrations directory.
+   */
+  async handleScaffoldIndexMigration(params: any, id: number | string) {
+    try {
+      const {
+        projectId,
+        name,
+        save = false,
+        confirmDestructive = false,
+        concurrentIndexes = false,
+        createIndexes = [],
+        dropIndexes = [],
+      } = params || {};
+
+      if (!projectId) {
+        throw new RpcInputError("BAD_REQUEST", "Missing projectId");
+      }
+      if (
+        (!Array.isArray(createIndexes) || createIndexes.length === 0) &&
+        (!Array.isArray(dropIndexes) || dropIndexes.length === 0)
+      ) {
+        throw new RpcInputError(
+          "BAD_REQUEST",
+          "At least one createIndexes or dropIndexes entry is required.",
+        );
+      }
+
+      const project = await projectStoreInstance.getProject(projectId);
+      if (!project) {
+        throw new RpcInputError("NOT_FOUND", "Project not found");
+      }
+
+      let rawEngine = project.engine;
+      if (!rawEngine && project.databaseId) {
+        const { dbType } = await this.dbService.getDatabaseConnection(project.databaseId);
+        rawEngine = dbType;
+      }
+      if (!rawEngine) {
+        throw new RpcInputError(
+          "BAD_REQUEST",
+          "Project has no engine or databaseId to determine dialect",
+        );
+      }
+
+      const dialect = normalizeDialect(rawEngine);
+      const generated = generateIndexMigration({
+        dialect,
+        name,
+        concurrentIndexes,
+        createIndexes,
+        dropIndexes,
+      });
+
+      if (!save) {
+        return this.rpc.sendResponse(id, {
+          ok: true,
+          data: {
+            version: generated.version,
+            filename: generated.filename,
+            format: generated.format,
+            content: generated.content,
+            upSql: generated.upSql,
+            downSql: generated.downSql,
+            manifest: generated.manifest,
+            warnings: generated.warnings,
+            hasDestructive: generated.hasDestructive,
+          },
+        });
+      }
+
+      if (generated.hasDestructive && !confirmDestructive) {
+        return this.rpc.sendError(id, {
+          code: "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+          message:
+            "Generated index migration contains destructive operations. Pass confirmDestructive: true to save.",
+        });
+      }
+
+      const migrationsDir =
+        dialect === "mongodb"
+          ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
+          : await projectStoreInstance.resolveMigrationsDir(project.databaseId || projectId);
+
+      const filepath = path.join(migrationsDir, generated.filename);
+      validateSafeFilePath(filepath, migrationsDir);
+
+      if (!fs.existsSync(migrationsDir)) {
+        fs.mkdirSync(migrationsDir, { recursive: true });
+      }
+      fs.writeFileSync(filepath, generated.content, "utf8");
+
+      return this.rpc.sendResponse(id, {
+        ok: true,
+        data: {
+          version: generated.version,
+          filename: generated.filename,
+          filepath,
+          format: generated.format,
+          content: generated.content,
+          upSql: generated.upSql,
+          downSql: generated.downSql,
+          manifest: generated.manifest,
+          warnings: generated.warnings,
+          hasDestructive: generated.hasDestructive,
+        },
+      });
+    } catch (e: any) {
+      this.sendMigrationError(id, e, "migration.scaffoldIndexMigration failed");
     }
   }
 }

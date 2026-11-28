@@ -993,3 +993,196 @@ export function generateMigrationFromDiff(
 
   return generateSqlMigration(diff, sourceAst, targetAst, dialect, version, slug, options);
 }
+
+export interface IndexMigrationCreateItem {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns: string[];
+  unique?: boolean;
+}
+
+export interface IndexMigrationDropItem {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns?: string[];
+}
+
+export interface GenerateIndexMigrationOptions {
+  dialect: CanonicalDialect;
+  name?: string;
+  version?: string;
+  concurrentIndexes?: boolean;
+  createIndexes?: IndexMigrationCreateItem[];
+  dropIndexes?: IndexMigrationDropItem[];
+}
+
+function toMongoKeySpec(columns: string[]): Record<string, 1> {
+  const key: Record<string, 1> = {};
+  for (const col of columns) {
+    if (col) key[col] = 1;
+  }
+  return key;
+}
+
+/**
+ * Generate a reversible SQL (`.sql`) or MongoDB (`.mql.json`) migration for
+ * creating and/or dropping indexes recommended by the AI Performance Copilot.
+ */
+export function generateIndexMigration(
+  options: GenerateIndexMigrationOptions,
+): GeneratedMigrationResult {
+  const { dialect, concurrentIndexes = false } = options;
+  const createIndexes = options.createIndexes ?? [];
+  const dropIndexes = options.dropIndexes ?? [];
+  const version = options.version || generateMigrationVersion();
+  const slug = slugifyMigrationName(options.name || "index_copilot");
+  const warnings: string[] = [];
+  const hasDestructive = dropIndexes.length > 0;
+
+  if (dialect === "mongodb") {
+    const up: MongoMigrationStep[] = [];
+    const down: MongoMigrationStep[] = [];
+    let allowIrreversible = false;
+
+    for (const idx of createIndexes) {
+      up.push({
+        type: "createIndex",
+        collection: idx.tableOrCollection,
+        key: toMongoKeySpec(idx.columns),
+        options: {
+          name: idx.indexName,
+          ...(idx.unique !== undefined ? { unique: idx.unique } : {}),
+        },
+      });
+      down.push({
+        type: "dropIndex",
+        collection: idx.tableOrCollection,
+        indexName: idx.indexName,
+      });
+    }
+
+    for (const idx of dropIndexes) {
+      warnings.push(`Dropping index '${idx.indexName}' on collection '${idx.tableOrCollection}'`);
+      up.push({
+        type: "dropIndex",
+        collection: idx.tableOrCollection,
+        indexName: idx.indexName,
+      });
+      if (idx.columns && idx.columns.length > 0) {
+        down.push({
+          type: "createIndex",
+          collection: idx.tableOrCollection,
+          key: toMongoKeySpec(idx.columns),
+          options: { name: idx.indexName },
+        });
+      } else {
+        allowIrreversible = true;
+        warnings.push(
+          `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' cannot recreate it without column definitions.`,
+        );
+      }
+    }
+
+    const manifest: MongoMigrationManifest = {
+      version,
+      id: `${version}_${slug}`,
+      name: slug,
+      description: "Generated from AI Performance & Index Copilot",
+      ...(allowIrreversible ? { allowIrreversible: true } : {}),
+      up,
+      down: [...down].reverse(),
+    };
+
+    const filename = `${version}_${slug}.mql.json`;
+    const content = JSON.stringify(manifest, null, 2);
+
+    return {
+      format: "mql",
+      filename,
+      version,
+      content,
+      manifest,
+      warnings,
+      hasDestructive,
+    };
+  }
+
+  const upStmts: string[] = [];
+  const downStmts: string[] = [];
+
+  for (const idx of createIndexes) {
+    upStmts.push(
+      buildCreateIndexSql(
+        idx.schema,
+        idx.tableOrCollection,
+        {
+          name: idx.indexName,
+          columns: idx.columns,
+          unique: Boolean(idx.unique),
+        },
+        dialect,
+        concurrentIndexes,
+      ),
+    );
+    downStmts.push(
+      buildDropIndexSql(
+        idx.schema,
+        idx.tableOrCollection,
+        idx.indexName,
+        dialect,
+        concurrentIndexes,
+      ),
+    );
+  }
+
+  for (const idx of dropIndexes) {
+    warnings.push(`Dropping index '${idx.indexName}' on '${idx.tableOrCollection}'`);
+    upStmts.push(
+      buildDropIndexSql(
+        idx.schema,
+        idx.tableOrCollection,
+        idx.indexName,
+        dialect,
+        concurrentIndexes,
+      ),
+    );
+    if (idx.columns && idx.columns.length > 0) {
+      downStmts.push(
+        buildCreateIndexSql(
+          idx.schema,
+          idx.tableOrCollection,
+          {
+            name: idx.indexName,
+            columns: idx.columns,
+            unique: false,
+          },
+          dialect,
+          concurrentIndexes,
+        ),
+      );
+    } else {
+      downStmts.push(
+        `-- Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} without column definitions`,
+      );
+    }
+  }
+
+  const filename = `${version}_${slug}.sql`;
+  const upSql = upStmts.length > 0 ? upStmts.join("\n\n") : "-- No index changes";
+  const downSql =
+    downStmts.length > 0 ? [...downStmts].reverse().join("\n\n") : "-- No rollback statements";
+  const content = `-- ${filename}\n\n-- +up\n${upSql}\n\n-- +down\n${downSql}\n`;
+
+  return {
+    format: "sql",
+    filename,
+    version,
+    content,
+    upSql,
+    downSql,
+    warnings,
+    hasDestructive,
+  };
+}

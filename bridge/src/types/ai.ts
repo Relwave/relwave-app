@@ -1,5 +1,7 @@
 // ── Shared types for the AI integration layer (moved from src/ai/ai.types.ts)
 
+import type { IndexHealthReport, NormalizedExplainPlan } from "./performance";
+
 export type AIProviderName = "anthropic" | "openai" | "gemini" | "groq" | "mistral" | "ollama";
 
 /**
@@ -94,3 +96,44 @@ export interface AIRecommendChartParams extends AIRequestBase {
 }
 
 export interface AITestConnectionParams extends AIRequestBase {}
+
+// ── Performance & Index Copilot types ────────────────────────────────────
+
+export type AIRecommendedIndex = {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns: string[];
+  unique?: boolean;
+  reason: string;
+  ddlPreview: string;
+};
+
+export type AIDropIndexCandidate = {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  reason: string;
+};
+
+export type AIPerformanceAnalysisInput = {
+  dialect: string;
+  query: string;
+  plan: NormalizedExplainPlan;
+  indexHealth?: IndexHealthReport;
+  redactLiterals?: boolean;
+};
+
+export type AIPerformanceResult = {
+  summary: string;
+  estimatedImpact: "high" | "medium" | "low";
+  rewrittenQuery?: string;
+  recommendedIndexes: AIRecommendedIndex[];
+  dropCandidates: AIDropIndexCandidate[];
+  warnings: string[];
+};
+
+export type AIAnalyzePerformanceParams = AIRequestBase & {
+  input: AIPerformanceAnalysisInput;
+  skipCache?: boolean;
+};

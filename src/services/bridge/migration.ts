@@ -47,6 +47,44 @@ export interface GeneratedMigrationResult {
   diff: SchemaDiffResult;
 }
 
+export interface ScaffoldIndexCreateSpec {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns: string[];
+  unique?: boolean;
+}
+
+export interface ScaffoldIndexDropSpec {
+  schema?: string;
+  tableOrCollection: string;
+  indexName: string;
+  columns?: string[];
+}
+
+export interface ScaffoldIndexMigrationParams {
+  projectId: string;
+  name?: string;
+  save?: boolean;
+  confirmDestructive?: boolean;
+  concurrentIndexes?: boolean;
+  createIndexes?: ScaffoldIndexCreateSpec[];
+  dropIndexes?: ScaffoldIndexDropSpec[];
+}
+
+export interface ScaffoldIndexMigrationResult {
+  version?: string;
+  filename: string;
+  filepath?: string;
+  format: "sql" | "mql";
+  content: string;
+  upSql?: string;
+  downSql?: string;
+  manifest?: unknown;
+  warnings: string[];
+  hasDestructive: boolean;
+}
+
 class MigrationService {
   /**
    * Generate CREATE TABLE migration file
@@ -203,6 +241,24 @@ class MigrationService {
     } catch (error: any) {
       console.error("Failed to generate migration from diff:", error);
       throw new Error(`Failed to generate migration from diff: ${error.message}`);
+    }
+  }
+
+  /**
+   * Preview or save an index creation/drop migration scaffold.
+   */
+  async scaffoldIndexMigration(
+    params: ScaffoldIndexMigrationParams,
+  ): Promise<ScaffoldIndexMigrationResult> {
+    try {
+      const result = await bridgeRequest("migration.scaffoldIndexMigration", params);
+      if (params.save && result?.data) {
+        analyticsService.trackMigrationCreated();
+      }
+      return result?.data;
+    } catch (error: any) {
+      console.error("Failed to scaffold index migration:", error);
+      throw new Error(`Failed to scaffold index migration: ${error.message}`);
     }
   }
 }

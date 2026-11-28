@@ -204,6 +204,9 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   rpcRegister(rpc, "migration.generateFromDiff", (p, id) =>
     migrationHandlers.handleGenerateFromDiff(p, id),
   );
+  rpcRegister(rpc, "migration.scaffoldIndexMigration", (p, id) =>
+    migrationHandlers.handleScaffoldIndexMigration(p, id),
+  );
 
   // ==========================================
   // STATISTICS HANDLERS
@@ -340,6 +343,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   rpcRegister(rpc, "ai.analyzeSchema", (p, id) => aiHandlers.handleAnalyzeSchema(p, id));
   rpcRegister(rpc, "ai.explainQuery", (p, id) => aiHandlers.handleExplainQuery(p, id));
   rpcRegister(rpc, "ai.recommendChart", (p, id) => aiHandlers.handleRecommendChart(p, id));
+  rpcRegister(rpc, "ai.analyzePerformance", (p, id) => aiHandlers.handleAnalyzePerformance(p, id));
   rpcRegister(rpc, "ai.naturalLanguageQuery", (p, id) =>
     aiHandlers.handleNaturalLanguageQuery(p, id),
   );

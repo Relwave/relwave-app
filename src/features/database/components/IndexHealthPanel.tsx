@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   AlertCircle,
   AlertTriangle,
@@ -10,13 +12,28 @@ import {
   Database,
   HardDrive,
   KeyRound,
+  Loader2,
   RefreshCw,
+  Save,
   Search,
+  ShieldAlert,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Table,
   TableBody,
@@ -29,7 +46,14 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import type { IndexHealthEntry, IndexHealthStatus } from "@/services/bridge/indexHealth";
-import { useIndexHealth } from "../hooks/useIndexHealth";
+import {
+  migrationService,
+  type ScaffoldIndexMigrationParams,
+  type ScaffoldIndexMigrationResult,
+} from "@/services/bridge/migration";
+import { indexHealthKeys, useIndexHealth } from "../hooks/useIndexHealth";
+import { useProjectByDatabaseId } from "@/features/project/hooks/useProjectQueries";
+import { useInvalidateCache } from "@/features/project/hooks/useDbQueries";
 
 export type IndexHealthFilter = "all" | IndexHealthStatus;
 export type IndexSortKey = "name" | "tableOrCollection" | "scans" | "sizeBytes" | "status";
@@ -81,8 +105,64 @@ export function formatIndexBytes(bytes?: number): string {
   return `${value.toFixed(1)} ${units[exponent]}`;
 }
 
+/**
+ * Computes a stable unique selection key for an index health entry.
+ */
+export function getIndexSelectionKey(
+  entry: Pick<IndexHealthEntry, "schema" | "tableOrCollection" | "name">,
+): string {
+  return `${entry.schema ?? ""}::${entry.tableOrCollection}::${entry.name}`;
+}
+
+/**
+ * Toggles an index selection key in a list of selected keys.
+ */
+export function toggleSelectedIndexKey(selected: string[], key: string): string[] {
+  if (selected.includes(key)) {
+    return selected.filter((k) => k !== key);
+  }
+  return [...selected, key];
+}
+
+/**
+ * Returns true if the index entry is eligible for drop migration scaffolding
+ * (must be `unused` or `duplicate` and not a primary key index).
+ */
+export function isDroppableIndexEntry(entry: IndexHealthEntry): boolean {
+  return (entry.status === "unused" || entry.status === "duplicate") && !entry.primary;
+}
+
+/**
+ * Builds the `migration.scaffoldIndexMigration` RPC payload for dropping selected indexes.
+ */
+export function buildScaffoldDropPayload(
+  projectId: string,
+  entries: IndexHealthEntry[],
+  options?: {
+    save?: boolean;
+    confirmDestructive?: boolean;
+    concurrentIndexes?: boolean;
+    name?: string;
+  },
+): ScaffoldIndexMigrationParams {
+  return {
+    projectId,
+    name: options?.name ?? `drop_${entries.length}_indexes`,
+    save: options?.save ?? false,
+    confirmDestructive: options?.confirmDestructive ?? false,
+    concurrentIndexes: options?.concurrentIndexes ?? false,
+    dropIndexes: entries.map((entry) => ({
+      schema: entry.schema,
+      tableOrCollection: entry.tableOrCollection,
+      indexName: entry.name,
+      columns: entry.columns,
+    })),
+  };
+}
+
 interface IndexHealthPanelProps {
   dbId: string;
+  projectId?: string;
   enabled?: boolean;
   tableOrCollection?: string;
 }
@@ -100,9 +180,15 @@ const FILTER_OPTIONS: Array<{ value: IndexHealthFilter; label: string }> = [
  */
 export function IndexHealthPanel({
   dbId,
+  projectId,
   enabled = true,
   tableOrCollection,
 }: IndexHealthPanelProps) {
+  const queryClient = useQueryClient();
+  const { invalidateDatabase } = useInvalidateCache();
+  const { data: resolvedProject } = useProjectByDatabaseId(projectId ? undefined : dbId);
+  const effectiveProjectId = projectId ?? resolvedProject?.id;
+
   const { data, isLoading, isFetching, error, refetch } = useIndexHealth(
     dbId,
     enabled,
@@ -113,6 +199,14 @@ export function IndexHealthPanel({
   const [searchTerm, setSearchTerm] = useState("");
   const [sortKey, setSortKey] = useState<IndexSortKey>("status");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+
+  const [dropDialogOpen, setDropDialogOpen] = useState(false);
+  const [dropPreview, setDropPreview] = useState<ScaffoldIndexMigrationResult | null>(null);
+  const [isPreviewingDrop, setIsPreviewingDrop] = useState(false);
+  const [isSavingDrop, setIsSavingDrop] = useState(false);
+  const [confirmDestructive, setConfirmDestructive] = useState(false);
+  const [dropError, setDropError] = useState<string | null>(null);
 
   const handleSort = (key: IndexSortKey) => {
     if (sortKey === key) {
@@ -164,6 +258,99 @@ export function IndexHealthPanel({
       return sortDir === "asc" ? cmp : -cmp;
     });
   }, [data?.indexes, statusFilter, searchTerm, sortKey, sortDir]);
+
+  const selectedEntries = useMemo(() => {
+    const entries = data?.indexes ?? [];
+    const selectedSet = new Set(selectedKeys);
+    return entries.filter(
+      (entry) => isDroppableIndexEntry(entry) && selectedSet.has(getIndexSelectionKey(entry)),
+    );
+  }, [data?.indexes, selectedKeys]);
+
+  const visibleDroppableKeys = useMemo(
+    () => filteredAndSorted.filter(isDroppableIndexEntry).map(getIndexSelectionKey),
+    [filteredAndSorted],
+  );
+
+  const allVisibleDroppableSelected =
+    visibleDroppableKeys.length > 0 &&
+    visibleDroppableKeys.every((key) => selectedKeys.includes(key));
+
+  const toggleAllVisibleDroppable = () => {
+    if (allVisibleDroppableSelected) {
+      const visibleSet = new Set(visibleDroppableKeys);
+      setSelectedKeys((prev) => prev.filter((k) => !visibleSet.has(k)));
+    } else {
+      setSelectedKeys((prev) => Array.from(new Set([...prev, ...visibleDroppableKeys])));
+    }
+  };
+
+  const handleOpenDropScaffold = useCallback(async () => {
+    if (selectedEntries.length === 0) return;
+    if (!effectiveProjectId) {
+      toast.error("No project linked", {
+        description: "Link this database to a project to scaffold drop migrations.",
+      });
+      return;
+    }
+    setDropDialogOpen(true);
+    setConfirmDestructive(false);
+    setDropError(null);
+    setIsPreviewingDrop(true);
+    try {
+      const preview = await migrationService.scaffoldIndexMigration(
+        buildScaffoldDropPayload(effectiveProjectId, selectedEntries, {
+          save: false,
+          confirmDestructive: false,
+        }),
+      );
+      setDropPreview(preview);
+    } catch (err: any) {
+      setDropPreview(null);
+      setDropError(err?.message ?? "Failed to preview drop migration");
+    } finally {
+      setIsPreviewingDrop(false);
+    }
+  }, [effectiveProjectId, selectedEntries]);
+
+  const handleConfirmSaveDrop = useCallback(async () => {
+    if (!effectiveProjectId || selectedEntries.length === 0 || !confirmDestructive) return;
+    setIsSavingDrop(true);
+    setDropError(null);
+    try {
+      const saved = await migrationService.scaffoldIndexMigration(
+        buildScaffoldDropPayload(effectiveProjectId, selectedEntries, {
+          save: true,
+          confirmDestructive: true,
+        }),
+      );
+      await invalidateDatabase(dbId);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] }),
+        queryClient.invalidateQueries({
+          queryKey: indexHealthKeys.detail(dbId, tableOrCollection),
+        }),
+      ]);
+      toast.success("Drop migration saved", { description: saved.filename });
+      setSelectedKeys([]);
+      setDropDialogOpen(false);
+      setDropPreview(null);
+    } catch (err: any) {
+      const msg = err?.message ?? "Failed to save drop migration";
+      setDropError(msg);
+      toast.error("Failed to save drop migration", { description: msg });
+    } finally {
+      setIsSavingDrop(false);
+    }
+  }, [
+    effectiveProjectId,
+    selectedEntries,
+    confirmDestructive,
+    invalidateDatabase,
+    dbId,
+    queryClient,
+    tableOrCollection,
+  ]);
 
   const renderSortIcon = (key: IndexSortKey) => {
     if (sortKey !== key) {
@@ -230,16 +417,36 @@ export function IndexHealthPanel({
             </span>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="h-7 text-xs gap-1.5"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            {selectedEntries.length > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={handleOpenDropScaffold}
+                disabled={!effectiveProjectId}
+                title={
+                  effectiveProjectId
+                    ? "Preview and scaffold a migration to drop selected unused/duplicate indexes"
+                    : "Link this database to a project to scaffold migrations"
+                }
+                className="h-7 text-xs gap-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Scaffold Drop Migration ({selectedEntries.length})
+              </Button>
+            )}
+
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="h-7 text-xs gap-1.5"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
+              Refresh
+            </Button>
+          </div>
         </div>
 
         {/* Summary Cards */}
@@ -332,6 +539,14 @@ export function IndexHealthPanel({
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/30 hover:bg-muted/30">
+                  <TableHead className="w-9">
+                    <Checkbox
+                      checked={allVisibleDroppableSelected}
+                      onCheckedChange={toggleAllVisibleDroppable}
+                      disabled={visibleDroppableKeys.length === 0}
+                      aria-label="Select all unused or duplicate indexes"
+                    />
+                  </TableHead>
                   <TableHead>
                     <button
                       type="button"
@@ -390,11 +605,23 @@ export function IndexHealthPanel({
                   const redundantTarget =
                     entry.redundantWith ??
                     duplicateMap.get(`${entry.tableOrCollection}:${entry.name}`);
+                  const selectionKey = getIndexSelectionKey(entry);
+                  const droppable = isDroppableIndexEntry(entry);
+                  const isSelected = selectedKeys.includes(selectionKey);
 
                   return (
-                    <TableRow
-                      key={`${entry.schema ?? ""}-${entry.tableOrCollection}-${entry.name}`}
-                    >
+                    <TableRow key={selectionKey} data-state={isSelected ? "selected" : undefined}>
+                      <TableCell>
+                        {droppable ? (
+                          <Checkbox
+                            checked={isSelected}
+                            onCheckedChange={() =>
+                              setSelectedKeys((prev) => toggleSelectedIndexKey(prev, selectionKey))
+                            }
+                            aria-label={`Select ${entry.name} for drop migration`}
+                          />
+                        ) : null}
+                      </TableCell>
                       <TableCell className="font-mono text-xs font-medium">
                         <div className="flex items-center gap-1.5">
                           <span>{entry.name}</span>
@@ -477,6 +704,128 @@ export function IndexHealthPanel({
           </div>
         )}
       </div>
+
+      {/* Drop Index Migration Preview & Destructive Confirmation Dialog */}
+      <Dialog
+        open={dropDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !isSavingDrop) {
+            setDropDialogOpen(false);
+            setDropPreview(null);
+            setDropError(null);
+            setConfirmDestructive(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base text-destructive">
+              <ShieldAlert className="h-4 w-4" />
+              Scaffold Drop Index Migration
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Review the generated migration to drop {selectedEntries.length}{" "}
+              {selectedEntries.length === 1 ? "index" : "indexes"}
+              {dropPreview?.filename ? ` (${dropPreview.filename})` : ""}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Destructive operation</p>
+                <p className="opacity-90 mt-0.5">
+                  Dropping indexes can degrade query performance if an index is still needed by
+                  infrequent workloads or reporting queries.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {selectedEntries.map((e) => (
+                <Badge
+                  key={getIndexSelectionKey(e)}
+                  variant="outline"
+                  className="text-[11px] font-mono"
+                >
+                  {e.schema ? `${e.schema}.${e.tableOrCollection}` : e.tableOrCollection}.{e.name}
+                </Badge>
+              ))}
+            </div>
+
+            {isPreviewingDrop ? (
+              <div className="flex items-center justify-center py-8 gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                Generating drop migration preview…
+              </div>
+            ) : dropError ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                {dropError}
+              </div>
+            ) : dropPreview ? (
+              <>
+                {dropPreview.warnings.length > 0 && (
+                  <div className="space-y-1">
+                    {dropPreview.warnings.map((w, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-2"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                        <span>{w}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <ScrollArea className="max-h-60 rounded-md border border-border/50 bg-muted/30">
+                  <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">
+                    {dropPreview.content}
+                  </pre>
+                </ScrollArea>
+              </>
+            ) : null}
+
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id="confirm-drop-indexes"
+                checked={confirmDestructive}
+                onCheckedChange={(checked) => setConfirmDestructive(Boolean(checked))}
+                disabled={isPreviewingDrop || isSavingDrop}
+              />
+              <Label htmlFor="confirm-drop-indexes" className="text-xs cursor-pointer">
+                I confirm dropping these selected indexes and want to save this migration.
+              </Label>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setDropDialogOpen(false)}
+              disabled={isSavingDrop}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleConfirmSaveDrop}
+              disabled={isPreviewingDrop || isSavingDrop || !dropPreview || !confirmDestructive}
+              className="gap-1.5"
+            >
+              {isSavingDrop ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              Save Drop Migration
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </TooltipProvider>
   );
 }
