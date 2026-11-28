@@ -60,6 +60,7 @@ export interface ScaffoldIndexDropSpec {
   tableOrCollection: string;
   indexName: string;
   columns?: string[];
+  unique?: boolean;
 }
 
 export interface ScaffoldIndexMigrationParams {
@@ -231,6 +232,7 @@ class MigrationService {
     acceptRenameIds?: string[];
     confirmDestructive?: boolean;
     concurrentIndexes?: boolean;
+    expectedContentHash?: string;
   }): Promise<GeneratedMigrationResult> {
     try {
       const result = await bridgeRequest("migration.generateFromDiff", params);

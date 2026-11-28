@@ -98,6 +98,21 @@ function scanSqlTokens(sql: string): {
       continue;
     }
 
+    // PostgreSQL dollar-quoted string literal: $$...$$ or $tag$...$tag$
+    if (ch === "$" && (i === 0 || !/[\p{L}\p{N}_$]$/u.test(sql.slice(Math.max(0, i - 2), i)))) {
+      const dollarMatch = sql.slice(i).match(/^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u);
+      if (dollarMatch) {
+        const delim = dollarMatch[0];
+        const closeIdx = sql.indexOf(delim, i + delim.length);
+        if (closeIdx !== -1) {
+          if (sawSemicolon) hasMultiStatement = true;
+          out.push(" '' ");
+          i = closeIdx + delim.length;
+          continue;
+        }
+      }
+    }
+
     // Double-quoted or backtick-quoted identifier
     if (ch === '"' || ch === "`") {
       if (sawSemicolon) hasMultiStatement = true;
@@ -390,7 +405,14 @@ export function normalizeMysqlExplain(
             ? tbl.rows
             : undefined;
     const rLoops = typeof tbl?.r_loops === "number" ? tbl.r_loops : 1;
-    const actualRows = typeof tbl?.r_rows === "number" ? tbl.r_rows * rLoops : undefined;
+    const rowsRead = typeof tbl?.r_rows === "number" ? tbl.r_rows * rLoops : undefined;
+    const rFiltered = typeof tbl?.r_filtered === "number" ? tbl.r_filtered : undefined;
+    const actualRows =
+      rowsRead !== undefined
+        ? rFiltered !== undefined
+          ? (rowsRead * rFiltered) / 100
+          : rowsRead
+        : undefined;
     const actualTimeMs = typeof tbl?.r_total_time_ms === "number" ? tbl.r_total_time_ms : undefined;
     const readCost =
       tbl?.cost_info?.read_cost !== undefined ? Number(tbl.cost_info.read_cost) : undefined;
@@ -430,7 +452,7 @@ export function normalizeMysqlExplain(
       });
     }
 
-    rowsExamined += actualRows ?? rows ?? 0;
+    rowsExamined += rowsRead ?? rows ?? 0;
 
     return {
       nodeType,
@@ -481,9 +503,11 @@ export function normalizeMysqlExplain(
           severity: "warning",
         });
       }
+      const orderedChild = mapBlock(block.ordering_operation);
       children.push({
         nodeType: "Sort (ordering_operation)",
-        children: [mapBlock(block.ordering_operation)],
+        ...(orderedChild.actualRows !== undefined ? { actualRows: orderedChild.actualRows } : {}),
+        children: [orderedChild],
       });
     }
 
@@ -528,9 +552,19 @@ export function normalizeMysqlExplain(
       return children[0];
     }
 
+    const terminalActualRows =
+      Array.isArray(block.nested_loop) &&
+      !block.table &&
+      !block.grouping_operation &&
+      !block.materialized_from_subquery &&
+      children.length > 0
+        ? children[children.length - 1]?.actualRows
+        : undefined;
+
     return {
       nodeType: "Query Block",
       cost: totalCost,
+      ...(terminalActualRows !== undefined ? { actualRows: terminalActualRows } : {}),
       children,
     };
   };
@@ -880,7 +914,7 @@ function parseIndentedTextPlan(text: string, bottlenecks: ExplainBottleneck[]): 
   return roots.length === 1 ? roots[0] : { nodeType: "Execution Plan", children: roots };
 }
 
-function normalizeDuckdbExplain(
+export function normalizeDuckdbExplain(
   rawPlan: unknown,
   query: string,
   analyzed: boolean,
@@ -896,30 +930,148 @@ function normalizeDuckdbExplain(
   if (jsonRow) {
     try {
       const parsed = JSON.parse(String(jsonRow.explain_value));
+      const rootRaw = Array.isArray(parsed) ? parsed[0] : parsed;
+
+      const isProfilerPayload = (node: any): boolean =>
+        Boolean(
+          node &&
+          typeof node === "object" &&
+          ("operator_name" in node ||
+            "operator_type" in node ||
+            "latency" in node ||
+            "cumulative_rows_scanned" in node ||
+            "operator_timing" in node ||
+            "operator_cardinality" in node ||
+            "operator_rows_scanned" in node ||
+            (Array.isArray(node.children) && node.children.some(isProfilerPayload))),
+        );
+
+      const parseEstimatedRows = (n: any): number | undefined => {
+        const rawEst = n?.extra_info?.["Estimated Cardinality"];
+        if (rawEst === undefined || rawEst === null) return undefined;
+        const num = Number(rawEst);
+        return Number.isFinite(num) ? num : undefined;
+      };
+
+      const extractFilter = (n: any): string | undefined => {
+        const filters = n?.extra_info?.Filters;
+        if (!filters) return undefined;
+        return Array.isArray(filters) ? filters.map(String).join(" AND ") : String(filters);
+      };
+
+      if (isProfilerPayload(rootRaw)) {
+        let totalRowsScanned = 0;
+        const executionTimeMs =
+          typeof rootRaw?.latency === "number" ? rootRaw.latency * 1000 : undefined;
+
+        let effectiveRoot = rootRaw;
+        if (
+          !effectiveRoot?.operator_name &&
+          !effectiveRoot?.operator_type &&
+          Array.isArray(effectiveRoot?.children) &&
+          effectiveRoot.children.length === 1
+        ) {
+          effectiveRoot = effectiveRoot.children[0];
+        }
+        if (
+          effectiveRoot?.operator_name === "EXPLAIN_ANALYZE" &&
+          Array.isArray(effectiveRoot?.children) &&
+          effectiveRoot.children.length === 1
+        ) {
+          effectiveRoot = effectiveRoot.children[0];
+        }
+
+        const mapProfilerNode = (n: any): ExplainPlanNode => {
+          const name = String(n?.operator_name || n?.operator_type || "Operator");
+          const relation = n?.extra_info?.Table ? String(n.extra_info.Table) : undefined;
+          const rowsScanned =
+            typeof n?.operator_rows_scanned === "number" ? n.operator_rows_scanned : undefined;
+          if (rowsScanned !== undefined) {
+            totalRowsScanned += rowsScanned;
+          }
+          const actualRows =
+            typeof n?.operator_cardinality === "number"
+              ? n.operator_cardinality
+              : typeof n?.rows_returned === "number"
+                ? n.rows_returned
+                : undefined;
+          const actualTimeMs =
+            typeof n?.operator_timing === "number"
+              ? n.operator_timing * 1000
+              : typeof n?.latency === "number"
+                ? n.latency * 1000
+                : undefined;
+
+          if (name === "SEQ_SCAN") {
+            const scannedCount = rowsScanned ?? actualRows;
+            bottlenecks.push({
+              type: "FULL_SCAN",
+              target: relation,
+              details:
+                scannedCount !== undefined
+                  ? `Sequential scan in DuckDB (${relation || "table"}, ${scannedCount} rows)`
+                  : `Sequential scan in DuckDB (${relation || "table"})`,
+              severity: scannedCount !== undefined && scannedCount > 1000 ? "critical" : "warning",
+            });
+          }
+
+          return {
+            nodeType: name,
+            relation,
+            rows: parseEstimatedRows(n),
+            actualRows,
+            actualTimeMs,
+            filter: extractFilter(n),
+            children: Array.isArray(n?.children) ? n.children.map(mapProfilerNode) : [],
+          };
+        };
+
+        const planTree = mapProfilerNode(effectiveRoot);
+        const rowsExamined =
+          typeof rootRaw?.cumulative_rows_scanned === "number"
+            ? rootRaw.cumulative_rows_scanned || undefined
+            : totalRowsScanned || undefined;
+
+        return {
+          dialect: DBType.DUCKDB,
+          query,
+          analyzed,
+          executionTimeMs: executionTimeMs ?? planTree.actualTimeMs,
+          rowsExamined,
+          rowsReturned: planTree.actualRows,
+          bottlenecks,
+          planTree,
+          rawPlan,
+        };
+      }
+
       const mapDuckNode = (n: any): ExplainPlanNode => {
         const name = String(n?.name || "Operator");
+        const relation = n?.extra_info?.Table ? String(n.extra_info.Table) : undefined;
         if (name === "SEQ_SCAN") {
           bottlenecks.push({
             type: "FULL_SCAN",
-            target: n?.extra_info?.Table ? String(n.extra_info.Table) : undefined,
-            details: `Sequential scan in DuckDB (${n?.extra_info?.Table || "table"})`,
+            target: relation,
+            details: `Sequential scan in DuckDB (${relation || "table"})`,
             severity: "warning",
           });
         }
         return {
           nodeType: name,
-          relation: n?.extra_info?.Table ? String(n.extra_info.Table) : undefined,
-          filter: n?.extra_info?.Filters ? String(n.extra_info.Filters) : undefined,
+          relation,
+          rows: parseEstimatedRows(n),
+          filter: extractFilter(n),
           children: Array.isArray(n?.children) ? n.children.map(mapDuckNode) : [],
         };
       };
-      const root = Array.isArray(parsed) ? parsed[0] : parsed;
+      const planTree = mapDuckNode(rootRaw);
       return {
         dialect: DBType.DUCKDB,
         query,
         analyzed,
+        rowsReturned: planTree.rows,
         bottlenecks,
-        planTree: mapDuckNode(root),
+        planTree,
         rawPlan,
       };
     } catch {

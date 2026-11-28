@@ -138,18 +138,23 @@ export function SchemaDiffMigrationDialog({
   };
 
   const renderRefSelector = (
+    inputId: string,
     label: string,
     value: string,
     onChange: (val: string) => void,
     placeholder: string,
   ) => {
-    const datalistId = `schema-diff-refs-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    const datalistId = `${inputId}-datalist`;
 
     return (
       <div className="flex flex-col gap-1 min-w-[180px]">
-        <Label className="text-[11px] text-muted-foreground">{label}</Label>
+        <Label htmlFor={inputId} className="text-[11px] text-muted-foreground">
+          {label}
+        </Label>
         <div className="flex items-center gap-1">
           <Input
+            id={inputId}
+            aria-label={label}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={placeholder}
@@ -236,10 +241,17 @@ export function SchemaDiffMigrationDialog({
           </div>
 
           {mode === "ref-vs-ref" &&
-            renderRefSelector("Source Ref", sourceRef, setSourceRef, "e.g. main")}
+            renderRefSelector(
+              "schema-diff-source-ref",
+              "Source Ref",
+              sourceRef,
+              setSourceRef,
+              "e.g. main",
+            )}
 
           {mode !== "live-vs-snapshot" &&
             renderRefSelector(
+              "schema-diff-target-ref",
               mode === "live-vs-ref" ? "Target Branch / Ref" : "Target Ref",
               targetRef,
               setTargetRef,

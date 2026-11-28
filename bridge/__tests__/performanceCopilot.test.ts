@@ -33,12 +33,39 @@ describe("redactQueryLiterals", () => {
     );
   });
 
-  it("redacts PostgreSQL untagged and tagged dollar-quoted literals while preserving parameters", () => {
+  it("redacts PostgreSQL untagged and tagged dollar-quoted literals (including non-ASCII tags) while preserving parameters", () => {
     const sql =
-      "SELECT $1, $col FROM users WHERE email = $$alice@example.com$$ AND bio = $tag$hello 123 'world'$tag$";
+      "SELECT $1, $col, café1 FROM users WHERE email = $$alice@example.com$$ AND bio = $tag$hello 123 'world'$tag$ AND secret = $é$bob@example.com$é$";
     expect(redactQueryLiterals(sql)).toBe(
-      "SELECT $1, $col FROM users WHERE email = '?' AND bio = '?'",
+      "SELECT $1, $col, café1 FROM users WHERE email = '?' AND bio = '?' AND secret = '?'",
     );
+  });
+
+  it("redacts non-ASCII PostgreSQL dollar-quoted literals in explain plan filters and bottlenecks", () => {
+    const plan: NormalizedExplainPlan = {
+      dialect: "postgresql",
+      query: "SELECT * FROM users WHERE email = $é$alice@example.com$é$",
+      analyzed: true,
+      bottlenecks: [
+        {
+          type: "FULL_SCAN",
+          target: "users",
+          details: "Filter email = $é$alice@example.com$é$ matched 1 row",
+          severity: "warning",
+        },
+      ],
+      planTree: {
+        nodeType: "Seq Scan",
+        relation: "users",
+        filter: "(email = $é$alice@example.com$é$)",
+        children: [],
+      },
+      rawPlan: {},
+    };
+
+    const redacted = redactExplainPlanLiterals(plan);
+    expect(redacted.planTree.filter).toBe("(email = '?')");
+    expect(redacted.bottlenecks[0].details).toBe("Filter email = '?' matched ? row");
   });
 
   it("redacts planTree filters recursively and bottleneck details", () => {

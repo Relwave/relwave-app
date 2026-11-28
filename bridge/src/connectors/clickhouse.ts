@@ -618,6 +618,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 2. Batch fetch columns
+  let batchColumnsError: unknown = null;
   try {
     const colRes = await client.query({
       query: CLICKHOUSE_BATCH_LIST_COLUMNS,
@@ -641,6 +642,7 @@ export async function getSchemaMetadataBatch(
       });
     }
   } catch (err: any) {
+    batchColumnsError = err;
     logger.warn({ err: err?.message, schema }, "ClickHouse CLICKHOUSE_BATCH_LIST_COLUMNS failed");
   }
 
@@ -715,15 +717,21 @@ export async function getSchemaMetadataBatch(
   }
 
   // 6. Guaranteed population: Ensure every table in tablesMap has columns and primary keys populated
+  const unrecoveredColumnTables: string[] = [];
+  let columnFallbackError: unknown = null;
   for (const [tableName, entry] of tablesMap.entries()) {
     if (entry.columns.length === 0) {
       try {
         const fallbackCols = await getTableDetails(cfg, schema, tableName);
         if (fallbackCols && fallbackCols.length > 0) {
           entry.columns = fallbackCols;
+        } else if (batchColumnsError) {
+          unrecoveredColumnTables.push(tableName);
         }
       } catch (err: any) {
+        columnFallbackError = err;
         logger.warn({ err: err?.message, schema, tableName }, "Fallback getTableDetails failed");
+        unrecoveredColumnTables.push(tableName);
       }
     }
     if (entry.primaryKeys.length === 0) {
@@ -736,6 +744,24 @@ export async function getSchemaMetadataBatch(
         logger.debug({ err: err?.message, schema, tableName }, "Fallback listPrimaryKeys failed");
       }
     }
+  }
+
+  if (unrecoveredColumnTables.length > 0 || (batchColumnsError && tablesMap.size === 0)) {
+    const rootCause = columnFallbackError ?? batchColumnsError;
+    const causeMsg =
+      rootCause instanceof Error
+        ? rootCause.message
+        : rootCause
+          ? String(rootCause)
+          : "unknown error";
+    const tableSuffix =
+      unrecoveredColumnTables.length > 0 ? ` (tables: ${unrecoveredColumnTables.join(", ")})` : "";
+    throw Object.assign(
+      new Error(
+        `Failed to retrieve ClickHouse column metadata for schema '${schema}'${tableSuffix}: ${causeMsg}`,
+      ),
+      { cause: rootCause },
+    );
   }
 
   return { tables: tablesMap };

@@ -1280,34 +1280,69 @@ export async function connectToDatabase(
   };
 }
 
-/** Apply a pending migration */
-export async function applyMigration(
+/**
+ * Executes a SQLite migration or rollback inside a transaction with foreign-key
+ * enforcement disabled prior to opening the transaction, validates referential
+ * integrity via `PRAGMA foreign_key_check` before commit, and restores the prior
+ * `foreign_keys` pragma state afterwards.
+ */
+async function executeMigrationInTransaction(
   cfg: SQLiteConfig,
   migrationFilePath: string,
+  operationLabel: "applying" | "rolling back",
+  runStep: (
+    db: Database.Database,
+    migration: Awaited<ReturnType<typeof import("../utils/migrationFileReader").readMigrationFile>>,
+  ) => void,
 ): Promise<boolean> {
   const db = openDB(cfg);
+  let prevForeignKeys = 0;
+  let foreignKeysModified = false;
   try {
     const { readMigrationFile } = await import("../utils/migrationFileReader");
     const migration = readMigrationFile(migrationFilePath);
 
+    prevForeignKeys = Number(db.pragma("foreign_keys", { simple: true }) ?? 0);
+    db.pragma("foreign_keys = OFF");
+    foreignKeysModified = true;
+
     const transaction = db.transaction(() => {
-      db.exec(migration.upSQL);
-      db.prepare(SQLITE_INSERT_MIGRATION).run(
-        migration.version,
-        migration.name,
-        migration.checksum,
-      );
+      runStep(db, migration);
+      const fkViolations = db.pragma("foreign_key_check") as unknown[];
+      if (Array.isArray(fkViolations) && fkViolations.length > 0) {
+        throw new Error(
+          `SQLite PRAGMA foreign_key_check failed with ${fkViolations.length} violation(s).`,
+        );
+      }
     });
 
     transaction();
     sqliteCache.clearForConnection(cfg);
     return true;
   } catch (error) {
-    console.log("[SQLite] Error applying migration:", error);
+    console.error(`[SQLite] Error ${operationLabel} migration:`, error);
     throw error;
   } finally {
+    if (foreignKeysModified) {
+      try {
+        db.pragma(`foreign_keys = ${prevForeignKeys ? "ON" : "OFF"}`);
+      } catch {
+        // Ignore pragma restore errors during connection teardown
+      }
+    }
     db.close();
   }
+}
+
+/** Apply a pending migration */
+export async function applyMigration(
+  cfg: SQLiteConfig,
+  migrationFilePath: string,
+): Promise<boolean> {
+  return executeMigrationInTransaction(cfg, migrationFilePath, "applying", (db, migration) => {
+    db.exec(migration.upSQL);
+    db.prepare(SQLITE_INSERT_MIGRATION).run(migration.version, migration.name, migration.checksum);
+  });
 }
 
 /** Rollback an applied migration */
@@ -1316,25 +1351,10 @@ export async function rollbackMigration(
   version: string,
   migrationFilePath: string,
 ): Promise<boolean> {
-  const db = openDB(cfg);
-  try {
-    const { readMigrationFile } = await import("../utils/migrationFileReader");
-    const migration = readMigrationFile(migrationFilePath);
-
-    const transaction = db.transaction(() => {
-      db.exec(migration.downSQL);
-      db.prepare(SQLITE_DELETE_MIGRATION).run(version);
-    });
-
-    transaction();
-    sqliteCache.clearForConnection(cfg);
-    return true;
-  } catch (error) {
-    console.log("[SQLite] Error rolling back migration:", error);
-    throw error;
-  } finally {
-    db.close();
-  }
+  return executeMigrationInTransaction(cfg, migrationFilePath, "rolling back", (db, migration) => {
+    db.exec(migration.downSQL);
+    db.prepare(SQLITE_DELETE_MIGRATION).run(version);
+  });
 }
 
 /** Insert a row into a table */

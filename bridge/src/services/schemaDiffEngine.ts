@@ -8,6 +8,7 @@
 import type {
   CanonicalCollection,
   CanonicalColumn,
+  CanonicalDialect,
   CanonicalMongoIndex,
   CanonicalSchemaAST,
   CanonicalTable,
@@ -16,6 +17,7 @@ import type {
   SchemaDiffResult,
   SchemaDiffSummary,
 } from "../types/schemaDiff";
+import { normalizeExpressionForComparison } from "./schemaSnapshotNormalizer";
 
 export interface DiffSchemasOptions {
   sourceLabel?: string;
@@ -56,11 +58,15 @@ const FLOAT_RANKS: Record<string, number> = {
 };
 
 function parseSizedType(typeStr: string): { base: string; params: number[] } | null {
-  const match = typeStr.match(/^([a-z\s]+)\((\d+(?:\s*,\s*\d+)*)\)$/);
+  const match = typeStr.match(/^([a-z][a-z0-9\s]*)\(\s*([+-]?\d+(?:\s*,\s*[+-]?\d+)*)\s*\)$/);
   if (!match) return null;
   const base = match[1].trim();
   const params = match[2].split(",").map((p) => parseInt(p.trim(), 10));
   return { base, params };
+}
+
+function isNumericPrecisionType(base: string): boolean {
+  return base === "numeric" || base === "decimal";
 }
 
 /**
@@ -87,14 +93,26 @@ export function isTypeNarrowing(fromType: string, toType: string): boolean {
 
   const parsedFrom = parseSizedType(from);
   const parsedTo = parseSizedType(to);
-  if (parsedFrom && parsedTo && parsedFrom.base === parsedTo.base) {
-    if (parsedFrom.params.length === 1 && parsedTo.params.length === 1) {
-      return parsedTo.params[0] < parsedFrom.params[0];
+  if (parsedFrom && parsedTo) {
+    if (isNumericPrecisionType(parsedFrom.base) && isNumericPrecisionType(parsedTo.base)) {
+      const fromPrecision = parsedFrom.params[0];
+      const fromScale = parsedFrom.params[1] ?? 0;
+      const toPrecision = parsedTo.params[0];
+      const toScale = parsedTo.params[1] ?? 0;
+      const fromIntDigits = fromPrecision - fromScale;
+      const toIntDigits = toPrecision - toScale;
+      return toIntDigits < fromIntDigits || toScale < fromScale;
     }
-    if (parsedFrom.params.length >= 2 && parsedTo.params.length >= 2) {
-      const fromIntDigits = parsedFrom.params[0] - parsedFrom.params[1];
-      const toIntDigits = parsedTo.params[0] - parsedTo.params[1];
-      return toIntDigits < fromIntDigits || parsedTo.params[1] < parsedFrom.params[1];
+
+    if (parsedFrom.base === parsedTo.base) {
+      if (parsedFrom.params.length === 1 && parsedTo.params.length === 1) {
+        return parsedTo.params[0] < parsedFrom.params[0];
+      }
+      if (parsedFrom.params.length >= 2 && parsedTo.params.length >= 2) {
+        const fromIntDigits = parsedFrom.params[0] - parsedFrom.params[1];
+        const toIntDigits = parsedTo.params[0] - parsedTo.params[1];
+        return toIntDigits < fromIntDigits || parsedTo.params[1] < parsedFrom.params[1];
+      }
     }
   }
 
@@ -236,6 +254,7 @@ function diffTableObjects(
   srcTable: CanonicalTable,
   tgtTable: CanonicalTable,
   items: SchemaDiffItem[],
+  dialect: CanonicalDialect,
 ): void {
   if (
     srcTable.type !== tgtTable.type ||
@@ -271,9 +290,17 @@ function diffTableObjects(
         details: `Column ${colName} (${srcCol.type}) dropped from ${schemaName}.${srcTable.name}`,
       });
     } else if (!deepEqual(srcCol, tgtCol)) {
-      // Ignore pure ordinalPosition shifts when everything semantic is identical
-      const semBefore = { ...srcCol, ordinalPosition: 0 };
-      const semAfter = { ...tgtCol, ordinalPosition: 0 };
+      // Ignore pure ordinalPosition shifts and comparison-equivalent quoting when everything semantic is identical
+      const semBefore = {
+        ...srcCol,
+        ordinalPosition: 0,
+        defaultValue: normalizeExpressionForComparison(srcCol.defaultValue, dialect),
+      };
+      const semAfter = {
+        ...tgtCol,
+        ordinalPosition: 0,
+        defaultValue: normalizeExpressionForComparison(tgtCol.defaultValue, dialect),
+      };
       if (!deepEqual(semBefore, semAfter)) {
         items.push({
           id: buildItemId("COLUMN_MODIFIED", schemaName, srcTable.name, colName),
@@ -322,18 +349,28 @@ function diffTableObjects(
         before,
         details: `Index ${idxName} dropped from ${schemaName}.${srcTable.name}`,
       });
-    } else if (!deepEqual(before, after)) {
-      items.push({
-        id: buildItemId("INDEX_MODIFIED", schemaName, srcTable.name, idxName),
-        type: "INDEX_MODIFIED",
-        severity: "warning",
-        schema: schemaName,
-        tableOrCollection: srcTable.name,
-        objectName: idxName,
-        before,
-        after,
-        details: `Index ${idxName} modified on ${schemaName}.${srcTable.name}`,
-      });
+    } else {
+      const cmpBefore = {
+        ...before,
+        partial: normalizeExpressionForComparison(before.partial ?? null, dialect),
+      };
+      const cmpAfter = {
+        ...after,
+        partial: normalizeExpressionForComparison(after.partial ?? null, dialect),
+      };
+      if (!deepEqual(cmpBefore, cmpAfter)) {
+        items.push({
+          id: buildItemId("INDEX_MODIFIED", schemaName, srcTable.name, idxName),
+          type: "INDEX_MODIFIED",
+          severity: "warning",
+          schema: schemaName,
+          tableOrCollection: srcTable.name,
+          objectName: idxName,
+          before,
+          after,
+          details: `Index ${idxName} modified on ${schemaName}.${srcTable.name}`,
+        });
+      }
     }
   }
   for (const [idxName, after] of tgtIdx) {
@@ -414,18 +451,28 @@ function diffTableObjects(
         before,
         details: `Check constraint ${chkName} dropped from ${schemaName}.${srcTable.name}`,
       });
-    } else if (!deepEqual(before, after)) {
-      items.push({
-        id: buildItemId("CHECK_MODIFIED", schemaName, srcTable.name, chkName),
-        type: "CHECK_MODIFIED",
-        severity: "warning",
-        schema: schemaName,
-        tableOrCollection: srcTable.name,
-        objectName: chkName,
-        before,
-        after,
-        details: `Check constraint ${chkName} modified on ${schemaName}.${srcTable.name}`,
-      });
+    } else {
+      const cmpBefore = {
+        ...before,
+        expression: normalizeExpressionForComparison(before.expression, dialect) || "",
+      };
+      const cmpAfter = {
+        ...after,
+        expression: normalizeExpressionForComparison(after.expression, dialect) || "",
+      };
+      if (!deepEqual(cmpBefore, cmpAfter)) {
+        items.push({
+          id: buildItemId("CHECK_MODIFIED", schemaName, srcTable.name, chkName),
+          type: "CHECK_MODIFIED",
+          severity: "warning",
+          schema: schemaName,
+          tableOrCollection: srcTable.name,
+          objectName: chkName,
+          before,
+          after,
+          details: `Check constraint ${chkName} modified on ${schemaName}.${srcTable.name}`,
+        });
+      }
     }
   }
   for (const [chkName, after] of tgtChecks) {
@@ -450,6 +497,7 @@ function diffSqlSchemas(
   detectRenames: boolean,
 ): SchemaDiffItem[] {
   const items: SchemaDiffItem[] = [];
+  const dialect = target.dialect || source.dialect;
   const srcSchemas = new Map(source.schemas.map((s) => [s.name, s]));
   const tgtSchemas = new Map(target.schemas.map((s) => [s.name, s]));
 
@@ -489,7 +537,7 @@ function diffSqlSchemas(
           details: `Table ${schemaName}.${tableName} dropped`,
         });
       } else {
-        diffTableObjects(schemaName, srcTable, tgtTable, items);
+        diffTableObjects(schemaName, srcTable, tgtTable, items, dialect);
       }
     }
 
@@ -570,18 +618,28 @@ function diffSqlSchemas(
           before,
           details: `View ${schemaName}.${viewName} dropped`,
         });
-      } else if (!deepEqual(before, after)) {
-        items.push({
-          id: buildItemId("VIEW_MODIFIED", schemaName, viewName, viewName),
-          type: "VIEW_MODIFIED",
-          severity: "warning",
-          schema: schemaName,
-          tableOrCollection: viewName,
-          objectName: viewName,
-          before,
-          after,
-          details: `View ${schemaName}.${viewName} definition modified`,
-        });
+      } else {
+        const cmpBefore = {
+          ...before,
+          definition: normalizeExpressionForComparison(before.definition, dialect) || "",
+        };
+        const cmpAfter = {
+          ...after,
+          definition: normalizeExpressionForComparison(after.definition, dialect) || "",
+        };
+        if (!deepEqual(cmpBefore, cmpAfter)) {
+          items.push({
+            id: buildItemId("VIEW_MODIFIED", schemaName, viewName, viewName),
+            type: "VIEW_MODIFIED",
+            severity: "warning",
+            schema: schemaName,
+            tableOrCollection: viewName,
+            objectName: viewName,
+            before,
+            after,
+            details: `View ${schemaName}.${viewName} definition modified`,
+          });
+        }
       }
     }
     for (const [viewName, after] of tgtViews) {

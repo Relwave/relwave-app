@@ -1,4 +1,8 @@
 import { describe, expect, test } from "@jest/globals";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import Database from "better-sqlite3";
 import { diffSchemas } from "../src/services/schemaDiffEngine";
 import {
   generateIndexMigration,
@@ -6,6 +10,8 @@ import {
   slugifyMigrationName,
   UnsupportedMigrationError,
 } from "../src/services/migrationGenerator";
+import { applyMigration, rollbackMigration } from "../src/connectors/sqlite";
+import { SQLITE_CREATE_MIGRATION_TABLE } from "../src/queries/sqlite/migrations";
 import { MANIFEST_FILENAME_REGEX, validateManifest } from "../src/services/mongoMigrationEngine";
 import type { CanonicalColumn, CanonicalSchemaAST, CanonicalTable } from "../src/types/schemaDiff";
 
@@ -922,5 +928,673 @@ describe("migrationGenerator", () => {
         options: { name: "idx_u", unique: true },
       },
     ]);
+  });
+
+  test("Inline 11: Composite primary key uses table.primaryKeyColumns order over name-sorted columns", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              ...tbl("memberships", [
+                // Sorted alphabetically (tenant_id before user_id) as normalizeColumns produces
+                col("tenant_id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("user_id", "integer", { nullable: false, isPrimaryKey: true }),
+              ]),
+              primaryKeyColumns: ["user_id", "tenant_id"],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120030" });
+    expect(res.upSql).toContain('PRIMARY KEY ("user_id", "tenant_id")');
+    expect(res.upSql).not.toContain('PRIMARY KEY ("tenant_id", "user_id")');
+    expect(res.upSql).not.toContain('"user_id" integer NOT NULL PRIMARY KEY');
+  });
+
+  test("Inline 12: SQLite trigger check detects quoted special-char dropped columns and rejects unverifiable triggers", () => {
+    const target: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("id", "integer", { nullable: false, isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    for (const trigSql of [
+      'CREATE TRIGGER trg_q AFTER INSERT ON items BEGIN SELECT NEW."qty$"; END',
+      "CREATE TRIGGER trg_bt AFTER INSERT ON items BEGIN SELECT NEW.`qty$`; END",
+      "CREATE TRIGGER trg_br AFTER INSERT ON items BEGIN SELECT NEW.[qty$]; END",
+      'CREATE TRIGGER trg_upd AFTER UPDATE OF "qty$" ON items BEGIN SELECT 1; END',
+      'CREATE TRIGGER trg_unclosed AFTER INSERT ON items BEGIN SELECT "unclosed; END',
+      "CREATE TRIGGER trg_incomplete AFTER INSERT ON items",
+    ]) {
+      const src: CanonicalSchemaAST = {
+        dialect: "sqlite",
+        schemas: [
+          {
+            name: "main",
+            tables: [
+              {
+                ...tbl("items", [
+                  col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                  col("qty$", "integer"),
+                ]),
+                triggers: [{ name: "trg_test", sql: trigSql }],
+              } as CanonicalTable,
+            ],
+            enums: [],
+            views: [],
+          },
+        ],
+      };
+      const diff = diffSchemas(src, target, { detectRenames: false });
+      expect(() =>
+        generateMigrationFromDiff(diff, src, target, { version: "20261128120031" }),
+      ).toThrow(UnsupportedMigrationError);
+    }
+
+    // String literal mentioning the dropped column name is not a column identifier reference
+    const srcSafeStringLit: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            {
+              ...tbl("items", [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("qty$", "integer"),
+              ]),
+              triggers: [
+                {
+                  name: "trg_safe",
+                  sql: "CREATE TRIGGER trg_safe AFTER INSERT ON items BEGIN SELECT 'qty$'; END",
+                },
+              ],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const diffSafe = diffSchemas(srcSafeStringLit, target, { detectRenames: false });
+    const resSafe = generateMigrationFromDiff(diffSafe, srcSafeStringLit, target, {
+      version: "20261128120032",
+    });
+    expect(resSafe.upSql).toContain("CREATE TRIGGER trg_safe");
+  });
+
+  test("Inline 13: SQLite applyMigration & rollbackMigration disable foreign_keys outside tx, check foreign_key_check, and rollback violations", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "relwave-sqlite-fk-"));
+    try {
+      const dbPath = path.join(tmpDir, "test.db");
+      const db = new Database(dbPath);
+      db.exec(SQLITE_CREATE_MIGRATION_TABLE);
+      db.exec(`
+        CREATE TABLE parents (id INTEGER PRIMARY KEY);
+        CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parents(id));
+        INSERT INTO parents (id) VALUES (1);
+        INSERT INTO children (id, parent_id) VALUES (10, 1);
+      `);
+      db.close();
+
+      // A migration that creates a dangling FK violation should be rolled back by PRAGMA foreign_key_check
+      const badMigPath = path.join(tmpDir, "20261128120033_bad_fk.sql");
+      fs.writeFileSync(
+        badMigPath,
+        `-- 20261128120033_bad_fk.sql\n\n-- +up\nDELETE FROM parents WHERE id = 1;\n\n-- +down\nINSERT INTO parents (id) VALUES (1);\n`,
+        "utf8",
+      );
+
+      await expect(applyMigration({ path: dbPath }, badMigPath)).rejects.toThrow(
+        /foreign_key_check/i,
+      );
+
+      // Verify transaction rolled back: parent row 1 is still intact and migration not recorded
+      const verifyAfterFail = new Database(dbPath);
+      const parentsCount = (
+        verifyAfterFail.prepare("SELECT COUNT(*) AS c FROM parents").get() as { c: number }
+      ).c;
+      const migCount = (
+        verifyAfterFail.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as {
+          c: number;
+        }
+      ).c;
+      verifyAfterFail.close();
+      expect(parentsCount).toBe(1);
+      expect(migCount).toBe(0);
+
+      // A valid rebuild migration that preserves FK integrity commits cleanly and rolls back cleanly
+      const goodMigPath = path.join(tmpDir, "20261128120034_valid_rebuild.sql");
+      fs.writeFileSync(
+        goodMigPath,
+        [
+          "-- 20261128120034_valid_rebuild.sql",
+          "",
+          "-- +up",
+          'CREATE TABLE "__relwave_new_parents" ("id" integer PRIMARY KEY, "label" text);',
+          'INSERT INTO "__relwave_new_parents" ("id") SELECT "id" FROM "parents";',
+          'DROP TABLE "parents";',
+          'ALTER TABLE "__relwave_new_parents" RENAME TO "parents";',
+          "",
+          "-- +down",
+          'CREATE TABLE "__relwave_new_parents" ("id" integer PRIMARY KEY);',
+          'INSERT INTO "__relwave_new_parents" ("id") SELECT "id" FROM "parents";',
+          'DROP TABLE "parents";',
+          'ALTER TABLE "__relwave_new_parents" RENAME TO "parents";',
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      await expect(applyMigration({ path: dbPath }, goodMigPath)).resolves.toBe(true);
+      await expect(
+        rollbackMigration({ path: dbPath }, "20261128120034", goodMigPath),
+      ).resolves.toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("Inline 14: FK_MODIFIED drops old FK before dropping old target and adds new FK after creating new target", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("old_parent", [col("id", "integer", { nullable: false, isPrimaryKey: true })]),
+            tbl(
+              "child",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("parent_id", "integer"),
+              ],
+              {
+                foreignKeys: [
+                  {
+                    name: "fk_parent",
+                    columns: ["parent_id"],
+                    referencedSchema: "public",
+                    referencedTable: "old_parent",
+                    referencedColumns: ["id"],
+                    onDelete: "NO ACTION",
+                    onUpdate: "NO ACTION",
+                  },
+                ],
+              },
+            ),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("new_parent", [col("id", "integer", { nullable: false, isPrimaryKey: true })]),
+            tbl(
+              "child",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("parent_id", "integer"),
+              ],
+              {
+                foreignKeys: [
+                  {
+                    name: "fk_parent",
+                    columns: ["parent_id"],
+                    referencedSchema: "public",
+                    referencedTable: "new_parent",
+                    referencedColumns: ["id"],
+                    onDelete: "NO ACTION",
+                    onUpdate: "NO ACTION",
+                  },
+                ],
+              },
+            ),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target, { detectRenames: false });
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120035" });
+
+    const up = res.upSql!;
+    const dropFkIdx = up.indexOf(
+      'ALTER TABLE "public"."child" DROP CONSTRAINT IF EXISTS "fk_parent";',
+    );
+    const dropOldIdx = up.indexOf('DROP TABLE IF EXISTS "public"."old_parent";');
+    const createNewIdx = up.indexOf('CREATE TABLE "public"."new_parent"');
+    const addFkIdx = up.indexOf(
+      'ALTER TABLE "public"."child" ADD CONSTRAINT "fk_parent" FOREIGN KEY ("parent_id") REFERENCES "public"."new_parent"',
+    );
+    expect(dropFkIdx).toBeGreaterThanOrEqual(0);
+    expect(dropOldIdx).toBeGreaterThan(dropFkIdx);
+    expect(createNewIdx).toBeGreaterThan(dropOldIdx);
+    expect(addFkIdx).toBeGreaterThan(createNewIdx);
+
+    const down = res.downSql!;
+    const downDropFkIdx = down.indexOf(
+      'ALTER TABLE "public"."child" DROP CONSTRAINT IF EXISTS "fk_parent";',
+    );
+    const downDropNewIdx = down.indexOf('DROP TABLE IF EXISTS "public"."new_parent";');
+    const downCreateOldIdx = down.indexOf('CREATE TABLE "public"."old_parent"');
+    const downAddFkIdx = down.indexOf(
+      'ALTER TABLE "public"."child" ADD CONSTRAINT "fk_parent" FOREIGN KEY ("parent_id") REFERENCES "public"."old_parent"',
+    );
+    expect(downDropFkIdx).toBeGreaterThanOrEqual(0);
+    expect(downDropNewIdx).toBeGreaterThan(downDropFkIdx);
+    expect(downCreateOldIdx).toBeGreaterThan(downDropNewIdx);
+    expect(downAddFkIdx).toBeGreaterThan(downCreateOldIdx);
+  });
+
+  test("Inline 15 & 18: Colon-containing schema/table names do not collide or split incorrectly", () => {
+    // Inline 15: schema "a" table "b:c" vs schema "a:b" table "c"
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        { name: "a", tables: [], enums: [], views: [] },
+        { name: "a:b", tables: [], enums: [], views: [] },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "a",
+          tables: [tbl("b:c", [col("id", "integer", { isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+        {
+          name: "a:b",
+          tables: [tbl("c", [col("id", "integer", { isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diffAdd = diffSchemas(source, target);
+    const resAdd = generateMigrationFromDiff(diffAdd, source, target, {
+      version: "20261128120036",
+    });
+    expect(resAdd.upSql).toContain('CREATE TABLE "a"."b:c"');
+    expect(resAdd.upSql).toContain('CREATE TABLE "a:b"."c"');
+
+    const diffDrop = diffSchemas(target, source);
+    const resDrop = generateMigrationFromDiff(diffDrop, target, source, {
+      version: "20261128120037",
+    });
+    expect(resDrop.upSql).toContain('DROP TABLE IF EXISTS "a"."b:c";');
+    expect(resDrop.upSql).toContain('DROP TABLE IF EXISTS "a:b"."c";');
+
+    // Inline 18: SQLite table named "sales:daily" routes through rebuild instead of MODIFY COLUMN
+    const sqSrc: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("sales:daily", [
+              col("id", "integer", { isPrimaryKey: true }),
+              col("amt", "integer"),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqTgt: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("sales:daily", [col("id", "integer", { isPrimaryKey: true }), col("amt", "real")]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqDiff = diffSchemas(sqSrc, sqTgt);
+    const sqRes = generateMigrationFromDiff(sqDiff, sqSrc, sqTgt, { version: "20261128120038" });
+    expect(sqRes.upSql).toContain('CREATE TABLE "__relwave_new_sales:daily"');
+    expect(sqRes.upSql).not.toContain("MODIFY COLUMN");
+  });
+
+  test("Inline 16: Cyclic FK TABLE_DROPPED drops cyclic FKs before DROP TABLE and recreates tables before FKs on rollback", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("a", [col("id", "integer", { isPrimaryKey: true }), col("b_id", "integer")], {
+              foreignKeys: [
+                {
+                  name: "fk_a_b",
+                  columns: ["b_id"],
+                  referencedSchema: "public",
+                  referencedTable: "b",
+                  referencedColumns: ["id"],
+                  onDelete: "NO ACTION",
+                  onUpdate: "NO ACTION",
+                },
+              ],
+            }),
+            tbl("b", [col("id", "integer", { isPrimaryKey: true }), col("a_id", "integer")], {
+              foreignKeys: [
+                {
+                  name: "fk_b_a",
+                  columns: ["a_id"],
+                  referencedSchema: "public",
+                  referencedTable: "a",
+                  referencedColumns: ["id"],
+                  onDelete: "NO ACTION",
+                  onUpdate: "NO ACTION",
+                },
+              ],
+            }),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120039" });
+    const up = res.upSql!;
+    const dropFkA = up.indexOf('ALTER TABLE "public"."a" DROP CONSTRAINT IF EXISTS "fk_a_b";');
+    const dropFkB = up.indexOf('ALTER TABLE "public"."b" DROP CONSTRAINT IF EXISTS "fk_b_a";');
+    const dropTableA = up.indexOf('DROP TABLE IF EXISTS "public"."a";');
+    const dropTableB = up.indexOf('DROP TABLE IF EXISTS "public"."b";');
+    expect(dropFkA).toBeGreaterThanOrEqual(0);
+    expect(dropFkB).toBeGreaterThanOrEqual(0);
+    expect(dropTableA).toBeGreaterThan(dropFkA);
+    expect(dropTableA).toBeGreaterThan(dropFkB);
+    expect(dropTableB).toBeGreaterThan(dropFkA);
+    expect(dropTableB).toBeGreaterThan(dropFkB);
+
+    const down = res.downSql!;
+    const createA = down.indexOf('CREATE TABLE "public"."a"');
+    const createB = down.indexOf('CREATE TABLE "public"."b"');
+    const addFkA = down.indexOf('ALTER TABLE "public"."a" ADD CONSTRAINT "fk_a_b"');
+    const addFkB = down.indexOf('ALTER TABLE "public"."b" ADD CONSTRAINT "fk_b_a"');
+    expect(createA).toBeGreaterThanOrEqual(0);
+    expect(createB).toBeGreaterThanOrEqual(0);
+    expect(addFkA).toBeGreaterThan(createA);
+    expect(addFkA).toBeGreaterThan(createB);
+    expect(addFkB).toBeGreaterThan(createA);
+    expect(addFkB).toBeGreaterThan(createB);
+  });
+
+  test("Inline 17: Accepted table rename residual columns referencing new ENUM_ADDED run after CREATE TYPE", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("old_orders", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("total", "integer", { nullable: false }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("orders", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("total", "integer", { nullable: false }),
+              col("status", '"public"."order_status"', { nullable: false }),
+            ]),
+          ],
+          enums: [{ name: "order_status", values: ["open", "closed"] }],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target, { detectRenames: true });
+    const dropTable = diff.items.find((i) => i.type === "TABLE_DROPPED")!;
+    const res = generateMigrationFromDiff(diff, source, target, {
+      version: "20261128120040",
+      acceptRenameIds: [dropTable.id],
+    });
+
+    const createTypeIdx = res.upSql!.indexOf('CREATE TYPE "public"."order_status" AS ENUM');
+    const renameIdx = res.upSql!.indexOf('ALTER TABLE "public"."old_orders" RENAME TO "orders";');
+    const addColIdx = res.upSql!.indexOf('ALTER TABLE "public"."orders" ADD COLUMN "status"');
+    expect(createTypeIdx).toBeGreaterThanOrEqual(0);
+    expect(renameIdx).toBeGreaterThan(createTypeIdx);
+    expect(addColIdx).toBeGreaterThan(renameIdx);
+  });
+
+  test("Inline 19: SQLite column rename with residual default change routes through table rebuild", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("cfg", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("old_c", "text", { nullable: false, defaultValue: "'a'" }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("cfg", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("new_c", "text", { nullable: false, defaultValue: "'b'" }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target, { detectRenames: true });
+    const dropCol = diff.items.find((i) => i.type === "COLUMN_DROPPED")!;
+    expect(dropCol.renameCandidate).toBe("new_c");
+
+    const res = generateMigrationFromDiff(diff, source, target, {
+      version: "20261128120041",
+      acceptRenameIds: [dropCol.id],
+    });
+    expect(res.upSql).toContain('CREATE TABLE "__relwave_new_cfg"');
+    expect(res.upSql).toContain("DEFAULT 'b'");
+    expect(res.upSql).toContain(
+      'INSERT INTO "__relwave_new_cfg" ("id", "new_c") SELECT "id", "old_c" FROM "cfg";',
+    );
+    expect(res.upSql).not.toContain("MODIFY COLUMN");
+
+    // Pure SQLite column rename without residual change still uses direct RENAME COLUMN
+    const pureTarget: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("cfg", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("new_c", "text", { nullable: false, defaultValue: "'a'" }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pureDiff = diffSchemas(source, pureTarget, { detectRenames: true });
+    const pureDrop = pureDiff.items.find((i) => i.type === "COLUMN_DROPPED")!;
+    const pureRes = generateMigrationFromDiff(pureDiff, source, pureTarget, {
+      version: "20261128120042",
+      acceptRenameIds: [pureDrop.id],
+    });
+    expect(pureRes.upSql).toContain('ALTER TABLE "cfg" RENAME COLUMN "old_c" TO "new_c";');
+    expect(pureRes.upSql).not.toContain("__relwave_new_cfg");
+  });
+
+  test("Inline 20: MongoDB TABLE_MODIFIED view/collection transition throws UnsupportedMigrationError", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [{ name: "reports", type: "view", indexes: [] }],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [{ name: "reports", type: "collection", indexes: [] }],
+    };
+    const diff = diffSchemas(source, target);
+    expect(() =>
+      generateMigrationFromDiff(diff, source, target, { version: "20261128120043" }),
+    ).toThrow(UnsupportedMigrationError);
+  });
+
+  test("Inline 21: Preserves supported PostgreSQL index methods on rollback, requires manual rollback for unsupported, and avoids double CREATE VIEW prefix", () => {
+    const supported = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261128120044",
+      dropIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "tokens",
+          indexName: "idx_tok_hash",
+          sqlDefinition: {
+            name: "idx_tok_hash",
+            columns: ["token"],
+            unique: false,
+            indexType: "hash",
+          },
+        },
+        {
+          schema: "public",
+          tableOrCollection: "docs",
+          indexName: "idx_docs_gin",
+          sqlDefinition: {
+            name: "idx_docs_gin",
+            columns: ["payload"],
+            unique: false,
+            indexType: "gin",
+          },
+        },
+        {
+          schema: "public",
+          tableOrCollection: "events",
+          indexName: "idx_events_btree",
+          sqlDefinition: {
+            name: "idx_events_btree",
+            columns: ["created_at"],
+            unique: false,
+            indexType: "btree",
+          },
+        },
+      ],
+    });
+    expect(supported.downSql).toContain(
+      'CREATE INDEX "idx_tok_hash" ON "public"."tokens" USING hash ("token");',
+    );
+    expect(supported.downSql).toContain(
+      'CREATE INDEX "idx_docs_gin" ON "public"."docs" USING gin ("payload");',
+    );
+    expect(supported.downSql).toContain(
+      'CREATE INDEX "idx_events_btree" ON "public"."events" ("created_at");',
+    );
+
+    const unsupported = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261128120045",
+      dropIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "embeddings",
+          indexName: "idx_vec",
+          sqlDefinition: {
+            name: "idx_vec",
+            columns: ["vec"],
+            unique: false,
+            indexType: "ivfflat",
+          },
+        },
+      ],
+    });
+    expect(unsupported.downSql).toContain("MANUAL ROLLBACK REQUIRED");
+    expect(unsupported.warnings.some((w) => w.includes("manual recreation"))).toBe(true);
+
+    // View definition containing full CREATE VIEW ... AS DDL is not double-prefixed
+    const viewSource: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [{ name: "main", tables: [], enums: [], views: [] }],
+    };
+    const viewTarget: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [],
+          enums: [],
+          views: [{ name: "v_items", definition: 'CREATE VIEW "v_items" AS SELECT 1 AS x;' }],
+        },
+      ],
+    };
+    const viewDiff = diffSchemas(viewSource, viewTarget);
+    const viewRes = generateMigrationFromDiff(viewDiff, viewSource, viewTarget, {
+      version: "20261128120046",
+    });
+    expect(viewRes.upSql).toBe('CREATE VIEW "v_items" AS SELECT 1 AS x;');
   });
 });

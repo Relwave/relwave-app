@@ -156,6 +156,7 @@ export function buildScaffoldDropPayload(
       tableOrCollection: entry.tableOrCollection,
       indexName: entry.name,
       columns: entry.columns,
+      ...(entry.unique !== undefined ? { unique: entry.unique } : {}),
     })),
   };
 }

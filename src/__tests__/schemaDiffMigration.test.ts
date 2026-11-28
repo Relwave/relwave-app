@@ -1,12 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   canSaveGeneratedMigration,
+  computeMigrationContentHash,
   doPreviewInputsMatch,
   filterDiffItems,
   groupDiffItemsByTarget,
   hasRequiredRefs,
   normalizePreviewInputs,
+  reducePendingStageFile,
   toggleRenameCandidateId,
 } from "../features/database/hooks/useSchemaDiffMigration";
 import type { GeneratedMigrationResult, SchemaDiffItem } from "../services/bridge/migration";
@@ -259,5 +262,39 @@ describe("schemaDiffMigration pure helpers", () => {
       }),
       false,
     );
+  });
+
+  it("computes SHA-256 hex digest with CRLF normalized to LF", async () => {
+    const lfSql = "-- +goose Up\nALTER TABLE users ADD COLUMN bio text;\n";
+    const crlfSql = "-- +goose Up\r\nALTER TABLE users ADD COLUMN bio text;\r\n";
+
+    const expected = createHash("sha256").update(lfSql, "utf8").digest("hex");
+    const lfHash = await computeMigrationContentHash(lfSql);
+    const crlfHash = await computeMigrationContentHash(crlfSql);
+
+    assert.equal(lfHash, expected);
+    assert.equal(crlfHash, expected);
+    assert.match(lfHash, /^[0-9a-f]{64}$/);
+    assert.notEqual(await computeMigrationContentHash(`${lfSql}SELECT 1;`), expected);
+  });
+
+  it("preserves pendingStageFile recovery state across scans/option changes and clears only on stage/dismiss/close", () => {
+    const pending = {
+      filepath: "migrations/20261128_add_bio.sql",
+      filename: "20261128_add_bio.sql",
+    };
+
+    const failedState = reducePendingStageFile(null, { type: "stage_failed", file: pending });
+    assert.deepEqual(failedState, pending);
+
+    // Re-scan, preview updates, and mode/ref/rename/concurrent option changes preserve recovery state
+    assert.deepEqual(reducePendingStageFile(failedState, { type: "scan_started" }), pending);
+    assert.deepEqual(reducePendingStageFile(failedState, { type: "preview_updated" }), pending);
+    assert.deepEqual(reducePendingStageFile(failedState, { type: "options_changed" }), pending);
+
+    // Cleared only after successful staging, explicit dismissal, or dialog close
+    assert.equal(reducePendingStageFile(failedState, { type: "stage_succeeded" }), null);
+    assert.equal(reducePendingStageFile(failedState, { type: "dismissed" }), null);
+    assert.equal(reducePendingStageFile(failedState, { type: "dialog_closed" }), null);
   });
 });

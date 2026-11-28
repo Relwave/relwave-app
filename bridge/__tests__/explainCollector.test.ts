@@ -11,6 +11,7 @@ import * as mongoConnector from "../src/connectors/mongo";
 import {
   collectExplainPlan,
   isReadOnlySelectSql,
+  normalizeDuckdbExplain,
   normalizeMongoExplain,
   normalizeMysqlExplain,
   normalizePostgresExplain,
@@ -28,9 +29,14 @@ describe("explainCollector", () => {
       expect(isReadOnlySelectSql("SELECT ';' AS semi")).toBe(true);
       expect(isReadOnlySelectSql("SELECT replace(name, 'a', 'b') FROM users")).toBe(true);
       expect(isReadOnlySelectSql("SELECT replace ('abc', 'a', 'x')")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT $$a;b$$")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT $tag$a;b;DROP TABLE x$tag$")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT $é$a;b$é$")).toBe(true);
     });
 
     it("blocks mutating statements and multi-statement chains", () => {
+      expect(isReadOnlySelectSql("SELECT $$a;b$$; DROP TABLE users")).toBe(false);
+      expect(isReadOnlySelectSql("SELECT col$$a; DROP TABLE users")).toBe(false);
       expect(isReadOnlySelectSql("INSERT INTO users VALUES (1)")).toBe(false);
       expect(isReadOnlySelectSql("UPDATE users SET name = 'x'")).toBe(false);
       expect(isReadOnlySelectSql("DELETE FROM users")).toBe(false);
@@ -75,6 +81,25 @@ describe("explainCollector", () => {
           analyze: false,
         }),
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("allows semicolons inside PostgreSQL dollar-quoted strings even when analyze is false", async () => {
+      const mockClient = {
+        query: jest.fn(async () => ({
+          rows: [{ "QUERY PLAN": [{ Plan: { "Node Type": "Result" } }] }],
+        })),
+        release: jest.fn(),
+      };
+      jest.spyOn(postgresConnector, "getPool").mockReturnValue({
+        connect: jest.fn(async () => mockClient),
+      } as any);
+
+      const res = await collectExplainPlan({} as any, DBType.POSTGRES, {
+        sql: "SELECT $$a;b$$, $é$c;d$é$",
+        analyze: false,
+      });
+      expect(res.dialect).toBe(DBType.POSTGRES);
+      jest.restoreAllMocks();
     });
 
     it("rejects non-string sql with VALIDATION_ERROR instead of TypeError", async () => {
@@ -366,6 +391,166 @@ describe("explainCollector", () => {
       expect(analyzedRes.planTree.actualTimeMs).toBe(8.2);
       expect(analyzedRes.rowsExamined).toBe(90);
       expect(analyzedRes.rowsReturned).toBe(90);
+
+      // With r_filtered present, separate unfiltered rows read (rowsExamined) from filtered output (rowsReturned)
+      const mariaFiltered = [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              select_id: 1,
+              r_total_time_ms: 4.5,
+              table: {
+                table_name: "orders",
+                access_type: "ALL",
+                rows: 1000,
+                r_loops: 1,
+                r_rows: 1000,
+                r_filtered: 1,
+                r_total_time_ms: 4.2,
+              },
+            },
+          }),
+        },
+      ];
+      const filteredRes = normalizeMysqlExplain(
+        mariaFiltered,
+        "SELECT * FROM orders WHERE status = 'rare'",
+        true,
+        DBType.MARIADB,
+      );
+      expect(filteredRes.rowsExamined).toBe(1000);
+      expect(filteredRes.rowsReturned).toBe(10);
+      expect(filteredRes.planTree.actualRows).toBe(10);
+
+      // Grouping query keeps unfiltered rowsExamined and preserves undefined rowsReturned fallback
+      const mariaGrouped = [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              select_id: 1,
+              grouping_operation: {
+                using_temporary_table: true,
+                table: {
+                  table_name: "orders",
+                  access_type: "ALL",
+                  rows: 1000,
+                  r_loops: 1,
+                  r_rows: 1000,
+                  r_filtered: 10,
+                },
+              },
+            },
+          }),
+        },
+      ];
+      const groupedRes = normalizeMysqlExplain(
+        mariaGrouped,
+        "SELECT status, COUNT(*) FROM orders GROUP BY status",
+        true,
+        DBType.MARIADB,
+      );
+      expect(groupedRes.rowsExamined).toBe(1000);
+      expect(groupedRes.rowsReturned).toBeUndefined();
+    });
+
+    it("decodes DuckDB 1.5.6 profiler JSON separately from plan-only JSON", () => {
+      const duckPlanOnly = [
+        {
+          explain_key: "physical_plan",
+          explain_value: JSON.stringify([
+            {
+              name: "PROJECTION",
+              extra_info: { "Estimated Cardinality": "23" },
+              children: [
+                {
+                  name: "SEQ_SCAN",
+                  extra_info: { Table: "users", Filters: "age=30", "Estimated Cardinality": "23" },
+                  children: [],
+                },
+              ],
+            },
+          ]),
+        },
+      ];
+
+      const planOnlyRes = normalizeDuckdbExplain(
+        duckPlanOnly,
+        "SELECT * FROM users WHERE age = 30",
+        false,
+      );
+      expect(planOnlyRes.planTree.nodeType).toBe("PROJECTION");
+      expect(planOnlyRes.planTree.children[0].nodeType).toBe("SEQ_SCAN");
+      expect(planOnlyRes.planTree.children[0].relation).toBe("users");
+      expect(planOnlyRes.planTree.children[0].filter).toBe("age=30");
+      expect(planOnlyRes.bottlenecks).toEqual([
+        expect.objectContaining({ type: "FULL_SCAN", target: "users" }),
+      ]);
+
+      const duckAnalyzed = [
+        {
+          explain_key: "analyzed_plan",
+          explain_value: JSON.stringify({
+            cumulative_rows_scanned: 1000,
+            latency: 0.0025,
+            result_set_size: 0,
+            rows_returned: 0,
+            children: [
+              {
+                operator_name: "EXPLAIN_ANALYZE",
+                operator_cardinality: 0,
+                operator_rows_scanned: 0,
+                operator_timing: 0.000001,
+                children: [
+                  {
+                    operator_name: "PROJECTION",
+                    operator_cardinality: 20,
+                    operator_rows_scanned: 0,
+                    operator_timing: 0.000002,
+                    result_set_size: 480,
+                    extra_info: { "Estimated Cardinality": "23" },
+                    children: [
+                      {
+                        operator_name: "SEQ_SCAN",
+                        operator_type: "TABLE_SCAN",
+                        operator_cardinality: 20,
+                        operator_rows_scanned: 1000,
+                        operator_timing: 0.00025,
+                        result_set_size: 480,
+                        extra_info: {
+                          Table: "memory.main.users",
+                          Filters: "age=30",
+                          "Estimated Cardinality": "23",
+                        },
+                        children: [],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      ];
+
+      const analyzedRes = normalizeDuckdbExplain(
+        duckAnalyzed,
+        "SELECT * FROM users WHERE age = 30",
+        true,
+      );
+      expect(analyzedRes.analyzed).toBe(true);
+      expect(analyzedRes.executionTimeMs).toBeCloseTo(2.5, 4);
+      expect(analyzedRes.rowsExamined).toBe(1000);
+      expect(analyzedRes.rowsReturned).toBe(20);
+      expect(analyzedRes.planTree.nodeType).toBe("PROJECTION");
+      expect(analyzedRes.planTree.actualRows).toBe(20);
+      const scanNode = analyzedRes.planTree.children[0];
+      expect(scanNode.nodeType).toBe("SEQ_SCAN");
+      expect(scanNode.relation).toBe("memory.main.users");
+      expect(scanNode.actualRows).toBe(20);
+      expect(scanNode.actualTimeMs).toBeCloseTo(0.25, 4);
+      expect(analyzedRes.bottlenecks).toEqual([
+        expect.objectContaining({ type: "FULL_SCAN", target: "memory.main.users" }),
+      ]);
     });
 
     it("recognizes runtime stats inside MongoDB aggregation $cursor.executionStats", () => {

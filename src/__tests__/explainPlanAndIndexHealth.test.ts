@@ -6,6 +6,7 @@ import {
   getWorstSeverity,
 } from "../features/workspace/components/ExplainPlanDialog";
 import {
+  buildScaffoldDropPayload,
   filterIndexHealthEntries,
   formatIndexBytes,
 } from "../features/database/components/IndexHealthPanel";
@@ -213,5 +214,67 @@ describe("IndexHealthPanel pure helpers", () => {
     assert.notDeepEqual(indexHealthKeys.detail("db-1"), indexHealthKeys.detail("db-1", "all"));
     assert.deepEqual(indexHealthKeys.detail("db-1"), ["indexHealth", "db-1", null]);
     assert.deepEqual(indexHealthKeys.detail("db-1", "all"), ["indexHealth", "db-1", "all"]);
+  });
+
+  it("buildScaffoldDropPayload propagates unique flag and metadata for each selected index", () => {
+    const entries: IndexHealthEntry[] = [
+      {
+        name: "idx_users_email_uq",
+        tableOrCollection: "users",
+        schema: "public",
+        columns: ["email"],
+        unique: true,
+        status: "duplicate",
+      },
+      {
+        name: "idx_orders_legacy",
+        tableOrCollection: "orders",
+        schema: "public",
+        columns: ["legacy_id"],
+        unique: false,
+        status: "unused",
+      },
+      {
+        name: "idx_logs_created",
+        tableOrCollection: "logs",
+        columns: ["created_at"],
+        status: "unused",
+      },
+    ];
+
+    const payload = buildScaffoldDropPayload("proj-1", entries, {
+      save: true,
+      confirmDestructive: true,
+      concurrentIndexes: true,
+      name: "drop_redundant",
+    });
+
+    assert.equal(payload.projectId, "proj-1");
+    assert.equal(payload.save, true);
+    assert.equal(payload.confirmDestructive, true);
+    assert.equal(payload.concurrentIndexes, true);
+    assert.equal(payload.name, "drop_redundant");
+    assert.deepEqual(payload.dropIndexes, [
+      {
+        schema: "public",
+        tableOrCollection: "users",
+        indexName: "idx_users_email_uq",
+        columns: ["email"],
+        unique: true,
+      },
+      {
+        schema: "public",
+        tableOrCollection: "orders",
+        indexName: "idx_orders_legacy",
+        columns: ["legacy_id"],
+        unique: false,
+      },
+      {
+        schema: undefined,
+        tableOrCollection: "logs",
+        indexName: "idx_logs_created",
+        columns: ["created_at"],
+      },
+    ]);
   });
 });

@@ -118,10 +118,14 @@ export function detectDuplicateIndexes(
         const sameSignature = (candidateMeta?.signature ?? null) === (otherMeta?.signature ?? null);
 
         if (sameSignature && arraysEqual(candidateKeys, otherKeys)) {
-          // Only flag candidate if `other` outranks it in canonical order
+          // Only flag candidate if `other` outranks it in canonical order and preserves uniqueness
           const candidateIdx = sorted.indexOf(candidate);
           const otherIdx = sorted.indexOf(other);
-          if (otherIdx < candidateIdx && !candidate.isPrimary) {
+          if (
+            otherIdx < candidateIdx &&
+            !candidate.isPrimary &&
+            (!candidate.isUnique || other.isUnique || other.isPrimary)
+          ) {
             pairs.push({
               schema: candidate.schema,
               tableOrCollection: candidate.tableOrCollection,

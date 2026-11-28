@@ -305,12 +305,95 @@ describe("schemaDiffEngine", () => {
     ]);
   });
 
-  test("checks integer digit count for numeric/decimal narrowing", () => {
+  test("checks integer digit count, omitted scale, and negative scale for numeric/decimal narrowing", () => {
     expect(isTypeNarrowing("numeric(10, 2)", "numeric(10, 4)")).toBe(true);
     expect(isTypeNarrowing("decimal(10, 2)", "decimal(8, 4)")).toBe(true);
     expect(isTypeNarrowing("numeric(10, 4)", "numeric(10, 2)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10)", "numeric(10, 2)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10)", "numeric(8)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10, -2)", "numeric(10, 0)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10, 0)", "numeric(10, -2)")).toBe(true);
+
     expect(isTypeNarrowing("numeric(10, 2)", "numeric(12, 2)")).toBe(false);
     expect(isTypeNarrowing("numeric(10, 2)", "numeric(12, 4)")).toBe(false);
+    expect(isTypeNarrowing("numeric(10)", "numeric(10, 0)")).toBe(false);
+    expect(isTypeNarrowing("numeric(10)", "numeric(12, 2)")).toBe(false);
+    expect(isTypeNarrowing("numeric(10, -2)", "numeric(12, 0)")).toBe(false);
+  });
+
+  test("classifies numeric(10) -> numeric(10, 2) as destructive and numeric(10, 2) -> numeric(12, 4) as warning", () => {
+    const source = makePgAst([
+      {
+        name: "ledger",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "amount",
+            type: "numeric(10)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+          {
+            name: "rate",
+            type: "numeric(10, 2)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 2,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const target = makePgAst([
+      {
+        name: "ledger",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "amount",
+            type: "numeric(10, 2)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+          {
+            name: "rate",
+            type: "numeric(12, 4)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 2,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const res = diffSchemas(source, target);
+    const byCol = new Map(res.items.map((i) => [i.objectName, i]));
+    expect(byCol.get("amount")?.severity).toBe("destructive");
+    expect(byCol.get("rate")?.severity).toBe("warning");
   });
 
   test("classifies nullable -> NOT NULL as destructive even when a default is set", () => {
@@ -464,6 +547,80 @@ describe("schemaDiffEngine", () => {
     expect(typeChange).toBeDefined();
     expect(typeChange?.severity).toBe("destructive");
     expect(typeChange?.details).toContain("view -> collection");
+  });
+
+  test("equates quoted and unquoted simple identifiers in diff without mutating AST SQL", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              name: "users",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "age",
+                  type: "integer",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: false,
+                  defaultValue: '("age" + 0)',
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [{ name: "chk_age", expression: '("age" > 0)' }],
+            },
+          ],
+          enums: [],
+          views: [{ name: "v_users", definition: 'SELECT "age" FROM "users"' }],
+        },
+      ],
+    };
+
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              name: "users",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "age",
+                  type: "integer",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: false,
+                  defaultValue: "(age + 0)",
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [{ name: "chk_age", expression: "(age > 0)" }],
+            },
+          ],
+          enums: [],
+          views: [{ name: "v_users", definition: "SELECT age FROM users" }],
+        },
+      ],
+    };
+
+    const res = diffSchemas(source, target);
+    expect(res.hasChanges).toBe(false);
+    expect(source.schemas[0].views[0].definition).toBe('SELECT "age" FROM "users"');
+    expect(source.schemas[0].tables[0].checks[0].expression).toBe('("age" > 0)');
+    expect(source.schemas[0].tables[0].columns[0].defaultValue).toBe('("age" + 0)');
   });
 
   test("rejects mixed-engine schema pairs", () => {

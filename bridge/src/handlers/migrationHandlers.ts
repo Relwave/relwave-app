@@ -1,11 +1,12 @@
-import { Rpc } from "../types";
+import { Rpc, DBType } from "../types";
 import { DatabaseService } from "../services/databaseService";
 import { QueryExecutor } from "../services/queryExecutor";
 import { getConnector } from "../services/connectorRegistry";
 import { Logger } from "pino";
+import crypto from "crypto";
 import path from "path";
 import fs from "fs";
-import { projectStoreInstance } from "../services/projectStore";
+import { projectStoreInstance, type SchemaSnapshot } from "../services/projectStore";
 import {
   mongoMigrationEngine,
   resolveMongoMigrationsDir,
@@ -13,12 +14,79 @@ import {
 } from "../services/mongoMigrationEngine";
 import { selectDb, MongoApiError } from "../connectors/mongo";
 import { gitServiceInstance } from "../services/gitService";
-import { normalizeSchemaFile } from "../services/schemaSnapshotNormalizer";
+import { normalizeSchemaFile, normalizeDialect } from "../services/schemaSnapshotNormalizer";
 import { diffSchemas } from "../services/schemaDiffEngine";
 import { introspectLiveCanonicalAST } from "../services/liveSchemaIntrospector";
-import { generateMigrationFromDiff, generateIndexMigration } from "../services/migrationGenerator";
-import { normalizeDialect } from "../services/schemaSnapshotNormalizer";
+import {
+  generateMigrationFromDiff,
+  generateIndexMigration,
+  type GeneratedMigrationResult,
+} from "../services/migrationGenerator";
 import type { CanonicalSchemaAST, SchemaDiffResult } from "../types/schemaDiff";
+
+function incrementMigrationVersion(version: string): string {
+  const m = version.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    const next = new Date(
+      Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s) + 1),
+    );
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${next.getUTCFullYear()}${pad(next.getUTCMonth() + 1)}${pad(next.getUTCDate())}${pad(next.getUTCHours())}${pad(next.getUTCMinutes())}${pad(next.getUTCSeconds())}`;
+  }
+  if (/^\d+$/.test(version)) {
+    return (BigInt(version) + 1n).toString();
+  }
+  return `${version}_1`;
+}
+
+function filterIncompleteViewDiffs(
+  diff: SchemaDiffResult,
+  rawSourceSchemas?: Array<{ name?: string; views?: unknown }>,
+  rawTargetSchemas?: Array<{ name?: string; views?: unknown }>,
+): SchemaDiffResult {
+  const sourceMissingViews = new Set<string>();
+  for (const s of rawSourceSchemas || []) {
+    if (s && typeof s.name === "string" && !Array.isArray(s.views)) {
+      sourceMissingViews.add(s.name);
+    }
+  }
+  const targetMissingViews = new Set<string>();
+  for (const s of rawTargetSchemas || []) {
+    if (s && typeof s.name === "string" && !Array.isArray(s.views)) {
+      targetMissingViews.add(s.name);
+    }
+  }
+  if (sourceMissingViews.size === 0 && targetMissingViews.size === 0) {
+    return diff;
+  }
+
+  const items = diff.items.filter((item) => {
+    const schemaName = item.schema || "";
+    if (item.type === "VIEW_ADDED" && sourceMissingViews.has(schemaName)) {
+      return false;
+    }
+    if (item.type === "VIEW_DROPPED" && targetMissingViews.has(schemaName)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (items.length === diff.items.length) {
+    return diff;
+  }
+
+  const summary = { total: items.length, safe: 0, warning: 0, destructive: 0 };
+  for (const item of items) {
+    summary[item.severity]++;
+  }
+  return {
+    ...diff,
+    hasChanges: items.length > 0,
+    summary,
+    items,
+  };
+}
 
 class RpcInputError extends Error {
   constructor(
@@ -57,6 +125,76 @@ export class MigrationHandlers {
     }
     const { CONFIG_FOLDER } = await import("../utils/config");
     return path.join(CONFIG_FOLDER, "projects", dbId);
+  }
+
+  private async refreshProjectSchemaSnapshot(
+    projectId: string,
+    dbId: string,
+    conn: unknown,
+    dbType: DBType,
+    contextLabel: string,
+  ): Promise<string> {
+    let schemaHash = "";
+    try {
+      let liveSchemas: SchemaSnapshot[] = [];
+      if (typeof this.dbService.withConnection === "function") {
+        const liveAst = await introspectLiveCanonicalAST(this.dbService, this.queryExecutor, dbId);
+        liveSchemas = liveAst.schemas as SchemaSnapshot[];
+      } else {
+        const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
+        liveSchemas = dbSchema?.schemas || [];
+      }
+      schemaHash = crypto.createHash("sha256").update(JSON.stringify(liveSchemas)).digest("hex");
+      await projectStoreInstance.saveSchema(projectId, liveSchemas, schemaHash, dbType);
+      this.rpc?.sendNotification?.("project.schema_changed", {
+        projectId,
+        newHash: schemaHash,
+      });
+    } catch (schemaErr) {
+      this.logger?.warn(
+        { err: schemaErr },
+        `Failed to auto-refresh project schema after ${contextLabel}`,
+      );
+    }
+    return schemaHash;
+  }
+
+  private writeMigrationFileExclusive(
+    migrationsDir: string,
+    initialGenerated: GeneratedMigrationResult,
+    regenerateWithVersion: (version: string) => GeneratedMigrationResult,
+  ): { filepath: string; generated: GeneratedMigrationResult } {
+    if (!fs.existsSync(migrationsDir)) {
+      fs.mkdirSync(migrationsDir, { recursive: true });
+    }
+
+    let candidate = initialGenerated;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const existingFiles = fs.readdirSync(migrationsDir);
+      if (existingFiles.some((f) => f.startsWith(`${candidate.version}_`))) {
+        candidate = regenerateWithVersion(incrementMigrationVersion(candidate.version));
+        continue;
+      }
+
+      const filepath = path.join(migrationsDir, candidate.filename);
+      validateSafeFilePath(filepath, migrationsDir);
+
+      try {
+        fs.writeFileSync(filepath, candidate.content, { encoding: "utf8", flag: "wx" });
+        return { filepath, generated: candidate };
+      } catch (err: any) {
+        if (err?.code === "EEXIST") {
+          candidate = regenerateWithVersion(incrementMigrationVersion(candidate.version));
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new RpcInputError(
+      "CONFLICT",
+      "Could not allocate a unique migration version after multiple collisions.",
+    );
   }
 
   async handleListMigrations(params: any, id: number | string) {
@@ -424,27 +562,14 @@ export class MigrationHandlers {
 
         const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
-          // Refresh schema from DB so project schema.json stays up-to-date with newly created tables/columns
-          let schemaHash = "";
-          try {
-            const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
-            const liveSchemas = dbSchema?.schemas || [];
-            const crypto = await import("crypto");
-            schemaHash = crypto
-              .createHash("sha256")
-              .update(JSON.stringify(liveSchemas))
-              .digest("hex");
-            await projectStoreInstance.saveSchema(project.id, liveSchemas, schemaHash, dbType);
-            this.rpc?.sendNotification?.("project.schema_changed", {
-              projectId: project.id,
-              newHash: schemaHash,
-            });
-          } catch (schemaErr) {
-            this.logger?.warn(
-              { err: schemaErr },
-              "Failed to auto-refresh project schema after migration apply",
-            );
-          }
+          // Refresh schema from DB so project schema.json stays up-to-date with newly created tables/columns/views
+          let schemaHash = await this.refreshProjectSchemaSnapshot(
+            project.id,
+            dbId,
+            conn,
+            dbType,
+            "migration apply",
+          );
 
           // Update Migration Lock first so it gets included in the git sync commit
           const appliedMigrations = await connector.listAppliedMigrations(conn);
@@ -533,26 +658,13 @@ export class MigrationHandlers {
         const { writeMigrationLock } = await import("../services/migrationLock");
         const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
-          let schemaHash = "";
-          try {
-            const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
-            const liveSchemas = dbSchema?.schemas || [];
-            const crypto = await import("crypto");
-            schemaHash = crypto
-              .createHash("sha256")
-              .update(JSON.stringify(liveSchemas))
-              .digest("hex");
-            await projectStoreInstance.saveSchema(project.id, liveSchemas, schemaHash, dbType);
-            this.rpc?.sendNotification?.("project.schema_changed", {
-              projectId: project.id,
-              newHash: schemaHash,
-            });
-          } catch (schemaErr) {
-            this.logger?.warn(
-              { err: schemaErr },
-              "Failed to auto-refresh project schema after applyMigrations",
-            );
-          }
+          let schemaHash = await this.refreshProjectSchemaSnapshot(
+            project.id,
+            dbId,
+            conn,
+            dbType,
+            "applyMigrations",
+          );
 
           if (!schemaHash) {
             const schemaFile = await projectStoreInstance.getSchema(project.id);
@@ -717,26 +829,13 @@ export class MigrationHandlers {
 
         const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
-          let schemaHash = "";
-          try {
-            const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
-            const liveSchemas = dbSchema?.schemas || [];
-            const crypto = await import("crypto");
-            schemaHash = crypto
-              .createHash("sha256")
-              .update(JSON.stringify(liveSchemas))
-              .digest("hex");
-            await projectStoreInstance.saveSchema(project.id, liveSchemas, schemaHash, dbType);
-            this.rpc?.sendNotification?.("project.schema_changed", {
-              projectId: project.id,
-              newHash: schemaHash,
-            });
-          } catch (schemaErr) {
-            this.logger?.warn(
-              { err: schemaErr },
-              "Failed to auto-refresh project schema after migration rollback",
-            );
-          }
+          let schemaHash = await this.refreshProjectSchemaSnapshot(
+            project.id,
+            dbId,
+            conn,
+            dbType,
+            "migration rollback",
+          );
 
           // Update Migration Lock first so it gets included in the git sync commit
           const appliedMigrations = await connector.listAppliedMigrations(conn);
@@ -888,17 +987,43 @@ export class MigrationHandlers {
         throw new RpcInputError("NOT_FOUND", "No saved schema snapshot found for project");
       }
 
-      const sourceAST = normalizeSchemaFile(savedSchema);
       const targetAST = await introspectLiveCanonicalAST(
         this.dbService,
         this.queryExecutor,
         project.databaseId,
       );
-      const diff = diffSchemas(sourceAST, targetAST, {
+
+      const projectDialect = project.engine ? normalizeDialect(project.engine) : undefined;
+      const savedDialectRaw = (savedSchema as any).dialect;
+      const isStaleDialect =
+        !savedDialectRaw ||
+        savedDialectRaw === "unknown" ||
+        (projectDialect === targetAST.dialect && savedDialectRaw !== targetAST.dialect) ||
+        (savedDialectRaw === "sqlite" && targetAST.dialect !== "sqlite");
+
+      let sourceAST: CanonicalSchemaAST;
+      if (isStaleDialect) {
+        try {
+          await projectStoreInstance.saveSchema(
+            projectId,
+            savedSchema.schemas,
+            savedSchema.schemaHash,
+            targetAST.dialect,
+          );
+        } catch {
+          // Best-effort repair; normalize with live dialect below either way
+        }
+        sourceAST = normalizeSchemaFile(savedSchema, targetAST.dialect);
+      } else {
+        sourceAST = normalizeSchemaFile(savedSchema);
+      }
+
+      const rawDiff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: "snapshot",
         targetLabel: "live",
         ...renameOpt,
       });
+      const diff = filterIncompleteViewDiffs(rawDiff, savedSchema.schemas, undefined);
       return { project, sourceAST, targetAST, diff };
     }
 
@@ -920,17 +1045,19 @@ export class MigrationHandlers {
         throw new RpcInputError("NOT_FOUND", `Schema snapshot not found at ref ${targetRef}`);
       }
 
+      const parsedRef = JSON.parse(rawRefJson);
       const sourceAST = await introspectLiveCanonicalAST(
         this.dbService,
         this.queryExecutor,
         project.databaseId,
       );
-      const targetAST = normalizeSchemaFile(JSON.parse(rawRefJson));
-      const diff = diffSchemas(sourceAST, targetAST, {
+      const targetAST = normalizeSchemaFile(parsedRef);
+      const rawDiff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: "live",
         targetLabel: targetRef,
         ...renameOpt,
       });
+      const diff = filterIncompleteViewDiffs(rawDiff, undefined, parsedRef?.schemas);
       return { project, sourceAST, targetAST, diff };
     }
 
@@ -952,13 +1079,16 @@ export class MigrationHandlers {
         throw new RpcInputError("NOT_FOUND", `Schema snapshot not found at ref ${targetRef}`);
       }
 
-      const sourceAST = normalizeSchemaFile(JSON.parse(rawSourceJson));
-      const targetAST = normalizeSchemaFile(JSON.parse(rawTargetJson));
-      const diff = diffSchemas(sourceAST, targetAST, {
+      const parsedSource = JSON.parse(rawSourceJson);
+      const parsedTarget = JSON.parse(rawTargetJson);
+      const sourceAST = normalizeSchemaFile(parsedSource);
+      const targetAST = normalizeSchemaFile(parsedTarget);
+      const rawDiff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: sourceRef,
         targetLabel: targetRef,
         ...renameOpt,
       });
+      const diff = filterIncompleteViewDiffs(rawDiff, parsedSource?.schemas, parsedTarget?.schemas);
       return { project, sourceAST, targetAST, diff };
     }
 
@@ -991,13 +1121,15 @@ export class MigrationHandlers {
         targetRef,
         detectRenames,
         name,
+        version,
         save = false,
         acceptRenameIds,
         confirmDestructive = false,
         concurrentIndexes = false,
+        expectedContentHash,
       } = params || {};
 
-      const { project, sourceAST, targetAST, diff } = await this.resolveSchemaDiff({
+      const { sourceAST, targetAST, diff } = await this.resolveSchemaDiff({
         projectId,
         mode,
         sourceRef,
@@ -1007,6 +1139,7 @@ export class MigrationHandlers {
 
       const generated = generateMigrationFromDiff(diff, sourceAST, targetAST, {
         name,
+        version,
         acceptRenameIds,
         concurrentIndexes,
       });
@@ -1029,6 +1162,20 @@ export class MigrationHandlers {
         });
       }
 
+      if (expectedContentHash) {
+        const actualContentHash = crypto
+          .createHash("sha256")
+          .update(generated.content.replace(/\r\n/g, "\n"))
+          .digest("hex");
+        if (actualContentHash !== String(expectedContentHash).trim().toLowerCase()) {
+          return this.rpc.sendError(id, {
+            code: "STALE_PREVIEW_ERROR",
+            message:
+              "Schema or generated migration content changed since preview. Re-preview before saving.",
+          });
+        }
+      }
+
       if (generated.hasDestructive && !confirmDestructive) {
         return this.rpc.sendError(id, {
           code: "DESTRUCTIVE_CONFIRMATION_REQUIRED",
@@ -1040,31 +1187,33 @@ export class MigrationHandlers {
       const migrationsDir =
         diff.dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : project.databaseId
-            ? await projectStoreInstance.resolveMigrationsDir(project.databaseId)
-            : path.join(await projectStoreInstance.resolveProjectDir(projectId), "migrations");
+          : await projectStoreInstance.resolveProjectMigrationsDir(projectId);
 
-      const filepath = path.join(migrationsDir, generated.filename);
-      validateSafeFilePath(filepath, migrationsDir);
-
-      if (!fs.existsSync(migrationsDir)) {
-        fs.mkdirSync(migrationsDir, { recursive: true });
-      }
-      fs.writeFileSync(filepath, generated.content, "utf8");
+      const { filepath, generated: saved } = this.writeMigrationFileExclusive(
+        migrationsDir,
+        generated,
+        (nextVersion) =>
+          generateMigrationFromDiff(diff, sourceAST, targetAST, {
+            name,
+            version: nextVersion,
+            acceptRenameIds,
+            concurrentIndexes,
+          }),
+      );
 
       return this.rpc.sendResponse(id, {
         ok: true,
         data: {
-          version: generated.version,
-          filename: generated.filename,
+          version: saved.version,
+          filename: saved.filename,
           filepath,
-          format: generated.format,
-          content: generated.content,
-          upSql: generated.upSql,
-          downSql: generated.downSql,
-          manifest: generated.manifest,
-          warnings: generated.warnings,
-          hasDestructive: generated.hasDestructive,
+          format: saved.format,
+          content: saved.content,
+          upSql: saved.upSql,
+          downSql: saved.downSql,
+          manifest: saved.manifest,
+          warnings: saved.warnings,
+          hasDestructive: saved.hasDestructive,
           diff,
         },
       });
@@ -1082,6 +1231,7 @@ export class MigrationHandlers {
       const {
         projectId,
         name,
+        version,
         save = false,
         confirmDestructive = false,
         concurrentIndexes = false,
@@ -1123,6 +1273,7 @@ export class MigrationHandlers {
       const generated = generateIndexMigration({
         dialect,
         name,
+        version,
         concurrentIndexes,
         createIndexes,
         dropIndexes,
@@ -1156,31 +1307,35 @@ export class MigrationHandlers {
       const migrationsDir =
         dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : project.databaseId
-            ? await projectStoreInstance.resolveMigrationsDir(project.databaseId)
-            : path.join(await projectStoreInstance.resolveProjectDir(projectId), "migrations");
+          : await projectStoreInstance.resolveProjectMigrationsDir(projectId);
 
-      const filepath = path.join(migrationsDir, generated.filename);
-      validateSafeFilePath(filepath, migrationsDir);
-
-      if (!fs.existsSync(migrationsDir)) {
-        fs.mkdirSync(migrationsDir, { recursive: true });
-      }
-      fs.writeFileSync(filepath, generated.content, "utf8");
+      const { filepath, generated: saved } = this.writeMigrationFileExclusive(
+        migrationsDir,
+        generated,
+        (nextVersion) =>
+          generateIndexMigration({
+            dialect,
+            name,
+            version: nextVersion,
+            concurrentIndexes,
+            createIndexes,
+            dropIndexes,
+          }),
+      );
 
       return this.rpc.sendResponse(id, {
         ok: true,
         data: {
-          version: generated.version,
-          filename: generated.filename,
+          version: saved.version,
+          filename: saved.filename,
           filepath,
-          format: generated.format,
-          content: generated.content,
-          upSql: generated.upSql,
-          downSql: generated.downSql,
-          manifest: generated.manifest,
-          warnings: generated.warnings,
-          hasDestructive: generated.hasDestructive,
+          format: saved.format,
+          content: saved.content,
+          upSql: saved.upSql,
+          downSql: saved.downSql,
+          manifest: saved.manifest,
+          warnings: saved.warnings,
+          hasDestructive: saved.hasDestructive,
         },
       });
     } catch (e: any) {

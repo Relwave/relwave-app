@@ -153,6 +153,58 @@ export function hasRequiredRefs(
   return sourceRef.trim().length > 0 && targetRef.trim().length > 0;
 }
 
+export interface PendingStageFile {
+  filepath: string;
+  filename: string;
+}
+
+export type StageRecoveryEvent =
+  | { type: "stage_failed"; file: PendingStageFile }
+  | { type: "stage_succeeded" }
+  | { type: "scan_started" }
+  | { type: "preview_updated" }
+  | { type: "options_changed" }
+  | { type: "dismissed" }
+  | { type: "dialog_closed" };
+
+/**
+ * Reduces Git-staging recovery state independently from schema scans and preview updates.
+ * Recovery state is only cleared when staging succeeds, is explicitly dismissed, or the dialog closes.
+ */
+export function reducePendingStageFile(
+  current: PendingStageFile | null,
+  event: StageRecoveryEvent,
+): PendingStageFile | null {
+  switch (event.type) {
+    case "stage_failed":
+      return event.file;
+    case "stage_succeeded":
+    case "dismissed":
+    case "dialog_closed":
+      return null;
+    case "scan_started":
+    case "preview_updated":
+    case "options_changed":
+      return current;
+  }
+}
+
+/**
+ * Computes a lowercase SHA-256 hex digest of migration content with CRLF normalized to LF.
+ */
+export async function computeMigrationContentHash(content: string): Promise<string> {
+  const normalized = content.replace(/\r\n/g, "\n");
+  const encoded = new TextEncoder().encode(normalized);
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto subtle.digest is unavailable for migration content hashing");
+  }
+  const digestBuffer = await subtle.digest("SHA-256", encoded);
+  return Array.from(new Uint8Array(digestBuffer))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export interface UseSchemaDiffMigrationOptions {
   projectId?: string;
   dbId?: string;
@@ -187,10 +239,7 @@ export function useSchemaDiffMigration({
   const [diffResult, setDiffResult] = useState<SchemaDiffResult | null>(null);
   const [generated, setGenerated] = useState<GeneratedMigrationResult | null>(null);
   const [previewedInputs, setPreviewedInputs] = useState<PreviewInputSnapshot | null>(null);
-  const [pendingStageFile, setPendingStageFile] = useState<{
-    filepath: string;
-    filename: string;
-  } | null>(null);
+  const [pendingStageFile, setPendingStageFile] = useState<PendingStageFile | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -235,7 +284,6 @@ export function useSchemaDiffMigration({
       const requestId = ++previewRequestIdRef.current;
       setIsGeneratingPreview(true);
       setPreviewedInputs(null);
-      setPendingStageFile(null);
       setError(null);
       try {
         const preview = await migrationService.generateFromDiff({
@@ -277,7 +325,6 @@ export function useSchemaDiffMigration({
       previewRequestIdRef.current += 1;
       setIsGeneratingPreview(false);
       setPreviewedInputs(null);
-      setPendingStageFile(null);
 
       if (!hasRequiredRefs(activeMode, activeSource, activeTarget)) {
         setIsScanning(false);
@@ -331,7 +378,7 @@ export function useSchemaDiffMigration({
   // Auto-scan when dialog opens in live-vs-snapshot mode (or when refs are already set)
   useEffect(() => {
     if (!open || !projectId) {
-      setPendingStageFile(null);
+      setPendingStageFile((prev) => reducePendingStageFile(prev, { type: "dialog_closed" }));
       return;
     }
     if (hasRequiredRefs(mode, sourceRef, targetRef)) {
@@ -420,6 +467,10 @@ export function useSchemaDiffMigration({
     ],
   );
 
+  const dismissPendingStageRetry = useCallback(() => {
+    setPendingStageFile((prev) => reducePendingStageFile(prev, { type: "dismissed" }));
+  }, []);
+
   const saveMigration = useCallback(
     async (stageInGit = false) => {
       if (stageInGit && pendingStageFile && projectDir) {
@@ -432,7 +483,7 @@ export function useSchemaDiffMigration({
             queryClient.invalidateQueries({ queryKey: gitKeys.changes(projectDir) }),
           ]);
           const stagedFilename = pendingStageFile.filename;
-          setPendingStageFile(null);
+          setPendingStageFile((prev) => reducePendingStageFile(prev, { type: "stage_succeeded" }));
           toast.success("Migration staged in Git", { description: stagedFilename });
           onSaved?.();
         } catch (stageErr: any) {
@@ -449,12 +500,13 @@ export function useSchemaDiffMigration({
         return;
       }
 
-      if (!projectId || !canSave || !previewedInputs) return;
+      if (!projectId || !canSave || !previewedInputs || !generated) return;
 
       setIsSaving(true);
       setError(null);
       let saved: GeneratedMigrationResult;
       try {
+        const expectedContentHash = await computeMigrationContentHash(generated.content);
         saved = await migrationService.generateFromDiff({
           projectId: previewedInputs.projectId,
           mode: previewedInputs.mode,
@@ -465,6 +517,7 @@ export function useSchemaDiffMigration({
           acceptRenameIds: previewedInputs.acceptRenameIds,
           confirmDestructive,
           concurrentIndexes: previewedInputs.concurrentIndexes,
+          expectedContentHash,
         });
       } catch (err: any) {
         const message = err?.message ?? "Failed to save migration";
@@ -488,14 +541,19 @@ export function useSchemaDiffMigration({
             queryClient.invalidateQueries({ queryKey: gitKeys.status(projectDir) }),
             queryClient.invalidateQueries({ queryKey: gitKeys.changes(projectDir) }),
           ]);
-          setPendingStageFile(null);
+          setPendingStageFile((prev) => reducePendingStageFile(prev, { type: "stage_succeeded" }));
           toast.success("Migration saved & staged in Git", {
             description: saved.filename,
           });
           onSaved?.();
         } catch (stageErr: any) {
           const stageMsg = stageErr?.message ?? "Failed to stage migration in Git";
-          setPendingStageFile({ filepath: saved.filepath, filename: saved.filename });
+          setPendingStageFile((prev) =>
+            reducePendingStageFile(prev, {
+              type: "stage_failed",
+              file: { filepath: saved.filepath!, filename: saved.filename },
+            }),
+          );
           setError(`Migration saved (${saved.filename}), but Git staging failed: ${stageMsg}`);
           toast.warning("Migration saved, but Git staging failed", {
             description: stageMsg,
@@ -507,7 +565,6 @@ export function useSchemaDiffMigration({
         return;
       }
 
-      setPendingStageFile(null);
       toast.success("Migration saved successfully", {
         description: saved.filename,
       });
@@ -518,6 +575,7 @@ export function useSchemaDiffMigration({
       projectId,
       canSave,
       previewedInputs,
+      generated,
       pendingStageFile,
       migrationName,
       confirmDestructive,
@@ -555,7 +613,9 @@ export function useSchemaDiffMigration({
     isSaving,
     error,
     canSave,
+    stagingFailed: Boolean(pendingStageFile),
     hasPendingStageRetry: Boolean(pendingStageFile),
+    dismissPendingStageRetry,
     runDiff,
     generatePreview,
     saveMigration,

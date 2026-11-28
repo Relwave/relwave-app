@@ -149,6 +149,64 @@ describe("indexStatsService", () => {
       expect(pairs.some((p) => p.indexName === "uniq_orders_tenant_code")).toBe(false);
     });
 
+    it("never marks a unique partial/non-replaceable index as duplicate of a non-unique index", () => {
+      const uniquePartial: IndexHealthEntry = {
+        schema: "main",
+        tableOrCollection: "users",
+        indexName: "uq_partial_email",
+        columns: ["email"],
+        isUnique: true,
+        isPrimary: false,
+        scans: null,
+        sizeBytes: null,
+        status: "healthy",
+      };
+      const fullNonUnique: IndexHealthEntry = {
+        schema: "main",
+        tableOrCollection: "users",
+        indexName: "idx_full_email",
+        columns: ["email"],
+        isUnique: false,
+        isPrimary: false,
+        scans: null,
+        sizeBytes: null,
+        status: "healthy",
+      };
+      const meta = new WeakMap<IndexHealthEntry, { canReplace?: boolean }>();
+      meta.set(uniquePartial, { canReplace: false });
+
+      expect(detectDuplicateIndexes([uniquePartial, fullNonUnique], meta)).toEqual([]);
+
+      // Adding a full unique index should supersede both the partial unique and full non-unique indexes
+      const fullUnique: IndexHealthEntry = {
+        schema: "main",
+        tableOrCollection: "users",
+        indexName: "uq_full_email",
+        columns: ["email"],
+        isUnique: true,
+        isPrimary: false,
+        scans: null,
+        sizeBytes: null,
+        status: "healthy",
+      };
+      const withFullUnique = detectDuplicateIndexes(
+        [uniquePartial, fullNonUnique, fullUnique],
+        meta,
+      );
+      expect(withFullUnique).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            indexName: "uq_partial_email",
+            redundantWith: "uq_full_email",
+          }),
+          expect.objectContaining({
+            indexName: "idx_full_email",
+            redundantWith: "uq_full_email",
+          }),
+        ]),
+      );
+    });
+
     it("does not collide schema/table pairs containing '::'", () => {
       const entries: IndexHealthEntry[] = [
         {
@@ -203,6 +261,14 @@ describe("indexStatsService", () => {
         );
         CREATE INDEX idx_a_partial_email ON sqliteEvents (email) WHERE active = 1;
         CREATE INDEX idx_z_full_email ON sqliteEvents (email);
+
+        CREATE TABLE sqliteUniquePartial (
+          id INTEGER PRIMARY KEY,
+          email TEXT NOT NULL,
+          active INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX uq_partial_email ON sqliteUniquePartial (email) WHERE active = 1;
+        CREATE INDEX idx_full_non_unique_email ON sqliteUniquePartial (email);
       `);
       db.close();
     });
@@ -215,13 +281,18 @@ describe("indexStatsService", () => {
       const report = await collectIndexHealth({ path: dbPath, readonly: true }, DBType.SQLITE);
 
       expect(report.dialect).toBe(DBType.SQLITE);
-      expect(report.summary.total).toBe(4);
+      expect(report.summary.total).toBe(6);
       expect(report.summary.duplicateCount).toBe(2);
       expect(report.indexes.every((i) => i.scans === null)).toBe(true);
       // User table starting with 'sqlite' (without underscore) must be included
       expect(report.indexes.some((i) => i.tableOrCollection === "sqliteEvents")).toBe(true);
       // Partial index idx_a_partial_email must NOT replace full index idx_z_full_email
       expect(report.duplicateIndexes.some((d) => d.indexName === "idx_z_full_email")).toBe(false);
+      // Unique partial index uq_partial_email must NOT be flagged as duplicate of non-unique idx_full_non_unique_email
+      expect(report.duplicateIndexes.some((d) => d.indexName === "uq_partial_email")).toBe(false);
+      expect(report.duplicateIndexes.some((d) => d.indexName === "idx_full_non_unique_email")).toBe(
+        false,
+      );
       expect(report.duplicateIndexes).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

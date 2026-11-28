@@ -1,12 +1,20 @@
-import { describe, expect, test } from "@jest/globals";
+import { describe, expect, jest, test } from "@jest/globals";
 import {
   canonicalizeType,
   INTERNAL_MIGRATION_TABLES,
   normalizeExpression,
+  normalizeExpressionForComparison,
   normalizeLiveSqlSchemas,
   normalizeMongoIntrospection,
   normalizeSchemaFile,
 } from "../src/services/schemaSnapshotNormalizer";
+import {
+  extractViewBody,
+  introspectLiveCanonicalAST,
+} from "../src/services/liveSchemaIntrospector";
+import * as connectorRegistry from "../src/services/connectorRegistry";
+import * as mongoModule from "../src/connectors/mongo";
+import { DBType } from "../src/types";
 import type { SchemaFile } from "../src/services/projectStore";
 
 describe("schemaSnapshotNormalizer", () => {
@@ -22,13 +30,37 @@ describe("schemaSnapshotNormalizer", () => {
     expect(canonicalizeType("tinyint(4)", "mariadb")).toBe("tinyint");
   });
 
-  test("normalizes whitespace and identifier quoting in expressions", () => {
-    expect(normalizeExpression('  ( "age"  >  0 )  ')).toBe("(age > 0)");
+  test("normalizes whitespace while preserving identifier quoting in expressions", () => {
+    expect(normalizeExpression('  ( "age"  >  0 )  ')).toBe('("age" > 0)');
     expect(normalizeExpression("`status` IN ('active',  'pending')")).toBe(
-      "status IN ('active', 'pending')",
+      "`status` IN ('active', 'pending')",
     );
+    expect(normalizeExpression('SELECT  "select"  FROM  "t"')).toBe('SELECT "select" FROM "t"');
     expect(normalizeExpression("   ")).toBeNull();
     expect(normalizeExpression(null)).toBeNull();
+  });
+
+  test("preserves PostgreSQL dollar-quoted strings and avoids false matches inside identifiers", () => {
+    expect(normalizeExpression("SELECT  $$A  B$$")).toBe("SELECT $$A  B$$");
+    expect(normalizeExpression("SELECT  $tag$hello   world$tag$")).toBe(
+      "SELECT $tag$hello   world$tag$",
+    );
+    expect(normalizeExpression("SELECT  $é$alice  bob$é$")).toBe("SELECT $é$alice  bob$é$");
+    expect(normalizeExpression("SELECT  foo$tag$  +  1")).toBe("SELECT foo$tag$ + 1");
+    expect(normalizeExpression("SELECT  foo$$a  b$$")).toBe("SELECT foo$$a b$$");
+    expect(normalizeExpression("SELECT  $1  +  $2")).toBe("SELECT $1 + $2");
+  });
+
+  test("computes dialect-aware comparison form without mutating quoted SQL", () => {
+    expect(normalizeExpressionForComparison('("age" > 0)', "postgresql")).toBe("(age > 0)");
+    expect(normalizeExpressionForComparison('SELECT "select" FROM "t"', "postgresql")).toBe(
+      'SELECT "select" FROM t',
+    );
+    expect(normalizeExpressionForComparison('("Age" > 0)', "postgresql")).toBe('("Age" > 0)');
+    expect(normalizeExpressionForComparison("`status` IN ('active', 'pending')", "mysql")).toBe(
+      "status IN ('active', 'pending')",
+    );
+    expect(normalizeExpressionForComparison('"status" = 1', "mysql")).toBe('"status" = 1');
   });
 
   test("excludes all internal migration tables and sorts deterministically", () => {
@@ -121,7 +153,7 @@ describe("schemaSnapshotNormalizer", () => {
     expect(pub.tables.map((t) => t.name)).toEqual(["accounts", "users"]);
     expect(pub.enums.map((e) => e.name)).toEqual(["alert_enum", "role_enum"]);
     expect(pub.views.map((v) => v.name)).toEqual(["v_accounts", "v_users"]);
-    expect(pub.views[1].definition).toBe("SELECT id FROM users");
+    expect(pub.views[1].definition).toBe('SELECT "id" FROM "users"');
 
     const users = pub.tables[1];
     expect(users.columns.map((c) => c.name)).toEqual(["email", "id"]);
@@ -234,7 +266,7 @@ describe("schemaSnapshotNormalizer", () => {
     });
     expect(orders.checks[0]).toEqual({
       name: "chk_positive",
-      expression: "(id > 0)",
+      expression: '("id" > 0)',
     });
     expect(ast.schemas[0].enums[0]).toEqual({
       name: "status",
@@ -324,5 +356,211 @@ describe("schemaSnapshotNormalizer", () => {
     const withEngine = normalizeSchemaFile({ ...saved, engine: "duckdb" });
     expect(withEngine.dialect).toBe("duckdb");
     expect(withEngine.schemas[0].tables[0].columns[0].type).toBe("numeric(10, 2)");
+  });
+
+  test("preserves composite primary key column order rather than alphabetical column order", () => {
+    const live = {
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              name: "memberships",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "tenant_id",
+                  type: "int4",
+                  not_nullable: true,
+                  is_primary_key: true,
+                  ordinalPosition: 2,
+                },
+                {
+                  name: "user_id",
+                  type: "int4",
+                  not_nullable: true,
+                  is_primary_key: true,
+                  ordinalPosition: 1,
+                },
+              ],
+              primaryKeys: [{ column_name: "user_id" }, { column_name: "tenant_id" }],
+            },
+            {
+              name: "audit_keys",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "z_col",
+                  type: "text",
+                  not_nullable: true,
+                  isPrimaryKey: true,
+                  ordinalPosition: 1,
+                },
+                {
+                  name: "a_col",
+                  type: "text",
+                  not_nullable: true,
+                  isPrimaryKey: true,
+                  ordinalPosition: 2,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const ast = normalizeLiveSqlSchemas(live, "postgresql");
+    const audit = ast.schemas[0].tables.find((t) => t.name === "audit_keys")!;
+    const memberships = ast.schemas[0].tables.find((t) => t.name === "memberships")!;
+
+    expect(memberships.columns.map((c) => c.name)).toEqual(["tenant_id", "user_id"]);
+    expect(memberships.primaryKeyColumns).toEqual(["user_id", "tenant_id"]);
+    expect(audit.columns.map((c) => c.name)).toEqual(["a_col", "z_col"]);
+    expect(audit.primaryKeyColumns).toEqual(["z_col", "a_col"]);
+  });
+
+  test("extractViewBody normalizes SQLite and DuckDB DDL while preserving PostgreSQL/MySQL bodies", () => {
+    expect(extractViewBody('CREATE VIEW "v_as" ("as_col") AS SELECT 1 AS x', DBType.SQLITE)).toBe(
+      "SELECT 1 AS x",
+    );
+    expect(
+      extractViewBody(
+        "CREATE OR REPLACE VIEW main.v_cte AS WITH cte AS (SELECT 1) SELECT * FROM cte;",
+        DBType.DUCKDB,
+      ),
+    ).toBe("WITH cte AS (SELECT 1) SELECT * FROM cte");
+    expect(extractViewBody(" SELECT users.id FROM users;", DBType.POSTGRES)).toBe(
+      " SELECT users.id FROM users;",
+    );
+    expect(extractViewBody("select `id` from `users`", DBType.MYSQL)).toBe(
+      "select `id` from `users`",
+    );
+  });
+
+  test("attaches original driver error as cause when MongoDB index introspection fails", async () => {
+    const driverErr = Object.assign(new Error("topology closed"), {
+      name: "MongoTopologyClosedError",
+    });
+    const selectDbSpy = jest.spyOn(mongoModule, "selectDb").mockReturnValue({
+      listCollections: () => ({
+        toArray: async () => [{ name: "users", type: "collection", options: {} }],
+      }),
+    } as any);
+    const listIndexesSpy = jest
+      .spyOn(mongoModule.mongoConnector, "listIndexes")
+      .mockRejectedValue(driverErr);
+
+    const mockDbService = {
+      withConnection: async (
+        _id: string,
+        fn: (conn: any, db: any, dbType: DBType) => Promise<any>,
+      ) => fn({}, {}, DBType.MONGODB),
+    } as any;
+
+    try {
+      let caught: any;
+      try {
+        await introspectLiveCanonicalAST(mockDbService, {} as any, "db-mongo");
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught.message).toContain(
+        "Failed to introspect indexes for MongoDB collection 'users'",
+      );
+      expect(caught.cause).toBe(driverErr);
+    } finally {
+      selectDbSpy.mockRestore();
+      listIndexesSpy.mockRestore();
+    }
+  });
+
+  test("waits for all schema reads to settle before rejecting inside withConnection", async () => {
+    let secondFinished = false;
+    let leaseReleased = false;
+    let secondSettledBeforeLeaseReleased = false;
+
+    const fakeConnector = {
+      listSchemas: async () => [{ name: "s_fail" }, { name: "s_slow" }],
+      listTables: async (_conn: unknown, schema: string) => {
+        if (schema === "s_fail") {
+          throw new Error("boom in s_fail");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        secondFinished = true;
+        return [];
+      },
+      getSchemaMetadataBatch: async () => ({ tables: new Map() }),
+    };
+
+    const getConnSpy = jest
+      .spyOn(connectorRegistry, "getConnector")
+      .mockReturnValue(fakeConnector as any);
+
+    const mockDbService = {
+      withConnection: async (
+        _id: string,
+        fn: (conn: any, db: any, dbType: DBType) => Promise<any>,
+      ) => {
+        try {
+          return await fn({}, {}, DBType.POSTGRES);
+        } finally {
+          secondSettledBeforeLeaseReleased = secondFinished;
+          leaseReleased = true;
+        }
+      },
+    } as any;
+
+    try {
+      await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-pg")).rejects.toThrow(
+        "boom in s_fail",
+      );
+      expect(leaseReleased).toBe(true);
+      expect(secondSettledBeforeLeaseReleased).toBe(true);
+    } finally {
+      getConnSpy.mockRestore();
+    }
+  });
+
+  test("rejects ClickHouse live batch when listed base table has empty columns", async () => {
+    const fakeConnector = {
+      listSchemas: async () => [{ name: "analytics" }],
+      listTables: async () => [{ name: "events", type: "BASE TABLE" }],
+      getSchemaMetadataBatch: async () => ({
+        tables: new Map([
+          [
+            "events",
+            {
+              columns: [],
+              primaryKeys: [],
+              foreignKeys: [],
+              indexes: [],
+              uniqueConstraints: [],
+              checkConstraints: [],
+            },
+          ],
+        ]),
+      }),
+    };
+
+    const getConnSpy = jest
+      .spyOn(connectorRegistry, "getConnector")
+      .mockReturnValue(fakeConnector as any);
+
+    const mockDbService = {
+      withConnection: async (
+        _id: string,
+        fn: (conn: any, db: any, dbType: DBType) => Promise<any>,
+      ) => fn({}, {}, DBType.CLICKHOUSE),
+    } as any;
+
+    try {
+      await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-ch")).rejects.toThrow(
+        /Incomplete ClickHouse metadata/,
+      );
+    } finally {
+      getConnSpy.mockRestore();
+    }
   });
 });

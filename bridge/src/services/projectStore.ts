@@ -80,12 +80,39 @@ export type SchemaFile = {
   version: number; // bumped to 2
   projectId: string;
   databaseId: string;
-  dialect: "postgresql" | "mysql" | "sqlite" | "duckdb" | "clickhouse" | "unknown";
+  dialect:
+    "postgresql" | "mysql" | "mariadb" | "sqlite" | "duckdb" | "clickhouse" | "mongodb" | "unknown";
   schemas: SchemaSnapshot[];
   cachedAt: string;
   relwaveVersion: string;
   schemaHash: string; // SHA-256 of entire schema content
 };
+
+function deriveSchemaDialect(rawEngineOrDialect?: string | null): SchemaFile["dialect"] {
+  const value = (rawEngineOrDialect || "").trim().toLowerCase();
+  switch (value) {
+    case "postgres":
+    case "postgresql":
+    case "pg":
+      return "postgresql";
+    case "mysql":
+      return "mysql";
+    case "mariadb":
+      return "mariadb";
+    case "sqlite":
+    case "sqlite3":
+      return "sqlite";
+    case "duckdb":
+      return "duckdb";
+    case "clickhouse":
+      return "clickhouse";
+    case "mongo":
+    case "mongodb":
+      return "mongodb";
+    default:
+      return "unknown";
+  }
+}
 
 export type SchemaSnapshot = {
   name: string;
@@ -430,7 +457,7 @@ export class ProjectStore {
       version: 2,
       projectId: id,
       databaseId: params.databaseId,
-      dialect: engine === "postgresql" ? "postgresql" : engine === "mysql" ? "mysql" : "sqlite", // Provide fallback or infer
+      dialect: deriveSchemaDialect(engine),
       schemas: [],
       cachedAt: now,
       relwaveVersion: "1.0.0", // Hardcoded for now
@@ -591,10 +618,14 @@ export class ProjectStore {
       };
       await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.metadata), updated);
 
-      // Sync schema file's databaseId reference
+      // Sync schema file's databaseId and dialect reference
       const schemaFile = await this.getSchema(projectId);
       if (schemaFile) {
         schemaFile.databaseId = databaseId;
+        const derivedDialect = deriveSchemaDialect(engine);
+        if (derivedDialect !== "unknown") {
+          schemaFile.dialect = derivedDialect;
+        }
         await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), schemaFile);
       }
     }
@@ -709,6 +740,41 @@ export class ProjectStore {
    * For imported projects the source directory is NOT deleted
    * (the user owns it) — only the index entry is removed.
    */
+  /**
+   * Resolve the migrations directory for a specific project.
+   * Moves legacy AppData migrations only when this is the sole project linked to its database.
+   */
+  async resolveProjectMigrationsDir(projectId: string): Promise<string> {
+    const projectDir = await this.resolveProjectDir(projectId);
+    const targetDir = path.join(projectDir, "migrations");
+
+    if (!fsSync.existsSync(targetDir)) {
+      const project = await this.getProject(projectId);
+      if (project?.databaseId) {
+        const index = await this.loadIndex();
+        const linkedProjects = index.projects.filter((p) => p.databaseId === project.databaseId);
+        if (linkedProjects.length <= 1) {
+          const { CONFIG_FOLDER } = await import("../utils/config");
+          const fallbackDir = path.join(CONFIG_FOLDER, "migrations", project.databaseId);
+          if (fsSync.existsSync(fallbackDir)) {
+            await fs.mkdir(path.dirname(targetDir), { recursive: true }).catch(() => {});
+            try {
+              await fs.rename(fallbackDir, targetDir);
+            } catch (e) {
+              console.error("Failed to migrate existing migrations dir:", e);
+            }
+          }
+        }
+      }
+    }
+
+    if (!fsSync.existsSync(targetDir)) {
+      await fs.mkdir(targetDir, { recursive: true }).catch(() => {});
+    }
+
+    return targetDir;
+  }
+
   /**
    * Resolve the migrations directory for a database.
    * Moves legacy migrations from AppData to the project directory if they exist.
@@ -852,8 +918,8 @@ export class ProjectStore {
           foreignKeys: [],
           checks: [],
         })),
-        enums: [],
-        views: [],
+        enums: Array.isArray(s.enums) ? s.enums : [],
+        ...(Array.isArray(s.views) ? { views: s.views } : {}),
       })),
     };
   }
@@ -867,6 +933,17 @@ export class ProjectStore {
     const meta = await this.getProject(projectId);
     if (!meta) throw new Error(`Project ${projectId} not found`);
 
+    let resolvedEngine = dialect ?? meta.engine;
+    if (!resolvedEngine && meta.databaseId) {
+      try {
+        const db: DBMeta | undefined = await dbStoreInstance.getDB(meta.databaseId);
+        resolvedEngine = db?.type;
+      } catch {
+        // db may not exist yet
+      }
+    }
+    const targetDialect = deriveSchemaDialect(resolvedEngine);
+
     // Read existing file and skip write if schema data is identical
     // (avoids cachedAt churn that creates phantom git changes)
     const existing = await this.getSchema(projectId);
@@ -875,21 +952,30 @@ export class ProjectStore {
       const newData = JSON.stringify(schemas);
       // If schemaHash is provided, also check if it matches
       if (oldData === newData && (!schemaHash || existing.schemaHash === schemaHash)) {
+        if (targetDialect !== "unknown" && existing.dialect !== targetDialect) {
+          const repaired: SchemaFile = {
+            ...existing,
+            dialect: targetDialect,
+          };
+          await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), repaired);
+          return repaired;
+        }
         return existing; // nothing changed — keep old cachedAt
       }
     }
 
     const now = new Date().toISOString();
+    const resolvedDialect: SchemaFile["dialect"] =
+      targetDialect !== "unknown"
+        ? targetDialect
+        : existing?.dialect && existing.dialect !== "unknown"
+          ? existing.dialect
+          : "unknown";
     const file: SchemaFile = {
       version: 2,
       projectId,
       databaseId: meta.databaseId || "",
-      dialect: (dialect ||
-        (meta.engine === "postgresql"
-          ? "postgresql"
-          : meta.engine === "mysql" || meta.engine === "mariadb"
-            ? "mysql"
-            : "sqlite")) as any,
+      dialect: resolvedDialect,
       schemas,
       cachedAt: now,
       relwaveVersion: "1.0.0",

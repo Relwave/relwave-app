@@ -70,7 +70,8 @@ export function normalizeDialect(rawDialect?: string | null): CanonicalDialect {
 
 /**
  * Split a SQL fragment into quoted and unquoted segments, preserving
- * single-quoted string literals and double-quoted/backtick-quoted identifiers.
+ * single-quoted string literals, dollar-quoted PostgreSQL string literals,
+ * and double-quoted/backtick-quoted identifiers.
  */
 function splitSqlQuoted(
   input: string,
@@ -111,6 +112,29 @@ function splitSqlQuoted(
         i++;
       }
       parts.push({ text: token, quoted: true, quoteChar: quote });
+    } else if (ch === "$") {
+      // Only start a dollar-quoted string when NOT immediately preceded by an identifier character
+      const prevTail = i > 0 ? input.slice(Math.max(0, i - 2), i) : "";
+      const precededByIdent = i > 0 && /[\p{L}\p{N}_$]$/u.test(prevTail);
+      if (!precededByIdent) {
+        const dollarMatch = input.slice(i).match(/^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u);
+        if (dollarMatch) {
+          const delim = dollarMatch[0];
+          const closeIdx = input.indexOf(delim, i + delim.length);
+          if (closeIdx !== -1) {
+            if (buf) {
+              parts.push({ text: buf, quoted: false });
+              buf = "";
+            }
+            const end = closeIdx + delim.length;
+            parts.push({ text: input.slice(i, end), quoted: true, quoteChar: "$" });
+            i = end;
+            continue;
+          }
+        }
+      }
+      buf += ch;
+      i++;
     } else {
       buf += ch;
       i++;
@@ -199,9 +223,112 @@ export function canonicalizeType(
   return normalized;
 }
 
+const SQL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
+  "all",
+  "alter",
+  "and",
+  "any",
+  "as",
+  "asc",
+  "begin",
+  "between",
+  "by",
+  "case",
+  "cast",
+  "check",
+  "collate",
+  "column",
+  "commit",
+  "constraint",
+  "create",
+  "cross",
+  "current_date",
+  "current_time",
+  "current_timestamp",
+  "current_user",
+  "default",
+  "delete",
+  "desc",
+  "distinct",
+  "do",
+  "drop",
+  "else",
+  "end",
+  "except",
+  "exists",
+  "false",
+  "fetch",
+  "filter",
+  "for",
+  "foreign",
+  "from",
+  "full",
+  "grant",
+  "group",
+  "having",
+  "if",
+  "ilike",
+  "in",
+  "index",
+  "inner",
+  "insert",
+  "intersect",
+  "into",
+  "is",
+  "join",
+  "key",
+  "lateral",
+  "left",
+  "like",
+  "limit",
+  "natural",
+  "not",
+  "null",
+  "nulls",
+  "offset",
+  "on",
+  "only",
+  "or",
+  "order",
+  "outer",
+  "over",
+  "partition",
+  "primary",
+  "references",
+  "returning",
+  "revoke",
+  "right",
+  "rollback",
+  "row",
+  "rows",
+  "schema",
+  "select",
+  "session_user",
+  "set",
+  "some",
+  "table",
+  "then",
+  "to",
+  "trigger",
+  "true",
+  "truncate",
+  "type",
+  "union",
+  "unique",
+  "update",
+  "user",
+  "using",
+  "values",
+  "view",
+  "when",
+  "where",
+  "window",
+  "with",
+]);
+
 /**
  * Normalize SQL expressions (defaults, check constraints, index predicates, view definitions).
- * Collapses whitespace outside quoted literals/identifiers and unquotes simple lowercase identifiers.
+ * Collapses whitespace outside quoted literals/identifiers while preserving all quoted tokens verbatim.
  */
 export function normalizeExpression(expr: string | null | undefined): string | null {
   if (expr === null || expr === undefined) return null;
@@ -211,16 +338,43 @@ export function normalizeExpression(expr: string | null | undefined): string | n
   return splitSqlQuoted(trimmed)
     .map((part) => {
       if (part.quoted) {
-        if (part.quoteChar === "'" || !part.quoteChar) {
-          return part.text;
-        }
-        const inner = part.text.slice(1, -1);
-        if (/^[a-z_][a-z0-9_]*$/.test(inner)) {
-          return inner;
-        }
         return part.text;
       }
       return part.text.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
+    })
+    .join("")
+    .trim();
+}
+
+/**
+ * Compute a dialect-aware comparison-only form of a SQL expression that equates
+ * simple unquoted identifiers with quoted lowercase non-keyword identifiers
+ * without mutating the executable SQL stored on the AST.
+ */
+export function normalizeExpressionForComparison(
+  expr: string | null | undefined,
+  dialect?: CanonicalDialect,
+): string | null {
+  const normalized = normalizeExpression(expr);
+  if (normalized === null) return null;
+
+  const isMySqlLike = dialect === "mysql" || dialect === "mariadb" || dialect === "clickhouse";
+  const allowedQuotes = isMySqlLike
+    ? new Set(["`"])
+    : dialect === "sqlite"
+      ? new Set(['"', "`"])
+      : new Set(['"']);
+
+  return splitSqlQuoted(normalized)
+    .map((part) => {
+      if (!part.quoted || !part.quoteChar || !allowedQuotes.has(part.quoteChar)) {
+        return part.text;
+      }
+      const inner = part.text.slice(1, -1);
+      if (/^[a-z_][a-z0-9_]*$/.test(inner) && !SQL_RESERVED_KEYWORDS.has(inner)) {
+        return inner;
+      }
+      return part.text;
     })
     .join("")
     .trim();
@@ -438,19 +592,71 @@ function normalizeViews(rawViews: any[] | undefined): CanonicalView[] {
   return views;
 }
 
+function normalizePrimaryKeyColumns(t: any): string[] {
+  const seen = new Set<string>();
+  const addUnique = (name: string, out: string[]) => {
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      out.push(name);
+    }
+  };
+
+  if (Array.isArray(t.primaryKeyColumns) && t.primaryKeyColumns.length > 0) {
+    const out: string[] = [];
+    for (const col of t.primaryKeyColumns) {
+      addUnique(String(col), out);
+    }
+    if (out.length > 0) return out;
+  }
+
+  if (Array.isArray(t.primaryKeys) && t.primaryKeys.length > 0) {
+    const out: string[] = [];
+    for (const pk of t.primaryKeys) {
+      const name =
+        typeof pk === "string" ? pk : String(pk?.column_name ?? pk?.columnName ?? pk?.name ?? "");
+      addUnique(name, out);
+    }
+    if (out.length > 0) return out;
+  }
+
+  const pkCols = (t.columns || [])
+    .map((c: any, idx: number) => ({
+      name: String(c.name),
+      isPk: Boolean(c.isPrimaryKey ?? c.is_primary_key),
+      pos: Number(c.ordinalPosition ?? c.ordinal_position ?? 0),
+      idx,
+    }))
+    .filter((c: { isPk: boolean }) => c.isPk);
+
+  pkCols.sort((a: { pos: number; idx: number }, b: { pos: number; idx: number }) => {
+    if (a.pos > 0 && b.pos > 0 && a.pos !== b.pos) return a.pos - b.pos;
+    return a.idx - b.idx;
+  });
+
+  const out: string[] = [];
+  for (const c of pkCols) {
+    addUnique(c.name, out);
+  }
+  return out;
+}
+
 function normalizeSqlSchemaArray(rawSchemas: any[], dialect: CanonicalDialect): CanonicalSchema[] {
   const schemas: CanonicalSchema[] = (rawSchemas || []).map((s: any) => {
     const tables: CanonicalTable[] = (s.tables || [])
       .filter((t: any) => t?.name && !isInternalTable(String(t.name)))
-      .map((t: any) => ({
-        name: String(t.name),
-        type: String(t.type || "BASE TABLE").toUpperCase(),
-        columns: normalizeColumns(t.columns, dialect),
-        indexes: normalizeIndexes(t.indexes),
-        foreignKeys: normalizeForeignKeys(t.foreignKeys),
-        checks: normalizeChecks(t.checks ?? t.checkConstraints),
-        comment: t.comment ?? null,
-      }));
+      .map((t: any) => {
+        const primaryKeyColumns = normalizePrimaryKeyColumns(t);
+        return {
+          name: String(t.name),
+          type: String(t.type || "BASE TABLE").toUpperCase(),
+          columns: normalizeColumns(t.columns, dialect),
+          ...(primaryKeyColumns.length > 0 ? { primaryKeyColumns } : {}),
+          indexes: normalizeIndexes(t.indexes),
+          foreignKeys: normalizeForeignKeys(t.foreignKeys),
+          checks: normalizeChecks(t.checks ?? t.checkConstraints),
+          comment: t.comment ?? null,
+        };
+      });
     tables.sort((a, b) => compareNames(a.name, b.name));
 
     const enums = normalizeEnums(s.enums ?? s.enumTypes);

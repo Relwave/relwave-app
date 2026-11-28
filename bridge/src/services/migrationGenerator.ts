@@ -109,13 +109,24 @@ function buildCreateTableSql(
   omitFkNames?: Set<string>,
 ): string {
   const tableRef = qualifyName(schema, overrideTableName || table.name, dialect);
+  const explicitPkCols = (table as CanonicalTable & { primaryKeyColumns?: string[] })
+    .primaryKeyColumns;
+  const colNames = new Set(table.columns.map((c) => c.name));
+  const validExplicitPkCols = Array.isArray(explicitPkCols)
+    ? explicitPkCols.filter((name) => colNames.has(name))
+    : [];
+  const pkColNames =
+    validExplicitPkCols.length > 0
+      ? validExplicitPkCols
+      : table.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
 
   if (dialect !== "clickhouse") {
-    const pkCols = table.columns.filter((c) => c.isPrimaryKey);
-    const hasCompositePk = pkCols.length > 1;
+    const hasCompositePk = pkColNames.length > 1;
     const defs = table.columns.map((c) => `  ${buildColumnDefinition(c, dialect, hasCompositePk)}`);
     if (hasCompositePk) {
-      defs.push(`  PRIMARY KEY (${pkCols.map((c) => quoteIdent(c.name, dialect)).join(", ")})`);
+      defs.push(
+        `  PRIMARY KEY (${pkColNames.map((name) => quoteIdent(name, dialect)).join(", ")})`,
+      );
     }
     for (const chk of table.checks || []) {
       defs.push(`  CONSTRAINT ${quoteIdent(chk.name, dialect)} CHECK (${chk.expression})`);
@@ -135,9 +146,7 @@ function buildCreateTableSql(
   }
 
   const defs = table.columns.map((c) => `  ${buildColumnDefinition(c, dialect)}`);
-  const pkCols = table.columns
-    .filter((c) => c.isPrimaryKey)
-    .map((c) => quoteIdent(c.name, dialect));
+  const pkCols = pkColNames.map((name) => quoteIdent(name, dialect));
   const orderClause = pkCols.length > 0 ? pkCols.join(", ") : "tuple()";
   return `CREATE TABLE ${tableRef} (\n${defs.join(",\n")}\n) ENGINE = MergeTree() ORDER BY (${orderClause});`;
 }
@@ -148,6 +157,24 @@ function assertClickHouseIndexSupported(dialect: CanonicalDialect): void {
       "ClickHouse index migrations are not supported: ClickHouse data-skipping indexes require ALTER TABLE ... ADD/DROP INDEX with index type and granularity metadata.",
     );
   }
+}
+
+const SUPPORTED_PG_INDEX_METHODS = new Set(["btree", "hash", "gin", "gist", "spgist", "brin"]);
+
+function getUnsupportedSqlIndexReason(
+  idx: CanonicalIndex,
+  dialect: CanonicalDialect,
+): string | null {
+  if (!idx.columns || idx.columns.length === 0) {
+    return "index has no simple column list";
+  }
+  if (dialect === "postgresql") {
+    const method = idx.indexType?.trim().toLowerCase();
+    if (method && !SUPPORTED_PG_INDEX_METHODS.has(method)) {
+      return `unsupported PostgreSQL access method '${idx.indexType}'`;
+    }
+  }
+  return null;
 }
 
 function buildCreateIndexSql(
@@ -162,8 +189,33 @@ function buildCreateIndexSql(
   const cols = idx.columns.map((c) => quoteIdent(c, dialect)).join(", ");
   const uniqueStr = idx.unique ? "UNIQUE " : "";
   const concurrentStr = dialect === "postgresql" && concurrent ? "CONCURRENTLY " : "";
+  const method = idx.indexType?.trim().toLowerCase();
+  let usingClause = "";
+  if (dialect === "postgresql" && method && method !== "btree") {
+    if (!SUPPORTED_PG_INDEX_METHODS.has(method)) {
+      throw new UnsupportedMigrationError(
+        `PostgreSQL index '${idx.name}' uses unsupported access method '${idx.indexType}'.`,
+      );
+    }
+    usingClause = ` USING ${method}`;
+  }
   const whereClause = idx.partial ? ` WHERE ${idx.partial}` : "";
-  return `CREATE ${uniqueStr}INDEX ${concurrentStr}${quoteIdent(idx.name, dialect)} ON ${tableRef} (${cols})${whereClause};`;
+  return `CREATE ${uniqueStr}INDEX ${concurrentStr}${quoteIdent(idx.name, dialect)} ON ${tableRef}${usingClause} (${cols})${whereClause};`;
+}
+
+/**
+ * Normalizes a view definition to its query body so full `CREATE VIEW ... AS`
+ * DDL (e.g. from legacy snapshots or catalog tables) is not double-prefixed.
+ */
+function extractViewQueryBody(definition: string): string {
+  const trimmed = definition.trim().replace(/;+\s*$/, "");
+  const fullDdlMatch = trimmed.match(
+    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s(]+)(?:\s*\.\s*(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s(]+))?)(?:\s*\([^)]*\))?\s+AS\s+([\s\S]+)$/i,
+  );
+  if (fullDdlMatch) {
+    return fullDdlMatch[1].trim().replace(/;+\s*$/, "");
+  }
+  return trimmed;
 }
 
 function buildDropIndexSql(
@@ -242,6 +294,222 @@ function findTableInAst(
 type SqliteTriggerDef = { name: string; sql?: string };
 type CanonicalTableWithTriggers = CanonicalTable & { triggers?: SqliteTriggerDef[] };
 
+interface SqliteToken {
+  kind: "word" | "quotedIdent" | "other";
+  value: string;
+}
+
+/**
+ * Tokenizes a SQLite trigger DDL statement and extracts identifier tokens that may
+ * reference table columns, throwing `UnsupportedMigrationError` if the trigger
+ * syntax cannot be reliably verified (e.g. unclosed quotes/comments or missing BEGIN..END).
+ */
+function extractSqliteTriggerReferencedIdentifiers(sql: string, triggerName: string): Set<string> {
+  const tokens: SqliteToken[] = [];
+  let i = 0;
+
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    // Line comment
+    if (ch === "-" && sql[i + 1] === "-") {
+      const nl = sql.indexOf("\n", i + 2);
+      i = nl === -1 ? sql.length : nl + 1;
+      continue;
+    }
+    // Block comment
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end === -1) {
+        throw new UnsupportedMigrationError(
+          `SQLite trigger '${triggerName}' has an unterminated block comment and cannot be verified.`,
+        );
+      }
+      i = end + 2;
+      continue;
+    }
+    // Blob literal x'...'
+    if ((ch === "x" || ch === "X") && sql[i + 1] === "'") {
+      i += 2;
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === "'") {
+          i++;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        throw new UnsupportedMigrationError(
+          `SQLite trigger '${triggerName}' has an unterminated blob literal and cannot be verified.`,
+        );
+      }
+      tokens.push({ kind: "other", value: "" });
+      continue;
+    }
+    // Single-quoted string literal
+    if (ch === "'") {
+      i++;
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          i++;
+          closed = true;
+          break;
+        }
+        i++;
+      }
+      if (!closed) {
+        throw new UnsupportedMigrationError(
+          `SQLite trigger '${triggerName}' has an unterminated string literal and cannot be verified.`,
+        );
+      }
+      tokens.push({ kind: "other", value: "" });
+      continue;
+    }
+    // Double-quoted or backtick-quoted identifier
+    if (ch === '"' || ch === "`") {
+      const quote = ch;
+      i++;
+      let ident = "";
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            ident += quote;
+            i += 2;
+            continue;
+          }
+          i++;
+          closed = true;
+          break;
+        }
+        ident += sql[i];
+        i++;
+      }
+      if (!closed) {
+        throw new UnsupportedMigrationError(
+          `SQLite trigger '${triggerName}' has an unterminated quoted identifier and cannot be verified.`,
+        );
+      }
+      tokens.push({ kind: "quotedIdent", value: ident });
+      continue;
+    }
+    // Bracketed identifier [...]
+    if (ch === "[") {
+      const end = sql.indexOf("]", i + 1);
+      if (end === -1) {
+        throw new UnsupportedMigrationError(
+          `SQLite trigger '${triggerName}' has an unterminated bracketed identifier and cannot be verified.`,
+        );
+      }
+      tokens.push({ kind: "quotedIdent", value: sql.slice(i + 1, end) });
+      i = end + 1;
+      continue;
+    }
+    // Unquoted identifier / keyword
+    if (/[A-Za-z_\x80-\uffff]/.test(ch)) {
+      let end = i + 1;
+      while (end < sql.length && /[A-Za-z0-9_$\x80-\uffff]/.test(sql[end])) {
+        end++;
+      }
+      tokens.push({ kind: "word", value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+    // Numeric literal
+    if (/[0-9]/.test(ch)) {
+      let end = i + 1;
+      while (end < sql.length && /[0-9a-fA-FxX._+-]/.test(sql[end])) {
+        if ((sql[end] === "+" || sql[end] === "-") && !/[eE]/.test(sql[end - 1])) break;
+        end++;
+      }
+      tokens.push({ kind: "other", value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+    tokens.push({ kind: "other", value: ch });
+    i++;
+  }
+
+  const upperWord = (idx: number) =>
+    tokens[idx]?.kind === "word" ? tokens[idx].value.toUpperCase() : "";
+
+  // Verify CREATE [TEMP|TEMPORARY] TRIGGER ... BEGIN ... END structure
+  let pos = 0;
+  if (upperWord(pos) !== "CREATE") {
+    throw new UnsupportedMigrationError(
+      `SQLite trigger '${triggerName}' does not start with CREATE TRIGGER and cannot be verified.`,
+    );
+  }
+  pos++;
+  if (upperWord(pos) === "TEMP" || upperWord(pos) === "TEMPORARY") pos++;
+  if (upperWord(pos) !== "TRIGGER") {
+    throw new UnsupportedMigrationError(
+      `SQLite trigger '${triggerName}' is not a valid CREATE TRIGGER statement and cannot be verified.`,
+    );
+  }
+  pos++;
+  if (upperWord(pos) === "IF" && upperWord(pos + 1) === "NOT" && upperWord(pos + 2) === "EXISTS") {
+    pos += 3;
+  }
+  // Skip [schema.]trigger_name
+  if (pos >= tokens.length) {
+    throw new UnsupportedMigrationError(
+      `SQLite trigger '${triggerName}' is incomplete and cannot be verified.`,
+    );
+  }
+  pos++;
+  if (tokens[pos]?.kind === "other" && tokens[pos].value === ".") {
+    pos += 2;
+  }
+
+  const beginIdx = tokens.findIndex(
+    (t, idx) => idx >= pos && t.kind === "word" && t.value.toUpperCase() === "BEGIN",
+  );
+  const lastNonSemi =
+    tokens[tokens.length - 1]?.kind === "other" && tokens[tokens.length - 1].value === ";"
+      ? tokens.length - 2
+      : tokens.length - 1;
+  if (beginIdx === -1 || lastNonSemi <= beginIdx || upperWord(lastNonSemi) !== "END") {
+    throw new UnsupportedMigrationError(
+      `SQLite trigger '${triggerName}' is missing a valid BEGIN ... END body and cannot be verified.`,
+    );
+  }
+
+  // Find target table token after `ON` before `BEGIN` so `ON <table>` isn't treated as a column ref
+  let headerOnTableIdx = -1;
+  for (let idx = pos; idx < beginIdx; idx++) {
+    if (upperWord(idx) === "ON") {
+      if (idx + 1 < beginIdx) {
+        headerOnTableIdx = idx + 1;
+        if (tokens[idx + 2]?.kind === "other" && tokens[idx + 2].value === ".") {
+          headerOnTableIdx = idx + 3;
+        }
+      }
+      break;
+    }
+  }
+
+  const identifiers = new Set<string>();
+  for (let idx = pos; idx <= lastNonSemi; idx++) {
+    if (idx === headerOnTableIdx) continue;
+    const tok = tokens[idx];
+    if (tok.kind === "word" || tok.kind === "quotedIdent") {
+      identifiers.add(tok.value.toLowerCase());
+    }
+  }
+  return identifiers;
+}
+
 /**
  * Emits the SQLite 12-step table rebuild sequence to transform `fromTable` into `toTable`.
  */
@@ -282,14 +550,16 @@ function buildSqliteRebuildSql(
       .filter(
         (name) => !preservedCols.has(name) && !Array.from(columnRenames.values()).includes(name),
       );
+    const droppedColsLower = droppedCols.map((c) => c.toLowerCase());
     for (const trig of triggers) {
       if (!trig.sql || !trig.sql.trim()) {
         throw new UnsupportedMigrationError(
           `SQLite table rebuild for '${toTable.name}' cannot preserve trigger '${trig.name}' without its SQL definition.`,
         );
       }
-      const referencesDropped = droppedCols.some((col) =>
-        new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(trig.sql!),
+      const referencedIdentifiers = extractSqliteTriggerReferencedIdentifiers(trig.sql, trig.name);
+      const referencesDropped = droppedColsLower.some((colLower) =>
+        referencedIdentifiers.has(colLower),
       );
       if (referencesDropped || columnRenames.size > 0) {
         throw new UnsupportedMigrationError(
@@ -329,7 +599,9 @@ function buildSqliteRebuildSql(
     insertStmt = `INSERT INTO ${tempRef} (${defaultCols.join(", ")}) SELECT ${defaultExprs.join(", ")} FROM ${fromRef};`;
   }
 
-  // Note: Do not emit BEGIN;/COMMIT; here because RelWave's SQLite migration runner wraps execution in db.transaction().
+  // Note: RelWave's SQLite migration runner disables PRAGMA foreign_keys before opening
+  // db.transaction(), executes PRAGMA foreign_key_check inside the transaction, and restores
+  // the prior foreign_keys setting afterwards. Keep these pragmas for standalone CLI runs too.
   const lines: string[] = [
     "PRAGMA foreign_keys=OFF;",
     buildCreateTableSql(schema, toTable, "sqlite", tempName),
@@ -364,6 +636,11 @@ function buildColumnModifyStatements(
   after: CanonicalColumn,
   dialect: CanonicalDialect,
 ): string[] {
+  if (dialect === "sqlite") {
+    throw new UnsupportedMigrationError(
+      `SQLite does not support ALTER/MODIFY COLUMN on ${tableRef}; a table rebuild is required.`,
+    );
+  }
   const colIdent = quoteIdent(after.name, dialect);
   if (dialect === "postgresql" || dialect === "duckdb") {
     const stmts: string[] = [];
@@ -475,13 +752,15 @@ const SQL_PHASE_ORDER: Record<string, number> = {
   ENUM_MODIFIED: 1,
   VIEW_DROPPED: 2,
   FK_DROPPED: 3,
-  FK_MODIFIED: 3,
   CHECK_DROPPED: 4,
   INDEX_DROPPED: 4,
   TABLE_DROPPED: 5,
+  TABLE_RENAME: 5.5,
   COLUMN_DROPPED: 6,
   COLUMN_MODIFIED: 6,
   COLUMN_ADDED: 6,
+  COLUMN_RENAME: 6,
+  SQLITE_REBUILD: 6,
   TABLE_ADDED: 7,
   CHECK_ADDED: 8,
   CHECK_MODIFIED: 8,
@@ -495,7 +774,35 @@ const SQL_PHASE_ORDER: Record<string, number> = {
 };
 
 function tableDependencyKey(schema: string | undefined, table: string): string {
-  return `${schema || ""}:${table}`;
+  return JSON.stringify([schema || "", table]);
+}
+
+function hasColumnResidualChange(before: CanonicalColumn, after: CanonicalColumn): boolean {
+  return (
+    before.type !== after.type ||
+    before.nullable !== after.nullable ||
+    (before.defaultValue ?? null) !== (after.defaultValue ?? null) ||
+    before.isPrimaryKey !== after.isPrimaryKey ||
+    before.isUnique !== after.isUnique
+  );
+}
+
+function splitFkModifiedItem(item: SchemaDiffItem): SchemaDiffItem[] {
+  if (item.type !== "FK_MODIFIED") return [item];
+  return [
+    {
+      ...item,
+      id: `${item.id}:drop`,
+      type: "FK_DROPPED",
+      after: undefined,
+    },
+    {
+      ...item,
+      id: `${item.id}:add`,
+      type: "FK_ADDED",
+      before: undefined,
+    },
+  ];
 }
 
 function sortTableAddedByDependencies(items: SchemaDiffItem[]): {
@@ -563,11 +870,15 @@ function sortTableAddedByDependencies(items: SchemaDiffItem[]): {
   };
 }
 
-function sortTableDroppedByDependencies(items: SchemaDiffItem[]): SchemaDiffItem[] {
+function sortTableDroppedByDependencies(items: SchemaDiffItem[]): {
+  ordered: SchemaDiffItem[];
+  cycleKeys: Set<string>;
+} {
   const keyToItem = new Map<string, SchemaDiffItem>();
   const keyOrder: string[] = [];
   for (const item of items) {
-    const key = tableDependencyKey(item.schema, item.tableOrCollection);
+    const tbl = item.before as CanonicalTable | undefined;
+    const key = tableDependencyKey(item.schema, tbl?.name || item.tableOrCollection);
     keyToItem.set(key, item);
     keyOrder.push(key);
   }
@@ -611,13 +922,18 @@ function sortTableDroppedByDependencies(items: SchemaDiffItem[]): SchemaDiffItem
     }
   }
 
+  const cycleKeys = new Set<string>();
   for (const key of keyOrder) {
     if (!visited.has(key)) {
+      cycleKeys.add(key);
       orderedKeys.push(key);
     }
   }
 
-  return orderedKeys.map((k) => keyToItem.get(k)!);
+  return {
+    ordered: orderedKeys.map((k) => keyToItem.get(k)!),
+    cycleKeys,
+  };
 }
 
 function expandSchemaAddedItems(items: SchemaDiffItem[]): SchemaDiffItem[] {
@@ -697,21 +1013,32 @@ function buildSqlStatementsFromDiff(
     acceptIds,
   );
 
-  // Table renames (plus any residual schema changes on the renamed table)
+  // Scheduled actions executed in strict SQL_PHASE_ORDER
+  const scheduledPhaseActions: Array<{ phase: number; seq: number; emit: () => void }> = [];
+  let actionSeq = 0;
+  const scheduleAction = (phase: number, emit: () => void) => {
+    scheduledPhaseActions.push({ phase, seq: actionSeq++, emit });
+  };
+
+  // Residual items emitted by accepted table renames, routed into the outer phase pipeline
+  const tableRenameResidualItems: SchemaDiffItem[] = [];
+
   for (const { drop, add } of tableRenames) {
     const oldRef = qualifyName(drop.schema, drop.tableOrCollection, dialect);
     const newRef = qualifyName(add.schema, add.tableOrCollection, dialect);
-    if (dialect === "mysql" || dialect === "mariadb" || dialect === "clickhouse") {
-      upStmts.push(`RENAME TABLE ${oldRef} TO ${newRef};`);
-      downStmts.push(`RENAME TABLE ${newRef} TO ${oldRef};`);
-    } else {
-      upStmts.push(
-        `ALTER TABLE ${oldRef} RENAME TO ${quoteIdent(add.tableOrCollection, dialect)};`,
-      );
-      downStmts.push(
-        `ALTER TABLE ${newRef} RENAME TO ${quoteIdent(drop.tableOrCollection, dialect)};`,
-      );
-    }
+    scheduleAction(SQL_PHASE_ORDER.TABLE_RENAME, () => {
+      if (dialect === "mysql" || dialect === "mariadb" || dialect === "clickhouse") {
+        upStmts.push(`RENAME TABLE ${oldRef} TO ${newRef};`);
+        downStmts.push(`RENAME TABLE ${newRef} TO ${oldRef};`);
+      } else {
+        upStmts.push(
+          `ALTER TABLE ${oldRef} RENAME TO ${quoteIdent(add.tableOrCollection, dialect)};`,
+        );
+        downStmts.push(
+          `ALTER TABLE ${newRef} RENAME TO ${quoteIdent(drop.tableOrCollection, dialect)};`,
+        );
+      }
+    });
 
     const oldTable = drop.before as CanonicalTable | undefined;
     const newTable = add.after as CanonicalTable | undefined;
@@ -728,34 +1055,75 @@ function buildSqlStatementsFromDiff(
       };
       const residualDiff = diffSchemas(residualSource, residualTarget, { detectRenames: false });
       if (residualDiff.items.length > 0) {
-        const residual = buildSqlStatementsFromDiff(
-          residualDiff,
-          residualSource,
-          residualTarget,
-          dialect,
-          { concurrentIndexes: options.concurrentIndexes },
-        );
-        upStmts.push(...residual.upStmts);
-        // Push residual down statements after rename-back so reversing downStmts undoes residual changes before renaming back.
-        downStmts.push(...residual.downStmts);
-        warnings.push(...residual.warnings);
-        if (residual.hasDestructive) hasDestructive = true;
+        if (dialect === "sqlite") {
+          scheduleAction(SQL_PHASE_ORDER.SQLITE_REBUILD, () => {
+            const residual = buildSqlStatementsFromDiff(
+              residualDiff,
+              residualSource,
+              residualTarget,
+              dialect,
+              { concurrentIndexes: options.concurrentIndexes },
+            );
+            upStmts.push(...residual.upStmts);
+            downStmts.push(...residual.downStmts);
+            warnings.push(...residual.warnings);
+            if (residual.hasDestructive) hasDestructive = true;
+          });
+        } else {
+          for (const rawItem of residualDiff.items) {
+            for (const splitItem of splitFkModifiedItem(rawItem)) {
+              const phase = SQL_PHASE_ORDER[splitItem.type] ?? 50;
+              if (phase < SQL_PHASE_ORDER.TABLE_DROPPED) {
+                tableRenameResidualItems.push({
+                  ...splitItem,
+                  schema: drop.schema,
+                  tableOrCollection: drop.tableOrCollection,
+                });
+              } else {
+                tableRenameResidualItems.push({
+                  ...splitItem,
+                  schema: add.schema,
+                  tableOrCollection: add.tableOrCollection,
+                });
+              }
+            }
+          }
+        }
       }
     }
   }
 
-  // SQLite: group table-rebuild triggers by table
-  const sqliteRebuildTables = new Set<string>();
+  // SQLite: group table-rebuild triggers (and column renames with residual changes) by table
+  const sqliteRebuildTables = new Map<string, { schema: string; tableName: string }>();
   if (dialect === "sqlite") {
     for (const item of diff.items) {
       if (consumedIds.has(item.id)) continue;
       if (SQLITE_REBUILD_TRIGGER_TYPES.has(item.type)) {
-        sqliteRebuildTables.add(`${item.schema || ""}:${item.tableOrCollection}`);
+        const key = tableDependencyKey(item.schema, item.tableOrCollection);
+        if (!sqliteRebuildTables.has(key)) {
+          sqliteRebuildTables.set(key, {
+            schema: item.schema || "",
+            tableName: item.tableOrCollection,
+          });
+        }
       }
     }
 
-    for (const key of sqliteRebuildTables) {
-      const [schema, tableName] = key.split(":");
+    for (const { drop, add } of columnRenames) {
+      const beforeCol = drop.before as CanonicalColumn | undefined;
+      const afterCol = add.after as CanonicalColumn | undefined;
+      if (beforeCol && afterCol && hasColumnResidualChange(beforeCol, afterCol)) {
+        const key = tableDependencyKey(drop.schema, drop.tableOrCollection);
+        if (!sqliteRebuildTables.has(key)) {
+          sqliteRebuildTables.set(key, {
+            schema: drop.schema || "",
+            tableName: drop.tableOrCollection,
+          });
+        }
+      }
+    }
+
+    for (const { schema, tableName } of sqliteRebuildTables.values()) {
       const srcTable = findTableInAst(sourceAst, schema || undefined, tableName);
       const tgtTable = findTableInAst(targetAst, schema || undefined, tableName);
       if (!srcTable || !tgtTable) continue;
@@ -772,6 +1140,10 @@ function buildSqlStatementsFromDiff(
             i.type === "INDEX_MODIFIED"),
       );
 
+      for (const i of tableItems) {
+        consumedIds.add(i.id);
+      }
+
       const renameMapUp = new Map<string, string>();
       const renameMapDown = new Map<string, string>();
       for (const pair of columnRenames) {
@@ -783,95 +1155,128 @@ function buildSqlStatementsFromDiff(
         }
       }
 
-      const destructiveItems = tableItems.filter((i) => i.severity === "destructive");
-      const upRebuild = buildSqliteRebuildSql(schema || undefined, srcTable, tgtTable, renameMapUp);
-      const downRebuild = buildSqliteRebuildSql(
-        schema || undefined,
-        tgtTable,
-        srcTable,
-        renameMapDown,
-      );
+      scheduleAction(SQL_PHASE_ORDER.SQLITE_REBUILD, () => {
+        const destructiveItems = tableItems.filter((i) => i.severity === "destructive");
+        const upRebuild = buildSqliteRebuildSql(
+          schema || undefined,
+          srcTable,
+          tgtTable,
+          renameMapUp,
+        );
+        const downRebuild = buildSqliteRebuildSql(
+          schema || undefined,
+          tgtTable,
+          srcTable,
+          renameMapDown,
+        );
 
-      if (upRebuild.triggerWarning) {
-        warnings.push(upRebuild.triggerWarning);
-      }
+        if (upRebuild.triggerWarning) {
+          warnings.push(upRebuild.triggerWarning);
+        }
 
-      if (destructiveItems.length > 0) {
-        hasDestructive = true;
-        const details = destructiveItems.map((d) => d.details).join("; ");
-        warnings.push(...destructiveItems.map((d) => d.details));
-        upStmts.push(`-- WARNING: Destructive operation: ${details}\n${upRebuild.sql}`);
-      } else {
-        upStmts.push(upRebuild.sql);
-      }
-      downStmts.push(downRebuild.sql);
-
-      for (const i of tableItems) {
-        consumedIds.add(i.id);
-      }
+        if (destructiveItems.length > 0) {
+          hasDestructive = true;
+          const details = destructiveItems.map((d) => d.details).join("; ");
+          warnings.push(...destructiveItems.map((d) => d.details));
+          upStmts.push(`-- WARNING: Destructive operation: ${details}\n${upRebuild.sql}`);
+        } else {
+          upStmts.push(upRebuild.sql);
+        }
+        downStmts.push(downRebuild.sql);
+      });
     }
   }
 
   // Remaining column renames (non-rebuilt tables), plus residual column modifications
   for (const { drop, add } of columnRenames) {
-    const key = `${drop.schema || ""}:${drop.tableOrCollection}`;
+    const key = tableDependencyKey(drop.schema, drop.tableOrCollection);
     if (sqliteRebuildTables.has(key)) continue;
-    const tableRef = qualifyName(drop.schema, drop.tableOrCollection, dialect);
-    const oldCol = quoteIdent(drop.objectName!, dialect);
-    const newCol = quoteIdent(add.objectName!, dialect);
-    upStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${oldCol} TO ${newCol};`);
-    downStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${newCol} TO ${oldCol};`);
+    scheduleAction(SQL_PHASE_ORDER.COLUMN_RENAME, () => {
+      const tableRef = qualifyName(drop.schema, drop.tableOrCollection, dialect);
+      const oldCol = quoteIdent(drop.objectName!, dialect);
+      const newCol = quoteIdent(add.objectName!, dialect);
+      upStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${oldCol} TO ${newCol};`);
+      downStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${newCol} TO ${oldCol};`);
 
-    const beforeCol = drop.before as CanonicalColumn | undefined;
-    const afterCol = add.after as CanonicalColumn | undefined;
-    if (beforeCol && afterCol) {
-      const normalizedBefore: CanonicalColumn = { ...beforeCol, name: afterCol.name };
-      const upMod = buildColumnModifyStatements(tableRef, normalizedBefore, afterCol, dialect);
-      const downMod = buildColumnModifyStatements(tableRef, afterCol, normalizedBefore, dialect);
-      if (normalizedBefore.isPrimaryKey !== afterCol.isPrimaryKey) {
-        const msg = `Primary key change on '${drop.tableOrCollection}.${afterCol.name}' requires manual SQL.`;
-        warnings.push(msg);
-        upMod.push(
-          `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
-        );
-        downMod.push(
-          `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
-        );
+      const beforeCol = drop.before as CanonicalColumn | undefined;
+      const afterCol = add.after as CanonicalColumn | undefined;
+      if (beforeCol && afterCol) {
+        const normalizedBefore: CanonicalColumn = { ...beforeCol, name: afterCol.name };
+        if (dialect === "sqlite") {
+          if (hasColumnResidualChange(normalizedBefore, afterCol)) {
+            throw new UnsupportedMigrationError(
+              `SQLite column rename on '${drop.tableOrCollection}.${afterCol.name}' with residual column changes requires a table rebuild.`,
+            );
+          }
+          return;
+        }
+        const upMod = buildColumnModifyStatements(tableRef, normalizedBefore, afterCol, dialect);
+        const downMod = buildColumnModifyStatements(tableRef, afterCol, normalizedBefore, dialect);
+        if (normalizedBefore.isPrimaryKey !== afterCol.isPrimaryKey) {
+          const msg = `Primary key change on '${drop.tableOrCollection}.${afterCol.name}' requires manual SQL.`;
+          warnings.push(msg);
+          upMod.push(
+            `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
+          );
+          downMod.push(
+            `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
+          );
+        }
+        if (upMod.length > 0) upStmts.push(upMod.join("\n"));
+        if (downMod.length > 0) downStmts.push(downMod.join("\n"));
       }
-      if (upMod.length > 0) upStmts.push(upMod.join("\n"));
-      if (downMod.length > 0) downStmts.push(downMod.join("\n"));
-    }
+    });
   }
 
-  const remainingItems = expandSchemaAddedItems(
+  const rawRemainingItems = expandSchemaAddedItems(
     diff.items.filter((item) => !consumedIds.has(item.id)),
   );
+  const remainingItems: SchemaDiffItem[] = [];
+  for (const item of rawRemainingItems) {
+    for (const splitItem of splitFkModifiedItem(item)) {
+      remainingItems.push(splitItem);
+    }
+  }
+  remainingItems.push(...tableRenameResidualItems);
 
   // Order remaining items by dependency phase, with topological sorting for TABLE_ADDED & TABLE_DROPPED
   const rawTableAdded = remainingItems.filter((i) => i.type === "TABLE_ADDED");
   const rawTableDropped = remainingItems.filter((i) => i.type === "TABLE_DROPPED");
   const { ordered: sortedTableAdded, cycleKeys } = sortTableAddedByDependencies(rawTableAdded);
-  const sortedTableDropped = sortTableDroppedByDependencies(rawTableDropped);
+  const { ordered: sortedTableDropped, cycleKeys: dropCycleKeys } =
+    sortTableDroppedByDependencies(rawTableDropped);
 
-  const otherItems = remainingItems.filter(
-    (i) => i.type !== "TABLE_ADDED" && i.type !== "TABLE_DROPPED",
-  );
-  const orderedItems = [
-    ...otherItems.filter((i) => (SQL_PHASE_ORDER[i.type] ?? 50) < SQL_PHASE_ORDER.TABLE_DROPPED),
-    ...sortedTableDropped,
-    ...otherItems.filter(
-      (i) =>
-        (SQL_PHASE_ORDER[i.type] ?? 50) > SQL_PHASE_ORDER.TABLE_DROPPED &&
-        (SQL_PHASE_ORDER[i.type] ?? 50) < SQL_PHASE_ORDER.TABLE_ADDED,
-    ),
-    ...sortedTableAdded,
-    ...otherItems.filter((i) => (SQL_PHASE_ORDER[i.type] ?? 50) > SQL_PHASE_ORDER.TABLE_ADDED),
-  ];
+  const dropCycleOmitFkNames = new Map<string, Set<string>>();
+  if (dropCycleKeys.size > 0 && dialect !== "sqlite" && dialect !== "clickhouse") {
+    for (const item of sortedTableDropped) {
+      const before = item.before as CanonicalTable | undefined;
+      if (!before) continue;
+      const key = tableDependencyKey(item.schema, before.name || item.tableOrCollection);
+      if (!dropCycleKeys.has(key)) continue;
+      const omitNames = new Set<string>();
+      for (const fk of before.foreignKeys || []) {
+        const targetKey = tableDependencyKey(
+          fk.referencedSchema || item.schema,
+          fk.referencedTable,
+        );
+        if (targetKey !== key && dropCycleKeys.has(targetKey)) {
+          omitNames.add(fk.name);
+          scheduleAction(SQL_PHASE_ORDER.TABLE_DROPPED, () => {
+            upStmts.push(buildDropFkSql(item.schema, item.tableOrCollection, fk.name, dialect));
+            downStmts.push(buildAddFkSql(item.schema, item.tableOrCollection, fk, dialect));
+          });
+        }
+      }
+      if (omitNames.size > 0) {
+        dropCycleOmitFkNames.set(key, omitNames);
+      }
+    }
+  }
 
   const deferredCycleFks: Array<{ schema?: string; tableName: string; fk: CanonicalForeignKey }> =
     [];
 
-  for (const item of orderedItems) {
+  const emitDiffItem = (item: SchemaDiffItem) => {
     switch (item.type) {
       case "SCHEMA_ADDED": {
         const schemaIdent = quoteIdent(item.tableOrCollection, dialect);
@@ -1012,9 +1417,11 @@ function buildSqlStatementsFromDiff(
       case "TABLE_DROPPED": {
         const tableRef = qualifyName(item.schema, item.tableOrCollection, dialect);
         const before = item.before as CanonicalTable | undefined;
+        const key = tableDependencyKey(item.schema, before?.name || item.tableOrCollection);
+        const omitFkNames = dropCycleOmitFkNames.get(key);
         const downSql = before
           ? [
-              buildCreateTableSql(item.schema, before, dialect),
+              buildCreateTableSql(item.schema, before, dialect, undefined, omitFkNames),
               ...(before.indexes || []).map((idx) =>
                 buildCreateIndexSql(item.schema, before.name, idx, dialect, false),
               ),
@@ -1090,9 +1497,19 @@ function buildSqlStatementsFromDiff(
           buildDropIndexSql(item.schema, item.tableOrCollection, idxName, dialect, concurrent),
         );
         if (before) {
-          downStmts.push(
-            buildCreateIndexSql(item.schema, item.tableOrCollection, before, dialect, concurrent),
-          );
+          const unsupportedReason = getUnsupportedSqlIndexReason(before, dialect);
+          if (unsupportedReason) {
+            warnings.push(
+              `Rollback for dropped index '${idxName}' on '${item.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
+            );
+            downStmts.push(
+              `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idxName, dialect)} (${unsupportedReason}).`,
+            );
+          } else {
+            downStmts.push(
+              buildCreateIndexSql(item.schema, item.tableOrCollection, before, dialect, concurrent),
+            );
+          }
         }
         break;
       }
@@ -1134,23 +1551,6 @@ function buildSqlStatementsFromDiff(
         }
         break;
       }
-      case "FK_MODIFIED": {
-        const before = item.before as CanonicalForeignKey;
-        const after = item.after as CanonicalForeignKey;
-        upStmts.push(
-          [
-            buildDropFkSql(item.schema, item.tableOrCollection, before.name, dialect),
-            buildAddFkSql(item.schema, item.tableOrCollection, after, dialect),
-          ].join("\n"),
-        );
-        downStmts.push(
-          [
-            buildDropFkSql(item.schema, item.tableOrCollection, after.name, dialect),
-            buildAddFkSql(item.schema, item.tableOrCollection, before, dialect),
-          ].join("\n"),
-        );
-        break;
-      }
       case "CHECK_ADDED": {
         const after = item.after as CanonicalCheck;
         upStmts.push(buildAddCheckSql(item.schema, item.tableOrCollection, after, dialect));
@@ -1186,7 +1586,8 @@ function buildSqlStatementsFromDiff(
       case "VIEW_ADDED": {
         const after = item.after as CanonicalView;
         const viewRef = qualifyName(item.schema, after.name, dialect);
-        upStmts.push(`CREATE VIEW ${viewRef} AS ${after.definition};`);
+        const body = extractViewQueryBody(after.definition);
+        upStmts.push(`CREATE VIEW ${viewRef} AS ${body};`);
         downStmts.push(`DROP VIEW IF EXISTS ${viewRef};`);
         break;
       }
@@ -1195,7 +1596,8 @@ function buildSqlStatementsFromDiff(
         const viewRef = qualifyName(item.schema, item.tableOrCollection, dialect);
         upStmts.push(`DROP VIEW IF EXISTS ${viewRef};`);
         if (before) {
-          downStmts.push(`CREATE VIEW ${viewRef} AS ${before.definition};`);
+          const body = extractViewQueryBody(before.definition);
+          downStmts.push(`CREATE VIEW ${viewRef} AS ${body};`);
         }
         break;
       }
@@ -1203,25 +1605,51 @@ function buildSqlStatementsFromDiff(
         const before = item.before as CanonicalView;
         const after = item.after as CanonicalView;
         const viewRef = qualifyName(item.schema, after.name, dialect);
+        const afterBody = extractViewQueryBody(after.definition);
+        const beforeBody = extractViewQueryBody(before.definition);
         if (dialect === "sqlite") {
-          upStmts.push(
-            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${after.definition};`,
-          );
+          upStmts.push(`DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${afterBody};`);
           downStmts.push(
-            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${before.definition};`,
+            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${beforeBody};`,
           );
         } else {
-          upStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${after.definition};`);
-          downStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${before.definition};`);
+          upStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${afterBody};`);
+          downStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${beforeBody};`);
         }
         break;
       }
     }
+  };
+
+  for (const item of sortedTableDropped) {
+    scheduleAction(SQL_PHASE_ORDER.TABLE_DROPPED, () => emitDiffItem(item));
+  }
+  for (const item of sortedTableAdded) {
+    scheduleAction(SQL_PHASE_ORDER.TABLE_ADDED, () => emitDiffItem(item));
+  }
+  for (const item of remainingItems) {
+    if (item.type === "TABLE_ADDED" || item.type === "TABLE_DROPPED") continue;
+    scheduleAction(SQL_PHASE_ORDER[item.type] ?? 50, () => emitDiffItem(item));
   }
 
-  for (const { schema, tableName, fk } of deferredCycleFks) {
-    upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
-    downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+  scheduledPhaseActions.sort((a, b) => a.phase - b.phase || a.seq - b.seq);
+
+  let deferredFksEmitted = false;
+  for (const action of scheduledPhaseActions) {
+    if (!deferredFksEmitted && action.phase > SQL_PHASE_ORDER.TABLE_ADDED) {
+      for (const { schema, tableName, fk } of deferredCycleFks) {
+        upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
+        downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+      }
+      deferredFksEmitted = true;
+    }
+    action.emit();
+  }
+  if (!deferredFksEmitted) {
+    for (const { schema, tableName, fk } of deferredCycleFks) {
+      upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
+      downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+    }
   }
 
   return { upStmts, downStmts, warnings, hasDestructive };
@@ -1296,6 +1724,18 @@ function generateMongoMigration(
     const coll = item.tableOrCollection;
 
     switch (item.type) {
+      case "TABLE_MODIFIED": {
+        const before = item.before as CanonicalCollection | undefined;
+        const after = item.after as CanonicalCollection | undefined;
+        if (before?.type === "view" || after?.type === "view") {
+          throw new UnsupportedMigrationError(
+            `MongoDB view/collection type transition for '${coll}' (${before?.type ?? "unknown"} -> ${after?.type ?? "unknown"}) is not supported in declarative .mql.json migrations.`,
+          );
+        }
+        throw new UnsupportedMigrationError(
+          `Unsupported MongoDB collection modification for '${coll}': ${item.details}`,
+        );
+      }
       case "COLLECTION_ADDED": {
         const after = item.after as CanonicalCollection;
         if (after.type === "view") {
@@ -1660,15 +2100,25 @@ export function generateIndexMigration(
       ),
     );
     if (idx.sqlDefinition) {
-      downStmts.push(
-        buildCreateIndexSql(
-          idx.schema,
-          idx.tableOrCollection,
-          idx.sqlDefinition,
-          dialect,
-          concurrentIndexes,
-        ),
-      );
+      const unsupportedReason = getUnsupportedSqlIndexReason(idx.sqlDefinition, dialect);
+      if (unsupportedReason) {
+        warnings.push(
+          `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
+        );
+        downStmts.push(
+          `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} (${unsupportedReason}).`,
+        );
+      } else {
+        downStmts.push(
+          buildCreateIndexSql(
+            idx.schema,
+            idx.tableOrCollection,
+            idx.sqlDefinition,
+            dialect,
+            concurrentIndexes,
+          ),
+        );
+      }
     } else if (idx.columns && idx.columns.length > 0 && idx.unique !== undefined) {
       downStmts.push(
         buildCreateIndexSql(

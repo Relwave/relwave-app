@@ -8,7 +8,7 @@ import type { ExplainPlanNode, NormalizedExplainPlan } from "../../types/perform
 import { SYSTEM_CONTEXT } from "./shared";
 
 function isIdentChar(ch: string): boolean {
-  return /[a-zA-Z0-9_$]/.test(ch);
+  return /[\p{L}\p{N}_$]/u.test(ch);
 }
 
 /**
@@ -103,7 +103,7 @@ export function redactQueryLiterals(query: string): string {
 
     // PostgreSQL dollar-quoted string literals: $$...$$ or $tag$...$tag$
     if (ch === "$") {
-      const dollarMatch = query.slice(i).match(/^\$([a-zA-Z_][a-zA-Z0-9_]*)?\$/);
+      const dollarMatch = query.slice(i).match(/^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u);
       if (dollarMatch) {
         const delim = dollarMatch[0];
         const closeIdx = query.indexOf(delim, i + delim.length);
@@ -116,7 +116,7 @@ export function redactQueryLiterals(query: string): string {
     }
 
     // Identifier starting with letter, underscore, or $: consume whole token without touching digits
-    if (/[a-zA-Z_$]/.test(ch)) {
+    if (/[\p{L}_$]/u.test(ch)) {
       const start = i;
       i++;
       while (i < len && isIdentChar(query[i])) {

@@ -48,6 +48,7 @@ export interface CanonicalTable {
   name: string;
   type: string;
   columns: CanonicalColumn[];
+  primaryKeyColumns?: string[];
   indexes: CanonicalIndex[];
   foreignKeys: CanonicalForeignKey[];
   checks: CanonicalCheck[];
