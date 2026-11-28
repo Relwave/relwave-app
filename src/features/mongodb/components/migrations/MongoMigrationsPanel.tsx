@@ -13,8 +13,11 @@ import {
   Clock,
   History,
   CheckCircle2,
+  Sparkles,
 } from "lucide-react";
 import { useDatabase } from "@/features/project/hooks/useDbQueries";
+import { useProjectByDatabaseId, useProjectDir } from "@/features/project/hooks/useProjectQueries";
+import { SchemaDiffMigrationDialog } from "@/features/database/components/SchemaDiffMigrationDialog";
 import { useMongoMigrations } from "../../hooks/useMongoMigrations";
 import { MongoMigrationCard, MigrationCardData } from "./MongoMigrationCard";
 import { MongoMigrationValidateDialog } from "./MongoMigrationValidateDialog";
@@ -24,12 +27,14 @@ import { MongoMigrationDetailDrawer } from "./MongoMigrationDetailDrawer";
 
 export interface MongoMigrationsPanelProps {
   dbId: string;
+  projectId?: string;
   databaseName?: string;
   isReadOnly?: boolean;
 }
 
 export function MongoMigrationsPanel({
   dbId,
+  projectId: projectIdProp,
   databaseName,
   isReadOnly: isReadOnlyProp,
 }: MongoMigrationsPanelProps) {
@@ -38,9 +43,14 @@ export function MongoMigrationsPanel({
   const isReadOnly =
     isReadOnlyProp ?? Boolean((dbConn as any)?.readOnly || (dbConn as any)?.readonly);
 
+  const { data: project } = useProjectByDatabaseId(projectIdProp ? undefined : dbId);
+  const effectiveProjectId = projectIdProp ?? project?.id;
+  const { data: projectDir } = useProjectDir(effectiveProjectId);
+
   const { data: migrationsData, isLoading, isFetching, refetch } = useMongoMigrations(dbId);
 
   // Dialog and drawer state
+  const [diffDialogOpen, setDiffDialogOpen] = useState(false);
   const [validateOpen, setValidateOpen] = useState(false);
   const [applyTarget, setApplyTarget] = useState<{ id?: string; name?: string } | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<{
@@ -249,6 +259,24 @@ export function MongoMigrationsPanel({
             variant="outline"
             size="sm"
             className="h-8 text-xs gap-1.5"
+            onClick={() => setDiffDialogOpen(true)}
+            disabled={isReadOnly || !effectiveProjectId}
+            title={
+              isReadOnly
+                ? "Database connection is read-only"
+                : effectiveProjectId
+                  ? "Inspect schema diff and generate migration"
+                  : "Link a project to generate migrations from schema diff"
+            }
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+            Generate from Diff
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs gap-1.5"
             onClick={() => setValidateOpen(true)}
             title="Statically validate a manifest file"
           >
@@ -433,6 +461,15 @@ export function MongoMigrationsPanel({
         dbId={dbId}
         migrationId={auditTarget}
         fallbackSummary={selectedSummary}
+      />
+
+      <SchemaDiffMigrationDialog
+        open={diffDialogOpen}
+        onOpenChange={setDiffDialogOpen}
+        projectId={effectiveProjectId}
+        dbId={dbId}
+        projectDir={projectDir}
+        onSaved={() => refetch()}
       />
     </div>
   );

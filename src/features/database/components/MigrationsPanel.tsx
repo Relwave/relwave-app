@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -8,6 +9,7 @@ import {
   Trash2,
   Eye,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -18,14 +20,27 @@ import { useMigrationsPanel } from "../hooks/useMigrationsPanel";
 import { cn } from "@/lib/utils";
 import { formatTimestamp } from "@/lib/utils";
 import { MigrationsPanelLoadingState } from "@/features/database/components/MigrationsPanelLoadingState";
+import { useProjectByDatabaseId, useProjectDir } from "@/features/project/hooks/useProjectQueries";
+import { SchemaDiffMigrationDialog } from "./SchemaDiffMigrationDialog";
 
 interface MigrationsPanelProps {
   migrations: MigrationsData;
   baselined: boolean;
   dbId: string;
+  projectId?: string;
 }
 
-export default function MigrationsPanel({ migrations, baselined, dbId }: MigrationsPanelProps) {
+export default function MigrationsPanel({
+  migrations,
+  baselined,
+  dbId,
+  projectId: projectIdProp,
+}: MigrationsPanelProps) {
+  const [diffDialogOpen, setDiffDialogOpen] = useState(false);
+  const { data: project } = useProjectByDatabaseId(projectIdProp ? undefined : dbId);
+  const effectiveProjectId = projectIdProp ?? project?.id;
+  const { data: projectDir } = useProjectDir(effectiveProjectId);
+
   const {
     allMigrations,
     applied,
@@ -49,23 +64,40 @@ export default function MigrationsPanel({ migrations, baselined, dbId }: Migrati
     <>
       <Card className="h-full flex flex-col border-border/50">
         <CardHeader className="border-b border-border/50 pb-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Database className="h-4 w-4" />
               Migrations
             </CardTitle>
-            <Badge variant={baselined ? "default" : "secondary"} className="text-xs">
-              {baselined ? "Baselined" : "Not Baselined"}
-            </Badge>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
-            </Button>
+            <div className="flex items-center gap-2">
+              <Badge variant={baselined ? "default" : "secondary"} className="text-xs">
+                {baselined ? "Baselined" : "Not Baselined"}
+              </Badge>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs gap-1.5"
+                onClick={() => setDiffDialogOpen(true)}
+                disabled={!effectiveProjectId}
+                title={
+                  effectiveProjectId
+                    ? "Inspect schema diff and generate migration"
+                    : "Link a project to generate migrations from schema diff"
+                }
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Generate from Diff
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
+              </Button>
+            </div>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
             Schema version control and migration status
@@ -144,6 +176,13 @@ export default function MigrationsPanel({ migrations, baselined, dbId }: Migrati
           </div>
         </div>
       )}
+      <SchemaDiffMigrationDialog
+        open={diffDialogOpen}
+        onOpenChange={setDiffDialogOpen}
+        projectId={effectiveProjectId}
+        dbId={dbId}
+        projectDir={projectDir}
+      />
     </>
   );
 }

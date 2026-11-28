@@ -1,6 +1,52 @@
 import { bridgeRequest } from "./bridgeClient";
 import { analyticsService } from "../analytics";
 
+export type SchemaDiffMode = "live-vs-snapshot" | "live-vs-ref" | "ref-vs-ref";
+export type DiffSeverity = "safe" | "warning" | "destructive";
+
+export interface SchemaDiffSummary {
+  total: number;
+  safe: number;
+  warning: number;
+  destructive: number;
+}
+
+export interface SchemaDiffItem {
+  id: string;
+  type: string;
+  severity: DiffSeverity;
+  schema?: string;
+  tableOrCollection: string;
+  objectName?: string;
+  before?: unknown;
+  after?: unknown;
+  details: string;
+  renameCandidate?: string;
+}
+
+export interface SchemaDiffResult {
+  hasChanges: boolean;
+  sourceLabel: string;
+  targetLabel: string;
+  dialect: string;
+  summary: SchemaDiffSummary;
+  items: SchemaDiffItem[];
+}
+
+export interface GeneratedMigrationResult {
+  version?: string;
+  filename: string;
+  filepath?: string;
+  format: "sql" | "mql";
+  content: string;
+  upSql?: string;
+  downSql?: string;
+  manifest?: Record<string, unknown>;
+  warnings: string[];
+  hasDestructive: boolean;
+  diff: SchemaDiffResult;
+}
+
 class MigrationService {
   /**
    * Generate CREATE TABLE migration file
@@ -112,6 +158,51 @@ class MigrationService {
     } catch (error: any) {
       console.error("Failed to get migration SQL:", error);
       throw new Error(`Failed to get migration SQL: ${error.message}`);
+    }
+  }
+
+  /**
+   * Compare two schema sources and return structured diff items.
+   */
+  async diffSchema(params: {
+    projectId: string;
+    mode: SchemaDiffMode;
+    sourceRef?: string;
+    targetRef?: string;
+    detectRenames?: boolean;
+  }): Promise<SchemaDiffResult> {
+    try {
+      const result = await bridgeRequest("migration.diffSchema", params);
+      return result?.data;
+    } catch (error: any) {
+      console.error("Failed to diff schema:", error);
+      throw new Error(`Failed to diff schema: ${error.message}`);
+    }
+  }
+
+  /**
+   * Generate a migration preview or save a migration file from schema diff.
+   */
+  async generateFromDiff(params: {
+    projectId: string;
+    mode: SchemaDiffMode;
+    sourceRef?: string;
+    targetRef?: string;
+    name?: string;
+    save?: boolean;
+    acceptRenameIds?: string[];
+    confirmDestructive?: boolean;
+    concurrentIndexes?: boolean;
+  }): Promise<GeneratedMigrationResult> {
+    try {
+      const result = await bridgeRequest("migration.generateFromDiff", params);
+      if (params.save && result?.data) {
+        analyticsService.trackMigrationCreated();
+      }
+      return result?.data;
+    } catch (error: any) {
+      console.error("Failed to generate migration from diff:", error);
+      throw new Error(`Failed to generate migration from diff: ${error.message}`);
     }
   }
 }
