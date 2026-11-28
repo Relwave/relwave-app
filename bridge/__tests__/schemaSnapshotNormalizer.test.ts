@@ -1,0 +1,264 @@
+import { describe, expect, test } from "@jest/globals";
+import {
+  canonicalizeType,
+  INTERNAL_MIGRATION_TABLES,
+  normalizeExpression,
+  normalizeLiveSqlSchemas,
+  normalizeMongoIntrospection,
+  normalizeSchemaFile,
+} from "../src/services/schemaSnapshotNormalizer";
+import type { SchemaFile } from "../src/services/projectStore";
+
+describe("schemaSnapshotNormalizer", () => {
+  test("canonicalizes PostgreSQL and MySQL type aliases", () => {
+    expect(canonicalizeType("int4", "postgresql")).toBe("integer");
+    expect(canonicalizeType("INT8", "postgresql")).toBe("bigint");
+    expect(canonicalizeType("bool", "postgresql")).toBe("boolean");
+    expect(canonicalizeType("timestamptz", "postgresql")).toBe("timestamp with time zone");
+    expect(canonicalizeType("character varying(120)", "postgresql")).toBe("varchar(120)");
+
+    expect(canonicalizeType("int(11)", "mysql")).toBe("int");
+    expect(canonicalizeType("bigint(20) unsigned", "mysql")).toBe("bigint unsigned");
+    expect(canonicalizeType("tinyint(4)", "mariadb")).toBe("tinyint");
+  });
+
+  test("normalizes whitespace and identifier quoting in expressions", () => {
+    expect(normalizeExpression('  ( "age"  >  0 )  ')).toBe("(age > 0)");
+    expect(normalizeExpression("`status` IN ('active',  'pending')")).toBe(
+      "status IN ('active', 'pending')",
+    );
+    expect(normalizeExpression("   ")).toBeNull();
+    expect(normalizeExpression(null)).toBeNull();
+  });
+
+  test("excludes all internal migration tables and sorts deterministically", () => {
+    const schemaFile: SchemaFile = {
+      version: 2,
+      projectId: "proj-1",
+      databaseId: "db-1",
+      dialect: "postgresql",
+      cachedAt: "2026-01-01T00:00:00Z",
+      relwaveVersion: "1.3.5",
+      schemaHash: "abc",
+      schemas: [
+        {
+          name: "z_schema",
+          tables: [],
+          enums: [],
+          views: [],
+        },
+        {
+          name: "public",
+          tables: [
+            ...Array.from(INTERNAL_MIGRATION_TABLES).map((name) => ({
+              name,
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            })),
+            {
+              name: "users",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "email",
+                  type: "character varying(255)",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 2,
+                },
+                {
+                  name: "id",
+                  type: "int4",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: true,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [
+                { name: "idx_z", columns: ["email"], unique: true },
+                { name: "idx_a", columns: ["id"], unique: true },
+              ],
+              foreignKeys: [],
+              checks: [],
+            },
+            {
+              name: "accounts",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+          enums: [
+            { name: "role_enum", values: ["admin", "user"] },
+            { name: "alert_enum", values: ["low", "high"] },
+          ],
+          views: [
+            { name: "v_users", definition: 'SELECT  "id"  FROM  "users"' },
+            { name: "v_accounts", definition: "SELECT 1" },
+          ],
+        },
+      ],
+    };
+
+    const ast = normalizeSchemaFile(schemaFile);
+    expect(ast.dialect).toBe("postgresql");
+    expect(ast.schemas.map((s) => s.name)).toEqual(["public", "z_schema"]);
+
+    const pub = ast.schemas[0];
+    expect(pub.tables.map((t) => t.name)).toEqual(["accounts", "users"]);
+    expect(pub.enums.map((e) => e.name)).toEqual(["alert_enum", "role_enum"]);
+    expect(pub.views.map((v) => v.name)).toEqual(["v_accounts", "v_users"]);
+    expect(pub.views[1].definition).toBe("SELECT id FROM users");
+
+    const users = pub.tables[1];
+    expect(users.columns.map((c) => c.name)).toEqual(["email", "id"]);
+    expect(users.columns[0].type).toBe("varchar(255)");
+    expect(users.columns[1].type).toBe("integer");
+    expect(users.indexes.map((i) => i.name)).toEqual(["idx_a", "idx_z"]);
+  });
+
+  test("normalizes live SQL introspection with flat index/FK rows", () => {
+    const live = {
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              name: "orders",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "id",
+                  type: "int8",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: true,
+                  ordinalPosition: 1,
+                },
+                {
+                  name: "user_id",
+                  type: "int8",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: true,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 2,
+                },
+              ],
+              indexes: [
+                {
+                  table_name: "orders",
+                  index_name: "idx_orders_composite",
+                  column_name: "id",
+                  is_unique: false,
+                  is_primary: false,
+                  index_type: "BTREE",
+                  ordinal_position: 2,
+                },
+                {
+                  table_name: "orders",
+                  index_name: "idx_orders_composite",
+                  column_name: "user_id",
+                  is_unique: false,
+                  is_primary: false,
+                  index_type: "BTREE",
+                  ordinal_position: 1,
+                },
+              ],
+              foreignKeys: [
+                {
+                  constraint_name: "fk_orders_user",
+                  source_schema: "public",
+                  source_table: "orders",
+                  source_column: "user_id",
+                  target_schema: "public",
+                  target_table: "users",
+                  target_column: "id",
+                  update_rule: "no action",
+                  delete_rule: "cascade",
+                  ordinal_position: 1,
+                },
+              ],
+              checkConstraints: [
+                {
+                  constraint_name: "chk_positive",
+                  definition: '( "id" > 0 )',
+                },
+              ],
+            },
+            {
+              name: "_relwave_migrations",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checkConstraints: [],
+            },
+          ],
+          enumTypes: [{ enum_name: "status", enum_value: "open" }],
+        },
+      ],
+    };
+
+    const ast = normalizeLiveSqlSchemas(live, "postgres");
+    expect(ast.dialect).toBe("postgresql");
+    const orders = ast.schemas[0].tables[0];
+    expect(ast.schemas[0].tables).toHaveLength(1);
+    expect(orders.indexes[0].columns).toEqual(["user_id", "id"]);
+    expect(orders.foreignKeys[0]).toEqual({
+      name: "fk_orders_user",
+      columns: ["user_id"],
+      referencedSchema: "public",
+      referencedTable: "users",
+      referencedColumns: ["id"],
+      onDelete: "CASCADE",
+      onUpdate: "NO ACTION",
+    });
+    expect(orders.checks[0]).toEqual({
+      name: "chk_positive",
+      expression: "(id > 0)",
+    });
+    expect(ast.schemas[0].enums[0]).toEqual({
+      name: "status",
+      values: ["open"],
+    });
+  });
+
+  test("normalizes MongoDB introspection and filters system/internal collections", () => {
+    const ast = normalizeMongoIntrospection([
+      {
+        name: "users",
+        type: "collection",
+        indexes: [
+          { name: "email_1", key: { email: 1 }, unique: true },
+          { name: "_id_", key: { _id: 1 }, unique: false },
+        ],
+        validator: { $jsonSchema: { bsonType: "object" } },
+      },
+      { name: "system.views", type: "view" },
+      { name: "_relwave_migrations", type: "collection" },
+    ]);
+
+    expect(ast.dialect).toBe("mongodb");
+    expect(ast.collections).toHaveLength(1);
+    expect(ast.collections![0].indexes.map((i) => i.name)).toEqual(["_id_", "email_1"]);
+  });
+});

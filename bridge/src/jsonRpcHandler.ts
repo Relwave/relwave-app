@@ -198,6 +198,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   );
   rpcRegister(rpc, "migration.delete", (p, id) => migrationHandlers.handleDeleteMigration(p, id));
   rpcRegister(rpc, "migration.getSQL", (p, id) => migrationHandlers.handleGetMigrationSQL(p, id));
+  rpcRegister(rpc, "migration.diffSchema", (p, id) => migrationHandlers.handleDiffSchema(p, id));
 
   // ==========================================
   // STATISTICS HANDLERS

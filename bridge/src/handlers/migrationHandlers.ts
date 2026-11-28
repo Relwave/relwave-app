@@ -8,6 +8,10 @@ import fs from "fs";
 import { projectStoreInstance } from "../services/projectStore";
 import { mongoMigrationEngine } from "../services/mongoMigrationEngine";
 import { selectDb, MongoApiError } from "../connectors/mongo";
+import { gitServiceInstance } from "../services/gitService";
+import { normalizeSchemaFile } from "../services/schemaSnapshotNormalizer";
+import { diffSchemas } from "../services/schemaDiffEngine";
+import { introspectLiveCanonicalAST } from "../services/liveSchemaIntrospector";
 
 export class MigrationHandlers {
   constructor(
@@ -827,6 +831,134 @@ export class MigrationHandlers {
     } catch (e: any) {
       this.logger?.error({ e }, "migration.getSQL failed");
       this.rpc.sendError(id, { code: "IO_ERROR", message: String(e) });
+    }
+  }
+
+  /**
+   * Compare two schema sources (live-vs-snapshot, live-vs-ref, ref-vs-ref)
+   * and return a structured SchemaDiffResult.
+   */
+  async handleDiffSchema(params: any, id: number | string) {
+    try {
+      const { projectId, mode = "live-vs-snapshot", sourceRef, targetRef } = params || {};
+      if (!projectId) {
+        return this.rpc.sendError(id, { code: "BAD_REQUEST", message: "Missing projectId" });
+      }
+
+      const project = await projectStoreInstance.getProject(projectId);
+      if (!project) {
+        return this.rpc.sendError(id, { code: "NOT_FOUND", message: "Project not found" });
+      }
+
+      const schemaRelPath = "schema/schema.json";
+
+      if (mode === "live-vs-snapshot") {
+        if (!project.databaseId) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Project has no database ID",
+          });
+        }
+        const savedSchema = await projectStoreInstance.getSchema(projectId);
+        if (!savedSchema) {
+          return this.rpc.sendError(id, {
+            code: "NOT_FOUND",
+            message: "No saved schema snapshot found for project",
+          });
+        }
+
+        const snapshotAST = normalizeSchemaFile(savedSchema);
+        const liveAST = await introspectLiveCanonicalAST(
+          this.dbService,
+          this.queryExecutor,
+          project.databaseId,
+        );
+        const result = diffSchemas(snapshotAST, liveAST, {
+          sourceLabel: "snapshot",
+          targetLabel: "live",
+        });
+        return this.rpc.sendResponse(id, { ok: true, data: result });
+      }
+
+      if (mode === "live-vs-ref") {
+        if (!project.databaseId) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Project has no database ID",
+          });
+        }
+        if (!targetRef) {
+          return this.rpc.sendError(id, { code: "BAD_REQUEST", message: "Missing targetRef" });
+        }
+
+        const projectDir = await projectStoreInstance.resolveProjectDir(projectId);
+        const rawRefJson = await gitServiceInstance.getFileAtRef(
+          projectDir,
+          schemaRelPath,
+          targetRef,
+        );
+        if (rawRefJson === null) {
+          return this.rpc.sendError(id, {
+            code: "NOT_FOUND",
+            message: `Schema snapshot not found at ref ${targetRef}`,
+          });
+        }
+
+        const refAST = normalizeSchemaFile(JSON.parse(rawRefJson));
+        const liveAST = await introspectLiveCanonicalAST(
+          this.dbService,
+          this.queryExecutor,
+          project.databaseId,
+        );
+        const result = diffSchemas(liveAST, refAST, {
+          sourceLabel: "live",
+          targetLabel: targetRef,
+        });
+        return this.rpc.sendResponse(id, { ok: true, data: result });
+      }
+
+      if (mode === "ref-vs-ref") {
+        if (!sourceRef || !targetRef) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Missing sourceRef or targetRef",
+          });
+        }
+
+        const projectDir = await projectStoreInstance.resolveProjectDir(projectId);
+        const [rawSourceJson, rawTargetJson] = await Promise.all([
+          gitServiceInstance.getFileAtRef(projectDir, schemaRelPath, sourceRef),
+          gitServiceInstance.getFileAtRef(projectDir, schemaRelPath, targetRef),
+        ]);
+
+        if (rawSourceJson === null) {
+          return this.rpc.sendError(id, {
+            code: "NOT_FOUND",
+            message: `Schema snapshot not found at ref ${sourceRef}`,
+          });
+        }
+        if (rawTargetJson === null) {
+          return this.rpc.sendError(id, {
+            code: "NOT_FOUND",
+            message: `Schema snapshot not found at ref ${targetRef}`,
+          });
+        }
+
+        const sourceAST = normalizeSchemaFile(JSON.parse(rawSourceJson));
+        const targetAST = normalizeSchemaFile(JSON.parse(rawTargetJson));
+        const result = diffSchemas(sourceAST, targetAST, {
+          sourceLabel: sourceRef,
+          targetLabel: targetRef,
+        });
+        return this.rpc.sendResponse(id, { ok: true, data: result });
+      }
+
+      return this.rpc.sendError(id, {
+        code: "BAD_REQUEST",
+        message: `Unsupported diff mode: ${mode}`,
+      });
+    } catch (e: any) {
+      this.sendMigrationError(id, e, "migration.diffSchema failed");
     }
   }
 }
