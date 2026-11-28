@@ -140,6 +140,8 @@ export function hashPerformanceAnalysis(
       totalCost: input.plan?.totalCost ?? null,
       rowsExamined: input.plan?.rowsExamined ?? null,
       rowsReturned: input.plan?.rowsReturned ?? null,
+      executionTimeMs: input.plan?.executionTimeMs ?? null,
+      planningTimeMs: input.plan?.planningTimeMs ?? null,
       bottlenecks: input.plan?.bottlenecks ?? [],
       planTree: input.plan?.planTree ?? null,
     },

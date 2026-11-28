@@ -61,6 +61,57 @@ export function toggleRenameCandidateId(currentIds: string[], itemId: string): s
   return [...currentIds, itemId];
 }
 
+export interface PreviewInputSnapshot {
+  projectId: string;
+  mode: SchemaDiffMode;
+  sourceRef: string;
+  targetRef: string;
+  acceptRenameIds: string[];
+  concurrentIndexes: boolean;
+}
+
+/**
+ * Normalizes diff/preview inputs into a canonical snapshot for comparison.
+ */
+export function normalizePreviewInputs(params: {
+  projectId: string;
+  mode: SchemaDiffMode;
+  sourceRef: string;
+  targetRef: string;
+  acceptRenameIds: string[];
+  concurrentIndexes: boolean;
+}): PreviewInputSnapshot {
+  return {
+    projectId: params.projectId,
+    mode: params.mode,
+    sourceRef: params.mode === "ref-vs-ref" ? params.sourceRef.trim() : "",
+    targetRef: params.mode !== "live-vs-snapshot" ? params.targetRef.trim() : "",
+    acceptRenameIds: [...params.acceptRenameIds].sort(),
+    concurrentIndexes: params.concurrentIndexes,
+  };
+}
+
+/**
+ * Returns true when the current inputs match the last successfully previewed inputs.
+ */
+export function doPreviewInputsMatch(
+  snapshot: PreviewInputSnapshot | null,
+  current: PreviewInputSnapshot,
+): boolean {
+  if (!snapshot) return false;
+  if (
+    snapshot.projectId !== current.projectId ||
+    snapshot.mode !== current.mode ||
+    snapshot.sourceRef !== current.sourceRef ||
+    snapshot.targetRef !== current.targetRef ||
+    snapshot.concurrentIndexes !== current.concurrentIndexes ||
+    snapshot.acceptRenameIds.length !== current.acceptRenameIds.length
+  ) {
+    return false;
+  }
+  return snapshot.acceptRenameIds.every((id, idx) => id === current.acceptRenameIds[idx]);
+}
+
 /**
  * Determine whether saving the generated migration is allowed.
  */
@@ -68,9 +119,22 @@ export function canSaveGeneratedMigration(params: {
   generated: GeneratedMigrationResult | null;
   confirmDestructive: boolean;
   isSaving: boolean;
+  isScanning?: boolean;
+  isGeneratingPreview?: boolean;
+  hasRequiredRefs?: boolean;
+  previewMatchesInputs?: boolean;
 }): boolean {
-  const { generated, confirmDestructive, isSaving } = params;
-  if (!generated || isSaving) return false;
+  const {
+    generated,
+    confirmDestructive,
+    isSaving,
+    isScanning = false,
+    isGeneratingPreview = false,
+    hasRequiredRefs: refsValid = true,
+    previewMatchesInputs = true,
+  } = params;
+  if (!generated || isSaving || isScanning || isGeneratingPreview) return false;
+  if (!refsValid || !previewMatchesInputs) return false;
   if (!generated.diff.hasChanges) return false;
   if (generated.hasDestructive && !confirmDestructive) return false;
   return true;
@@ -94,7 +158,7 @@ export interface UseSchemaDiffMigrationOptions {
   dbId?: string;
   projectDir?: string | null;
   open?: boolean;
-  onSaved?: () => void;
+  onSaved?: (meta?: { stagingFailed?: boolean }) => void;
 }
 
 /**
@@ -122,10 +186,18 @@ export function useSchemaDiffMigration({
 
   const [diffResult, setDiffResult] = useState<SchemaDiffResult | null>(null);
   const [generated, setGenerated] = useState<GeneratedMigrationResult | null>(null);
+  const [previewedInputs, setPreviewedInputs] = useState<PreviewInputSnapshot | null>(null);
+  const [pendingStageFile, setPendingStageFile] = useState<{
+    filepath: string;
+    filename: string;
+  } | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const diffRequestIdRef = useRef(0);
+  const previewRequestIdRef = useRef(0);
 
   const migrationNameRef = useRef(migrationName);
   migrationNameRef.current = migrationName;
@@ -149,25 +221,46 @@ export function useSchemaDiffMigration({
       const activeTarget = opts?.targetRef ?? targetRef;
       if (!hasRequiredRefs(activeMode, activeSource, activeTarget)) return;
 
+      const activeRenameIds = opts?.renameIds ?? acceptRenameIdsRef.current;
+      const activeConcurrent = opts?.concurrent ?? concurrentIndexesRef.current;
+      const snapshot = normalizePreviewInputs({
+        projectId,
+        mode: activeMode,
+        sourceRef: activeSource,
+        targetRef: activeTarget,
+        acceptRenameIds: activeRenameIds,
+        concurrentIndexes: activeConcurrent,
+      });
+
+      const requestId = ++previewRequestIdRef.current;
       setIsGeneratingPreview(true);
+      setPreviewedInputs(null);
+      setPendingStageFile(null);
       setError(null);
       try {
         const preview = await migrationService.generateFromDiff({
           projectId,
           mode: activeMode,
-          sourceRef: activeMode === "ref-vs-ref" ? activeSource.trim() : undefined,
-          targetRef: activeMode !== "live-vs-snapshot" ? activeTarget.trim() : undefined,
+          sourceRef: snapshot.sourceRef || undefined,
+          targetRef: snapshot.targetRef || undefined,
           name: (opts?.name ?? migrationNameRef.current).trim() || undefined,
           save: false,
-          acceptRenameIds: opts?.renameIds ?? acceptRenameIdsRef.current,
+          acceptRenameIds: activeRenameIds,
           confirmDestructive: true,
-          concurrentIndexes: opts?.concurrent ?? concurrentIndexesRef.current,
+          concurrentIndexes: activeConcurrent,
         });
+        if (previewRequestIdRef.current !== requestId) return;
         setGenerated(preview);
+        setPreviewedInputs(snapshot);
       } catch (err: any) {
+        if (previewRequestIdRef.current !== requestId) return;
+        setGenerated(null);
+        setPreviewedInputs(null);
         setError(err?.message ?? "Failed to generate migration preview");
       } finally {
-        setIsGeneratingPreview(false);
+        if (previewRequestIdRef.current === requestId) {
+          setIsGeneratingPreview(false);
+        }
       }
     },
     [projectId, mode, sourceRef, targetRef],
@@ -180,7 +273,14 @@ export function useSchemaDiffMigration({
       const activeSource = opts?.sourceRef ?? sourceRef;
       const activeTarget = opts?.targetRef ?? targetRef;
 
+      const scanId = ++diffRequestIdRef.current;
+      previewRequestIdRef.current += 1;
+      setIsGeneratingPreview(false);
+      setPreviewedInputs(null);
+      setPendingStageFile(null);
+
       if (!hasRequiredRefs(activeMode, activeSource, activeTarget)) {
+        setIsScanning(false);
         setDiffResult(null);
         setGenerated(null);
         return;
@@ -199,6 +299,7 @@ export function useSchemaDiffMigration({
           targetRef: activeMode !== "live-vs-snapshot" ? activeTarget.trim() : undefined,
           detectRenames: true,
         });
+        if (diffRequestIdRef.current !== scanId) return;
         setDiffResult(diff);
 
         if (diff.hasChanges) {
@@ -210,13 +311,18 @@ export function useSchemaDiffMigration({
           });
         } else {
           setGenerated(null);
+          setPreviewedInputs(null);
         }
       } catch (err: any) {
+        if (diffRequestIdRef.current !== scanId) return;
         setDiffResult(null);
         setGenerated(null);
+        setPreviewedInputs(null);
         setError(err?.message ?? "Failed to diff schema");
       } finally {
-        setIsScanning(false);
+        if (diffRequestIdRef.current === scanId) {
+          setIsScanning(false);
+        }
       }
     },
     [projectId, mode, sourceRef, targetRef, generatePreview],
@@ -224,10 +330,19 @@ export function useSchemaDiffMigration({
 
   // Auto-scan when dialog opens in live-vs-snapshot mode (or when refs are already set)
   useEffect(() => {
-    if (!open || !projectId) return;
+    if (!open || !projectId) {
+      setPendingStageFile(null);
+      return;
+    }
     if (hasRequiredRefs(mode, sourceRef, targetRef)) {
       void runDiff();
     }
+    return () => {
+      diffRequestIdRef.current += 1;
+      previewRequestIdRef.current += 1;
+      setIsScanning(false);
+      setIsGeneratingPreview(false);
+    };
     // Intentionally trigger on dialog open or mode/ref changes
   }, [open, projectId, mode, sourceRef, targetRef, runDiff]);
 
@@ -257,75 +372,155 @@ export function useSchemaDiffMigration({
 
   const groupedItems = useMemo(() => groupDiffItemsByTarget(filteredItems), [filteredItems]);
 
+  const currentPreviewInputs = useMemo(
+    () =>
+      projectId
+        ? normalizePreviewInputs({
+            projectId,
+            mode,
+            sourceRef,
+            targetRef,
+            acceptRenameIds,
+            concurrentIndexes,
+          })
+        : null,
+    [projectId, mode, sourceRef, targetRef, acceptRenameIds, concurrentIndexes],
+  );
+
+  const previewMatchesInputs = useMemo(
+    () =>
+      currentPreviewInputs !== null && doPreviewInputsMatch(previewedInputs, currentPreviewInputs),
+    [previewedInputs, currentPreviewInputs],
+  );
+
+  const refsValid = useMemo(
+    () => hasRequiredRefs(mode, sourceRef, targetRef),
+    [mode, sourceRef, targetRef],
+  );
+
   const canSave = useMemo(
     () =>
       canSaveGeneratedMigration({
         generated,
         confirmDestructive,
         isSaving,
+        isScanning,
+        isGeneratingPreview,
+        hasRequiredRefs: refsValid,
+        previewMatchesInputs,
       }),
-    [generated, confirmDestructive, isSaving],
+    [
+      generated,
+      confirmDestructive,
+      isSaving,
+      isScanning,
+      isGeneratingPreview,
+      refsValid,
+      previewMatchesInputs,
+    ],
   );
 
   const saveMigration = useCallback(
     async (stageInGit = false) => {
-      if (!projectId || !canSave) return;
+      if (stageInGit && pendingStageFile && projectDir) {
+        setIsSaving(true);
+        setError(null);
+        try {
+          await gitService.gitStage(projectDir, [pendingStageFile.filepath]);
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: gitKeys.status(projectDir) }),
+            queryClient.invalidateQueries({ queryKey: gitKeys.changes(projectDir) }),
+          ]);
+          const stagedFilename = pendingStageFile.filename;
+          setPendingStageFile(null);
+          toast.success("Migration staged in Git", { description: stagedFilename });
+          onSaved?.();
+        } catch (stageErr: any) {
+          const stageMsg = stageErr?.message ?? "Failed to stage migration in Git";
+          setError(
+            `Migration saved (${pendingStageFile.filename}), but Git staging failed: ${stageMsg}`,
+          );
+          toast.warning("Migration saved, but Git staging failed", {
+            description: stageMsg,
+          });
+        } finally {
+          setIsSaving(false);
+        }
+        return;
+      }
+
+      if (!projectId || !canSave || !previewedInputs) return;
 
       setIsSaving(true);
       setError(null);
+      let saved: GeneratedMigrationResult;
       try {
-        const saved = await migrationService.generateFromDiff({
-          projectId,
-          mode,
-          sourceRef: mode === "ref-vs-ref" ? sourceRef.trim() : undefined,
-          targetRef: mode !== "live-vs-snapshot" ? targetRef.trim() : undefined,
+        saved = await migrationService.generateFromDiff({
+          projectId: previewedInputs.projectId,
+          mode: previewedInputs.mode,
+          sourceRef: previewedInputs.sourceRef || undefined,
+          targetRef: previewedInputs.targetRef || undefined,
           name: migrationName.trim() || undefined,
           save: true,
-          acceptRenameIds,
+          acceptRenameIds: previewedInputs.acceptRenameIds,
           confirmDestructive,
-          concurrentIndexes,
+          concurrentIndexes: previewedInputs.concurrentIndexes,
         });
+      } catch (err: any) {
+        const message = err?.message ?? "Failed to save migration";
+        setError(message);
+        toast.error("Failed to save migration", { description: message });
+        setIsSaving(false);
+        return;
+      }
 
-        if (stageInGit && projectDir && saved.filepath) {
+      if (dbId) {
+        await invalidateDatabase(dbId);
+        await queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] });
+      } else {
+        await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      }
+
+      if (stageInGit && projectDir && saved.filepath) {
+        try {
           await gitService.gitStage(projectDir, [saved.filepath]);
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: gitKeys.status(projectDir) }),
             queryClient.invalidateQueries({ queryKey: gitKeys.changes(projectDir) }),
           ]);
-        }
-
-        if (dbId) {
-          await invalidateDatabase(dbId);
-          await queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] });
-        } else {
-          await queryClient.invalidateQueries({ queryKey: ["projects"] });
-        }
-
-        toast.success(
-          stageInGit ? "Migration saved & staged in Git" : "Migration saved successfully",
-          {
+          setPendingStageFile(null);
+          toast.success("Migration saved & staged in Git", {
             description: saved.filename,
-          },
-        );
-        onSaved?.();
-      } catch (err: any) {
-        const message = err?.message ?? "Failed to save migration";
-        setError(message);
-        toast.error("Failed to save migration", { description: message });
-      } finally {
-        setIsSaving(false);
+          });
+          onSaved?.();
+        } catch (stageErr: any) {
+          const stageMsg = stageErr?.message ?? "Failed to stage migration in Git";
+          setPendingStageFile({ filepath: saved.filepath, filename: saved.filename });
+          setError(`Migration saved (${saved.filename}), but Git staging failed: ${stageMsg}`);
+          toast.warning("Migration saved, but Git staging failed", {
+            description: stageMsg,
+          });
+          onSaved?.({ stagingFailed: true });
+        } finally {
+          setIsSaving(false);
+        }
+        return;
       }
+
+      setPendingStageFile(null);
+      toast.success("Migration saved successfully", {
+        description: saved.filename,
+      });
+      onSaved?.();
+      setIsSaving(false);
     },
     [
       projectId,
       canSave,
-      mode,
-      sourceRef,
-      targetRef,
+      previewedInputs,
+      pendingStageFile,
       migrationName,
-      acceptRenameIds,
       confirmDestructive,
-      concurrentIndexes,
       projectDir,
       dbId,
       queryClient,
@@ -360,6 +555,7 @@ export function useSchemaDiffMigration({
     isSaving,
     error,
     canSave,
+    hasPendingStageRetry: Boolean(pendingStageFile),
     runDiff,
     generatePreview,
     saveMigration,

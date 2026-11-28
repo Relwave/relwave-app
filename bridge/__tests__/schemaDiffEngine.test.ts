@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { diffSchemas } from "../src/services/schemaDiffEngine";
+import { diffSchemas, isTypeNarrowing } from "../src/services/schemaDiffEngine";
 import type { CanonicalSchemaAST } from "../src/types/schemaDiff";
 
 function makePgAst(tables: CanonicalSchemaAST["schemas"][0]["tables"]): CanonicalSchemaAST {
@@ -303,5 +303,172 @@ describe("schemaDiffEngine", () => {
       "MONGO_INDEX_MODIFIED",
       "VALIDATOR_MODIFIED",
     ]);
+  });
+
+  test("checks integer digit count for numeric/decimal narrowing", () => {
+    expect(isTypeNarrowing("numeric(10, 2)", "numeric(10, 4)")).toBe(true);
+    expect(isTypeNarrowing("decimal(10, 2)", "decimal(8, 4)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10, 4)", "numeric(10, 2)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10, 2)", "numeric(12, 2)")).toBe(false);
+    expect(isTypeNarrowing("numeric(10, 2)", "numeric(12, 4)")).toBe(false);
+  });
+
+  test("classifies nullable -> NOT NULL as destructive even when a default is set", () => {
+    const source = makePgAst([
+      {
+        name: "users",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "score",
+            type: "integer",
+            nullable: true,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const target = makePgAst([
+      {
+        name: "users",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "score",
+            type: "integer",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: "0",
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const res = diffSchemas(source, target);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].severity).toBe("destructive");
+    expect(res.items[0].details).toContain("backfill");
+  });
+
+  test("generates collision-free diff IDs when names contain colons", () => {
+    const source = makePgAst([
+      {
+        name: "a",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "b:c",
+            type: "text",
+            nullable: true,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+      {
+        name: "a:b",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "c",
+            type: "text",
+            nullable: true,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const target = makePgAst([
+      { name: "a", type: "BASE TABLE", columns: [], indexes: [], foreignKeys: [], checks: [] },
+      { name: "a:b", type: "BASE TABLE", columns: [], indexes: [], foreignKeys: [], checks: [] },
+    ]);
+
+    const res = diffSchemas(source, target, { detectRenames: false });
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0].id).not.toBe(res.items[1].id);
+  });
+
+  test("detects MongoDB compound index key reordering and collection/view type changes", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        {
+          name: "events",
+          type: "collection",
+          indexes: [{ name: "idx_ab", key: { a: 1, b: 1 }, unique: false, sparse: false }],
+          validator: null,
+        },
+        {
+          name: "reports",
+          type: "view",
+          indexes: [],
+          validator: null,
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        {
+          name: "events",
+          type: "collection",
+          indexes: [{ name: "idx_ab", key: { b: 1, a: 1 }, unique: false, sparse: false }],
+          validator: null,
+        },
+        {
+          name: "reports",
+          type: "collection",
+          indexes: [],
+          validator: null,
+        },
+      ],
+    };
+
+    const res = diffSchemas(source, target);
+    expect(res.hasChanges).toBe(true);
+    const idxChange = res.items.find((i) => i.tableOrCollection === "events");
+    expect(idxChange?.type).toBe("MONGO_INDEX_MODIFIED");
+    const typeChange = res.items.find((i) => i.tableOrCollection === "reports");
+    expect(typeChange).toBeDefined();
+    expect(typeChange?.severity).toBe("destructive");
+    expect(typeChange?.details).toContain("view -> collection");
+  });
+
+  test("rejects mixed-engine schema pairs", () => {
+    const pg = makePgAst([]);
+    const mysql: CanonicalSchemaAST = { dialect: "mysql", schemas: [] };
+    expect(() => diffSchemas(pg, mysql)).toThrow(/mismatched dialects/i);
   });
 });

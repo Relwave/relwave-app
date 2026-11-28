@@ -159,11 +159,20 @@ export function isReadOnlySelectSql(sql: string): boolean {
   }
 
   // Block writable CTEs or embedded mutating statements outside quotes/comments
-  const words = strippedSql.toUpperCase().match(/\b[A-Z_]+\b/g) || [];
-  for (const w of words) {
-    if (MUTATING_KEYWORDS.has(w)) {
-      return false;
+  const upperSql = strippedSql.toUpperCase();
+  const wordRegex = /\b[A-Z_]+\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = wordRegex.exec(upperSql)) !== null) {
+    const w = match[0];
+    if (!MUTATING_KEYWORDS.has(w)) continue;
+    if (w === "REPLACE") {
+      // Allow read-only REPLACE(...) string function calls
+      const after = upperSql.slice(match.index + w.length).trimStart();
+      if (after.startsWith("(")) {
+        continue;
+      }
     }
+    return false;
   }
 
   return true;
@@ -206,6 +215,7 @@ export function normalizePostgresExplain(
       node["Filter"] || node["Index Cond"] || node["Hash Cond"] || node["Join Cond"] || undefined;
     const removedByFilter =
       typeof node["Rows Removed by Filter"] === "number" ? node["Rows Removed by Filter"] : 0;
+    const actualLoops = typeof node["Actual Loops"] === "number" ? node["Actual Loops"] : 1;
 
     if (nodeType === "Seq Scan") {
       const estRows = actualRows ?? rows ?? 0;
@@ -272,7 +282,11 @@ export function normalizePostgresExplain(
 
     const childPlans = Array.isArray(node["Plans"]) ? node["Plans"].map(mapNode) : [];
     if (childPlans.length === 0) {
-      rowsExamined += (actualRows ?? rows ?? 0) + removedByFilter;
+      if (actualRows !== undefined) {
+        rowsExamined += (actualRows + removedByFilter) * actualLoops;
+      } else {
+        rowsExamined += rows ?? 0;
+      }
     }
 
     return {
@@ -359,6 +373,7 @@ export function normalizeMysqlExplain(
   const qb = parsed?.query_block ?? parsed;
   const totalCost =
     qb?.cost_info?.query_cost !== undefined ? Number(qb.cost_info.query_cost) : undefined;
+  const executionTimeMs = typeof qb?.r_total_time_ms === "number" ? qb.r_total_time_ms : undefined;
 
   let rowsExamined = 0;
 
@@ -371,7 +386,12 @@ export function normalizeMysqlExplain(
         ? tbl.rows_examined_per_scan
         : typeof tbl?.rows_produced_per_join === "number"
           ? tbl.rows_produced_per_join
-          : undefined;
+          : typeof tbl?.rows === "number"
+            ? tbl.rows
+            : undefined;
+    const rLoops = typeof tbl?.r_loops === "number" ? tbl.r_loops : 1;
+    const actualRows = typeof tbl?.r_rows === "number" ? tbl.r_rows * rLoops : undefined;
+    const actualTimeMs = typeof tbl?.r_total_time_ms === "number" ? tbl.r_total_time_ms : undefined;
     const readCost =
       tbl?.cost_info?.read_cost !== undefined ? Number(tbl.cost_info.read_cost) : undefined;
     const evalCost = tbl?.cost_info?.eval_cost !== undefined ? Number(tbl.cost_info.eval_cost) : 0;
@@ -410,7 +430,7 @@ export function normalizeMysqlExplain(
       });
     }
 
-    rowsExamined += rows ?? 0;
+    rowsExamined += actualRows ?? rows ?? 0;
 
     return {
       nodeType,
@@ -418,6 +438,8 @@ export function normalizeMysqlExplain(
       indexName: key,
       cost,
       rows,
+      actualRows,
+      actualTimeMs,
       filter,
       children: [],
     };
@@ -526,8 +548,10 @@ export function normalizeMysqlExplain(
     dialect,
     query,
     analyzed,
+    executionTimeMs,
     totalCost: Number.isNaN(totalCost) ? undefined : totalCost,
     rowsExamined: rowsExamined || undefined,
+    rowsReturned: planTree.actualRows ?? planTree.rows,
     bottlenecks,
     planTree,
     rawPlan,
@@ -642,6 +666,14 @@ export function normalizeMongoExplain(
   const bottlenecks: ExplainBottleneck[] = [];
   const execStats = rawExplain?.executionStats;
   const queryPlanner = rawExplain?.queryPlanner;
+  const pipelineStages: any[] | undefined = Array.isArray(rawExplain?.stages)
+    ? rawExplain.stages
+    : Array.isArray(queryPlanner?.winningPlan?.stages)
+      ? queryPlanner.winningPlan.stages
+      : undefined;
+  const cursorStage = pipelineStages?.find((s: any) => s && typeof s === "object" && s.$cursor);
+  const cursorExecStats = cursorStage?.$cursor?.executionStats;
+  const effectiveExecStats = execStats ?? cursorExecStats;
 
   const mapStage = (stageObj: any): ExplainPlanNode => {
     if (!stageObj || typeof stageObj !== "object") {
@@ -666,8 +698,8 @@ export function normalizeMongoExplain(
 
     if (stageName === "COLLSCAN") {
       const docs =
-        typeof execStats?.totalDocsExamined === "number"
-          ? execStats.totalDocsExamined
+        typeof effectiveExecStats?.totalDocsExamined === "number"
+          ? effectiveExecStats.totalDocsExamined
           : (nReturned ?? 0);
       bottlenecks.push({
         type: "FULL_SCAN",
@@ -713,11 +745,16 @@ export function normalizeMongoExplain(
   let planTree: ExplainPlanNode;
   if (execStats?.executionStages && Object.keys(execStats.executionStages).length > 0) {
     planTree = mapStage(execStats.executionStages);
-  } else if (Array.isArray(queryPlanner?.winningPlan?.stages)) {
-    const stageNodes = queryPlanner.winningPlan.stages.map((s: any) => {
+  } else if (pipelineStages) {
+    const stageNodes = pipelineStages.map((s: any) => {
       if (s.$cursor) return mapStage(s);
       const opName = Object.keys(s)[0] || "STAGE";
-      return { nodeType: opName, filter: JSON.stringify(s[opName]), children: [] };
+      return {
+        nodeType: opName,
+        actualRows: typeof s?.nReturned === "number" ? s.nReturned : undefined,
+        filter: JSON.stringify(s[opName]),
+        children: [],
+      };
     });
     planTree =
       stageNodes.length === 1
@@ -728,8 +765,21 @@ export function normalizeMongoExplain(
   }
 
   const rowsExamined =
-    typeof execStats?.totalDocsExamined === "number" ? execStats.totalDocsExamined : undefined;
-  const rowsReturned = typeof execStats?.nReturned === "number" ? execStats.nReturned : undefined;
+    typeof effectiveExecStats?.totalDocsExamined === "number"
+      ? effectiveExecStats.totalDocsExamined
+      : undefined;
+  let rowsReturned: number | undefined;
+  if (typeof execStats?.nReturned === "number") {
+    rowsReturned = execStats.nReturned;
+  } else if (pipelineStages && pipelineStages.length > 0) {
+    const lastStage = pipelineStages[pipelineStages.length - 1];
+    if (lastStage?.$cursor) {
+      rowsReturned =
+        typeof cursorExecStats?.nReturned === "number" ? cursorExecStats.nReturned : undefined;
+    } else if (typeof lastStage?.nReturned === "number") {
+      rowsReturned = lastStage.nReturned;
+    }
+  }
 
   if (
     rowsExamined !== undefined &&
@@ -747,10 +797,10 @@ export function normalizeMongoExplain(
   return {
     dialect: DBType.MONGODB,
     query,
-    analyzed: Boolean(execStats),
+    analyzed: Boolean(effectiveExecStats),
     executionTimeMs:
-      typeof execStats?.executionTimeMillis === "number"
-        ? execStats.executionTimeMillis
+      typeof effectiveExecStats?.executionTimeMillis === "number"
+        ? effectiveExecStats.executionTimeMillis
         : undefined,
     rowsExamined,
     rowsReturned,
@@ -779,7 +829,9 @@ function parseIndentedTextPlan(text: string, bottlenecks: ExplainBottleneck[]): 
     const clean = line.trim().replace(/^->\s*/, "");
 
     const costMatch = clean.match(/cost=([0-9.]+)/i);
-    const rowsMatch = clean.match(/rows=([0-9.]+)/i);
+    const actualRowsMatch = clean.match(/\(actual\b[^)]*\brows=([0-9.]+)/i);
+    const withoutActual = clean.replace(/\(actual\b[^)]*\)/gi, "");
+    const rowsMatch = withoutActual.match(/\brows=([0-9.]+)/i);
     const actualTimeMatch = clean.match(/actual time=[0-9.]+\.\.([0-9.]+)/i);
 
     if (/table scan|seq_scan|full scan/i.test(clean)) {
@@ -808,6 +860,7 @@ function parseIndentedTextPlan(text: string, bottlenecks: ExplainBottleneck[]): 
       nodeType: clean.split(/\s+\(/)[0] || clean,
       cost: costMatch ? Number(costMatch[1]) : undefined,
       rows: rowsMatch ? Number(rowsMatch[1]) : undefined,
+      actualRows: actualRowsMatch ? Number(actualRowsMatch[1]) : undefined,
       actualTimeMs: actualTimeMatch ? Number(actualTimeMatch[1]) : undefined,
       children: [],
     };
@@ -936,14 +989,21 @@ export async function collectExplainPlan(
     const raw = await explainMql(conn as MongoConfig, {
       collection: params.collection,
       target,
-      verbosity: "executionStats",
+      verbosity: analyze ? "executionStats" : "queryPlanner",
     });
-    return normalizeMongoExplain(raw, queryLabel, true);
+    return normalizeMongoExplain(raw, queryLabel, analyze);
   }
 
-  const sql = (params.sql || "").trim();
-  if (!sql) {
+  if (typeof params.sql !== "string" || !params.sql.trim()) {
     throw createValidationError("Missing SQL query for explain");
+  }
+  const sql = params.sql.trim();
+  const { strippedSql, hasMultiStatement } = scanSqlTokens(sql);
+  if (!strippedSql) {
+    throw createValidationError("Missing SQL query for explain");
+  }
+  if (hasMultiStatement) {
+    throw createValidationError("Multi-statement SQL is not allowed in EXPLAIN");
   }
   if (analyze && !isReadOnlySelectSql(sql)) {
     throw createValidationError(
@@ -957,7 +1017,7 @@ export async function collectExplainPlan(
     try {
       const cleanSql = sql.replace(/;\s*$/, "");
       if (analyze) {
-        await client.query("BEGIN");
+        await client.query("BEGIN READ ONLY");
         try {
           const res = await client.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${cleanSql}`);
           await client.query("ROLLBACK");
@@ -988,7 +1048,9 @@ export async function collectExplainPlan(
       connection = await pool.getConnection();
       const cleanSql = sql.replace(/;\s*$/, "");
       const explainSql = analyze
-        ? `EXPLAIN ANALYZE ${cleanSql}`
+        ? dbType === DBType.MARIADB
+          ? `ANALYZE FORMAT=JSON ${cleanSql}`
+          : `EXPLAIN ANALYZE ${cleanSql}`
         : `EXPLAIN FORMAT=JSON ${cleanSql}`;
       const [rows] = await connection.query(explainSql);
       return normalizeMysqlExplain(rows, sql, analyze, dbType);
@@ -1016,12 +1078,24 @@ export async function collectExplainPlan(
 
   if (dbType === DBType.DUCKDB) {
     const cleanSql = sql.replace(/;\s*$/, "");
+    if (analyze) {
+      try {
+        const rows = await runDuckDBQuery(
+          conn as DuckDBConfig,
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${cleanSql}`,
+        );
+        return normalizeDuckdbExplain(rows, sql, true);
+      } catch {
+        const rows = await runDuckDBQuery(conn as DuckDBConfig, `EXPLAIN ANALYZE ${cleanSql}`);
+        return normalizeDuckdbExplain(rows, sql, true);
+      }
+    }
     try {
       const rows = await runDuckDBQuery(conn as DuckDBConfig, `EXPLAIN (FORMAT JSON) ${cleanSql}`);
-      return normalizeDuckdbExplain(rows, sql, analyze);
+      return normalizeDuckdbExplain(rows, sql, false);
     } catch {
       const rows = await runDuckDBQuery(conn as DuckDBConfig, `EXPLAIN ${cleanSql}`);
-      return normalizeDuckdbExplain(rows, sql, analyze);
+      return normalizeDuckdbExplain(rows, sql, false);
     }
   }
 
@@ -1033,7 +1107,7 @@ export async function collectExplainPlan(
       format: "JSONEachRow",
     });
     const rows = await res.json();
-    return normalizeClickhouseExplain(rows, sql, analyze);
+    return normalizeClickhouseExplain(rows, sql, false);
   }
 
   throw createValidationError(`Explain plan is not supported for dialect '${dbType}'`);

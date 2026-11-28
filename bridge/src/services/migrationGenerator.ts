@@ -15,6 +15,7 @@ import type {
   CanonicalForeignKey,
   CanonicalIndex,
   CanonicalMongoIndex,
+  CanonicalSchema,
   CanonicalSchemaAST,
   CanonicalTable,
   CanonicalView,
@@ -22,7 +23,17 @@ import type {
   SchemaDiffResult,
 } from "../types/schemaDiff";
 import type { MongoMigrationManifest, MongoMigrationStep } from "../types/mongoMigration";
+import { diffSchemas } from "./schemaDiffEngine";
 import { generateMigrationVersion } from "../utils/migrationGenerator";
+
+export class UnsupportedMigrationError extends Error {
+  readonly code = "UNSUPPORTED_OPERATION";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedMigrationError";
+  }
+}
 
 export interface GenerateMigrationOptions {
   name?: string;
@@ -69,7 +80,11 @@ function qualifyName(schema: string | undefined, name: string, dialect: Canonica
   return `${quoteIdent(schema, dialect)}.${quoteIdent(name, dialect)}`;
 }
 
-function buildColumnDefinition(col: CanonicalColumn, dialect: CanonicalDialect): string {
+function buildColumnDefinition(
+  col: CanonicalColumn,
+  dialect: CanonicalDialect,
+  omitInlinePrimaryKey = false,
+): string {
   let def = `${quoteIdent(col.name, dialect)} ${col.type}`;
   if (!col.nullable && dialect !== "clickhouse") {
     def += " NOT NULL";
@@ -77,7 +92,7 @@ function buildColumnDefinition(col: CanonicalColumn, dialect: CanonicalDialect):
   if (col.defaultValue !== null && col.defaultValue !== undefined) {
     def += ` DEFAULT ${col.defaultValue}`;
   }
-  if (col.isPrimaryKey && dialect !== "clickhouse") {
+  if (col.isPrimaryKey && !omitInlinePrimaryKey && dialect !== "clickhouse") {
     def += " PRIMARY KEY";
   }
   if (col.isUnique && !col.isPrimaryKey && dialect !== "clickhouse") {
@@ -91,15 +106,22 @@ function buildCreateTableSql(
   table: CanonicalTable,
   dialect: CanonicalDialect,
   overrideTableName?: string,
+  omitFkNames?: Set<string>,
 ): string {
   const tableRef = qualifyName(schema, overrideTableName || table.name, dialect);
-  const defs = table.columns.map((c) => `  ${buildColumnDefinition(c, dialect)}`);
 
   if (dialect !== "clickhouse") {
+    const pkCols = table.columns.filter((c) => c.isPrimaryKey);
+    const hasCompositePk = pkCols.length > 1;
+    const defs = table.columns.map((c) => `  ${buildColumnDefinition(c, dialect, hasCompositePk)}`);
+    if (hasCompositePk) {
+      defs.push(`  PRIMARY KEY (${pkCols.map((c) => quoteIdent(c.name, dialect)).join(", ")})`);
+    }
     for (const chk of table.checks || []) {
       defs.push(`  CONSTRAINT ${quoteIdent(chk.name, dialect)} CHECK (${chk.expression})`);
     }
     for (const fk of table.foreignKeys || []) {
+      if (omitFkNames?.has(fk.name)) continue;
       const targetRef = qualifyName(fk.referencedSchema || schema, fk.referencedTable, dialect);
       const srcCols = fk.columns.map((c) => quoteIdent(c, dialect)).join(", ");
       const tgtCols = fk.referencedColumns.map((c) => quoteIdent(c, dialect)).join(", ");
@@ -112,11 +134,20 @@ function buildCreateTableSql(
     return `CREATE TABLE ${tableRef} (\n${defs.join(",\n")}\n);`;
   }
 
+  const defs = table.columns.map((c) => `  ${buildColumnDefinition(c, dialect)}`);
   const pkCols = table.columns
     .filter((c) => c.isPrimaryKey)
     .map((c) => quoteIdent(c.name, dialect));
   const orderClause = pkCols.length > 0 ? pkCols.join(", ") : "tuple()";
   return `CREATE TABLE ${tableRef} (\n${defs.join(",\n")}\n) ENGINE = MergeTree() ORDER BY (${orderClause});`;
+}
+
+function assertClickHouseIndexSupported(dialect: CanonicalDialect): void {
+  if (dialect === "clickhouse") {
+    throw new UnsupportedMigrationError(
+      "ClickHouse index migrations are not supported: ClickHouse data-skipping indexes require ALTER TABLE ... ADD/DROP INDEX with index type and granularity metadata.",
+    );
+  }
 }
 
 function buildCreateIndexSql(
@@ -126,6 +157,7 @@ function buildCreateIndexSql(
   dialect: CanonicalDialect,
   concurrent?: boolean,
 ): string {
+  assertClickHouseIndexSupported(dialect);
   const tableRef = qualifyName(schema, tableName, dialect);
   const cols = idx.columns.map((c) => quoteIdent(c, dialect)).join(", ");
   const uniqueStr = idx.unique ? "UNIQUE " : "";
@@ -141,6 +173,7 @@ function buildDropIndexSql(
   dialect: CanonicalDialect,
   concurrent?: boolean,
 ): string {
+  assertClickHouseIndexSupported(dialect);
   if (dialect === "mysql" || dialect === "mariadb") {
     return `DROP INDEX ${quoteIdent(indexName, dialect)} ON ${qualifyName(schema, tableName, dialect)};`;
   }
@@ -206,6 +239,9 @@ function findTableInAst(
   return schema?.tables.find((t) => t.name === tableName);
 }
 
+type SqliteTriggerDef = { name: string; sql?: string };
+type CanonicalTableWithTriggers = CanonicalTable & { triggers?: SqliteTriggerDef[] };
+
 /**
  * Emits the SQLite 12-step table rebuild sequence to transform `fromTable` into `toTable`.
  */
@@ -214,48 +250,112 @@ function buildSqliteRebuildSql(
   fromTable: CanonicalTable,
   toTable: CanonicalTable,
   columnRenames: Map<string, string> = new Map(),
-): string {
+): { sql: string; triggerWarning?: string } {
   const tempName = `__relwave_new_${toTable.name}`;
   const tempRef = quoteIdent(tempName, "sqlite");
   const origRef = quoteIdent(toTable.name, "sqlite");
+  const fromRef = quoteIdent(fromTable.name, "sqlite");
   const fromCols = new Set(fromTable.columns.map((c) => c.name));
 
   const targetColIdents: string[] = [];
   const sourceColIdents: string[] = [];
+  const preservedCols = new Set<string>();
   for (const col of toTable.columns) {
     const mappedOld = columnRenames.get(col.name);
     if (mappedOld && fromCols.has(mappedOld)) {
       targetColIdents.push(quoteIdent(col.name, "sqlite"));
       sourceColIdents.push(quoteIdent(mappedOld, "sqlite"));
+      preservedCols.add(col.name);
     } else if (fromCols.has(col.name)) {
       targetColIdents.push(quoteIdent(col.name, "sqlite"));
       sourceColIdents.push(quoteIdent(col.name, "sqlite"));
+      preservedCols.add(col.name);
     }
   }
 
-  const lines: string[] = [
-    "PRAGMA foreign_keys=OFF;",
-    "BEGIN;",
-    buildCreateTableSql(schema, toTable, "sqlite", tempName),
-  ];
-
-  if (targetColIdents.length > 0) {
-    lines.push(
-      `INSERT INTO ${tempRef} (${targetColIdents.join(", ")}) SELECT ${sourceColIdents.join(", ")} FROM ${quoteIdent(fromTable.name, "sqlite")};`,
-    );
+  // Validate triggers before emitting destructive rebuild statements
+  const triggers = (fromTable as CanonicalTableWithTriggers).triggers;
+  const preservedTriggers: string[] = [];
+  if (triggers && triggers.length > 0) {
+    const droppedCols = fromTable.columns
+      .map((c) => c.name)
+      .filter(
+        (name) => !preservedCols.has(name) && !Array.from(columnRenames.values()).includes(name),
+      );
+    for (const trig of triggers) {
+      if (!trig.sql || !trig.sql.trim()) {
+        throw new UnsupportedMigrationError(
+          `SQLite table rebuild for '${toTable.name}' cannot preserve trigger '${trig.name}' without its SQL definition.`,
+        );
+      }
+      const referencesDropped = droppedCols.some((col) =>
+        new RegExp(`\\b${col.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(trig.sql!),
+      );
+      if (referencesDropped || columnRenames.size > 0) {
+        throw new UnsupportedMigrationError(
+          `SQLite table rebuild for '${toTable.name}' cannot automatically preserve trigger '${trig.name}' across column drops or renames.`,
+        );
+      }
+      const trimmed = trig.sql.trim();
+      preservedTriggers.push(trimmed.endsWith(";") ? trimmed : `${trimmed};`);
+    }
   }
 
-  lines.push(`DROP TABLE ${quoteIdent(fromTable.name, "sqlite")};`);
-  lines.push(`ALTER TABLE ${tempRef} RENAME TO ${origRef};`);
+  let insertStmt: string;
+  if (targetColIdents.length > 0) {
+    insertStmt = `INSERT INTO ${tempRef} (${targetColIdents.join(", ")}) SELECT ${sourceColIdents.join(", ")} FROM ${fromRef};`;
+  } else {
+    // No columns map between source and target: preserve one defaulted row per source row if defaults permit.
+    const defaultCols: string[] = [];
+    const defaultExprs: string[] = [];
+    for (const col of toTable.columns) {
+      if (col.defaultValue !== null && col.defaultValue !== undefined) {
+        defaultCols.push(quoteIdent(col.name, "sqlite"));
+        defaultExprs.push(col.defaultValue);
+      } else if (col.nullable || (col.isPrimaryKey && /^integer$/i.test(col.type.trim()))) {
+        defaultCols.push(quoteIdent(col.name, "sqlite"));
+        defaultExprs.push("NULL");
+      } else {
+        throw new UnsupportedMigrationError(
+          `SQLite table rebuild for '${toTable.name}' cannot preserve existing rows: no columns map from '${fromTable.name}' and target column '${col.name}' is NOT NULL without a default.`,
+        );
+      }
+    }
+    if (defaultCols.length === 0) {
+      throw new UnsupportedMigrationError(
+        `SQLite table rebuild for '${toTable.name}' cannot preserve existing rows: target table has no columns.`,
+      );
+    }
+    insertStmt = `INSERT INTO ${tempRef} (${defaultCols.join(", ")}) SELECT ${defaultExprs.join(", ")} FROM ${fromRef};`;
+  }
+
+  // Note: Do not emit BEGIN;/COMMIT; here because RelWave's SQLite migration runner wraps execution in db.transaction().
+  const lines: string[] = [
+    "PRAGMA foreign_keys=OFF;",
+    buildCreateTableSql(schema, toTable, "sqlite", tempName),
+    insertStmt,
+    `DROP TABLE ${fromRef};`,
+    `ALTER TABLE ${tempRef} RENAME TO ${origRef};`,
+  ];
 
   for (const idx of toTable.indexes || []) {
     lines.push(buildCreateIndexSql(schema, toTable.name, idx, "sqlite"));
   }
 
+  let triggerWarning: string | undefined;
+  if (preservedTriggers.length > 0) {
+    lines.push(...preservedTriggers);
+  } else if (!triggers) {
+    triggerWarning = `SQLite table rebuild for '${toTable.name}' drops any triggers attached to the table; verify and recreate triggers manually if present.`;
+    lines.push(
+      `-- NOTE: SQLite table rebuilds drop any triggers attached to ${origRef}; verify and recreate triggers manually if present.`,
+    );
+  }
+
   lines.push("PRAGMA foreign_key_check;");
-  lines.push("COMMIT;");
+  lines.push("-- Verify PRAGMA foreign_key_check returns no rows before committing.");
   lines.push("PRAGMA foreign_keys=ON;");
-  return lines.join("\n");
+  return { sql: lines.join("\n"), triggerWarning };
 }
 
 function buildColumnModifyStatements(
@@ -369,15 +469,214 @@ const SQLITE_REBUILD_TRIGGER_TYPES = new Set([
   "CHECK_MODIFIED",
 ]);
 
-function generateSqlMigration(
+const SQL_PHASE_ORDER: Record<string, number> = {
+  SCHEMA_ADDED: 0,
+  ENUM_ADDED: 1,
+  ENUM_MODIFIED: 1,
+  VIEW_DROPPED: 2,
+  FK_DROPPED: 3,
+  FK_MODIFIED: 3,
+  CHECK_DROPPED: 4,
+  INDEX_DROPPED: 4,
+  TABLE_DROPPED: 5,
+  COLUMN_DROPPED: 6,
+  COLUMN_MODIFIED: 6,
+  COLUMN_ADDED: 6,
+  TABLE_ADDED: 7,
+  CHECK_ADDED: 8,
+  CHECK_MODIFIED: 8,
+  FK_ADDED: 8,
+  INDEX_ADDED: 8,
+  INDEX_MODIFIED: 8,
+  VIEW_ADDED: 9,
+  VIEW_MODIFIED: 9,
+  ENUM_DROPPED: 10,
+  SCHEMA_DROPPED: 11,
+};
+
+function tableDependencyKey(schema: string | undefined, table: string): string {
+  return `${schema || ""}:${table}`;
+}
+
+function sortTableAddedByDependencies(items: SchemaDiffItem[]): {
+  ordered: SchemaDiffItem[];
+  cycleKeys: Set<string>;
+} {
+  const keyToItem = new Map<string, SchemaDiffItem>();
+  const keyOrder: string[] = [];
+  for (const item of items) {
+    const tbl = item.after as CanonicalTable | undefined;
+    const key = tableDependencyKey(item.schema, tbl?.name || item.tableOrCollection);
+    keyToItem.set(key, item);
+    keyOrder.push(key);
+  }
+
+  const deps = new Map<string, Set<string>>();
+  const dependents = new Map<string, string[]>();
+  for (const key of keyOrder) {
+    deps.set(key, new Set());
+    dependents.set(key, []);
+  }
+
+  for (const key of keyOrder) {
+    const item = keyToItem.get(key)!;
+    const tbl = item.after as CanonicalTable | undefined;
+    for (const fk of tbl?.foreignKeys || []) {
+      const targetKey = tableDependencyKey(fk.referencedSchema || item.schema, fk.referencedTable);
+      if (targetKey !== key && keyToItem.has(targetKey)) {
+        if (!deps.get(key)!.has(targetKey)) {
+          deps.get(key)!.add(targetKey);
+          dependents.get(targetKey)!.push(key);
+        }
+      }
+    }
+  }
+
+  const queue: string[] = keyOrder.filter((k) => deps.get(k)!.size === 0);
+  const orderedKeys: string[] = [];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    orderedKeys.push(cur);
+    for (const dep of dependents.get(cur) || []) {
+      deps.get(dep)!.delete(cur);
+      if (deps.get(dep)!.size === 0) {
+        queue.push(dep);
+      }
+    }
+  }
+
+  const cycleKeys = new Set<string>();
+  for (const key of keyOrder) {
+    if (!visited.has(key)) {
+      cycleKeys.add(key);
+      orderedKeys.push(key);
+    }
+  }
+
+  return {
+    ordered: orderedKeys.map((k) => keyToItem.get(k)!),
+    cycleKeys,
+  };
+}
+
+function sortTableDroppedByDependencies(items: SchemaDiffItem[]): SchemaDiffItem[] {
+  const keyToItem = new Map<string, SchemaDiffItem>();
+  const keyOrder: string[] = [];
+  for (const item of items) {
+    const key = tableDependencyKey(item.schema, item.tableOrCollection);
+    keyToItem.set(key, item);
+    keyOrder.push(key);
+  }
+
+  // Child (referencing) table must be dropped before parent (referenced) table.
+  const deps = new Map<string, Set<string>>();
+  const dependents = new Map<string, string[]>();
+  for (const key of keyOrder) {
+    deps.set(key, new Set());
+    dependents.set(key, []);
+  }
+
+  for (const key of keyOrder) {
+    const item = keyToItem.get(key)!;
+    const tbl = item.before as CanonicalTable | undefined;
+    for (const fk of tbl?.foreignKeys || []) {
+      const parentKey = tableDependencyKey(fk.referencedSchema || item.schema, fk.referencedTable);
+      if (parentKey !== key && keyToItem.has(parentKey)) {
+        if (!deps.get(parentKey)!.has(key)) {
+          deps.get(parentKey)!.add(key);
+          dependents.get(key)!.push(parentKey);
+        }
+      }
+    }
+  }
+
+  const queue: string[] = keyOrder.filter((k) => deps.get(k)!.size === 0);
+  const orderedKeys: string[] = [];
+  const visited = new Set<string>();
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    orderedKeys.push(cur);
+    for (const dep of dependents.get(cur) || []) {
+      deps.get(dep)!.delete(cur);
+      if (deps.get(dep)!.size === 0) {
+        queue.push(dep);
+      }
+    }
+  }
+
+  for (const key of keyOrder) {
+    if (!visited.has(key)) {
+      orderedKeys.push(key);
+    }
+  }
+
+  return orderedKeys.map((k) => keyToItem.get(k)!);
+}
+
+function expandSchemaAddedItems(items: SchemaDiffItem[]): SchemaDiffItem[] {
+  const expanded: SchemaDiffItem[] = [];
+  for (const item of items) {
+    expanded.push(item);
+    if (item.type !== "SCHEMA_ADDED" || !item.after) continue;
+    const schemaObj = item.after as CanonicalSchema;
+    const schemaName = schemaObj.name || item.tableOrCollection;
+
+    for (const en of schemaObj.enums || []) {
+      expanded.push({
+        id: `${item.id}:enum:${en.name}`,
+        type: "ENUM_ADDED",
+        severity: "safe",
+        schema: schemaName,
+        tableOrCollection: en.name,
+        after: en,
+        details: `Add enum ${schemaName}.${en.name}`,
+      });
+    }
+    for (const tbl of schemaObj.tables || []) {
+      expanded.push({
+        id: `${item.id}:table:${tbl.name}`,
+        type: "TABLE_ADDED",
+        severity: "safe",
+        schema: schemaName,
+        tableOrCollection: tbl.name,
+        after: tbl,
+        details: `Add table ${schemaName}.${tbl.name}`,
+      });
+    }
+    for (const view of schemaObj.views || []) {
+      expanded.push({
+        id: `${item.id}:view:${view.name}`,
+        type: "VIEW_ADDED",
+        severity: "safe",
+        schema: schemaName,
+        tableOrCollection: view.name,
+        after: view,
+        details: `Add view ${schemaName}.${view.name}`,
+      });
+    }
+  }
+  return expanded;
+}
+
+function buildSqlStatementsFromDiff(
   diff: SchemaDiffResult,
   sourceAst: CanonicalSchemaAST,
   targetAst: CanonicalSchemaAST,
   dialect: CanonicalDialect,
-  version: string,
-  slug: string,
   options: GenerateMigrationOptions,
-): GeneratedMigrationResult {
+): {
+  upStmts: string[];
+  downStmts: string[];
+  warnings: string[];
+  hasDestructive: boolean;
+} {
   const acceptIds = new Set(options.acceptRenameIds || []);
   const concurrent = Boolean(options.concurrentIndexes);
   const warnings: string[] = [];
@@ -398,7 +697,7 @@ function generateSqlMigration(
     acceptIds,
   );
 
-  // Table renames
+  // Table renames (plus any residual schema changes on the renamed table)
   for (const { drop, add } of tableRenames) {
     const oldRef = qualifyName(drop.schema, drop.tableOrCollection, dialect);
     const newRef = qualifyName(add.schema, add.tableOrCollection, dialect);
@@ -412,6 +711,36 @@ function generateSqlMigration(
       downStmts.push(
         `ALTER TABLE ${newRef} RENAME TO ${quoteIdent(drop.tableOrCollection, dialect)};`,
       );
+    }
+
+    const oldTable = drop.before as CanonicalTable | undefined;
+    const newTable = add.after as CanonicalTable | undefined;
+    if (oldTable && newTable) {
+      const schemaName = add.schema || drop.schema || "public";
+      const renamedOldTable: CanonicalTable = { ...oldTable, name: newTable.name };
+      const residualSource: CanonicalSchemaAST = {
+        dialect,
+        schemas: [{ name: schemaName, tables: [renamedOldTable], enums: [], views: [] }],
+      };
+      const residualTarget: CanonicalSchemaAST = {
+        dialect,
+        schemas: [{ name: schemaName, tables: [newTable], enums: [], views: [] }],
+      };
+      const residualDiff = diffSchemas(residualSource, residualTarget, { detectRenames: false });
+      if (residualDiff.items.length > 0) {
+        const residual = buildSqlStatementsFromDiff(
+          residualDiff,
+          residualSource,
+          residualTarget,
+          dialect,
+          { concurrentIndexes: options.concurrentIndexes },
+        );
+        upStmts.push(...residual.upStmts);
+        // Push residual down statements after rename-back so reversing downStmts undoes residual changes before renaming back.
+        downStmts.push(...residual.downStmts);
+        warnings.push(...residual.warnings);
+        if (residual.hasDestructive) hasDestructive = true;
+      }
     }
   }
 
@@ -463,15 +792,19 @@ function generateSqlMigration(
         renameMapDown,
       );
 
+      if (upRebuild.triggerWarning) {
+        warnings.push(upRebuild.triggerWarning);
+      }
+
       if (destructiveItems.length > 0) {
         hasDestructive = true;
         const details = destructiveItems.map((d) => d.details).join("; ");
         warnings.push(...destructiveItems.map((d) => d.details));
-        upStmts.push(`-- WARNING: Destructive operation: ${details}\n${upRebuild}`);
+        upStmts.push(`-- WARNING: Destructive operation: ${details}\n${upRebuild.sql}`);
       } else {
-        upStmts.push(upRebuild);
+        upStmts.push(upRebuild.sql);
       }
-      downStmts.push(downRebuild);
+      downStmts.push(downRebuild.sql);
 
       for (const i of tableItems) {
         consumedIds.add(i.id);
@@ -479,7 +812,7 @@ function generateSqlMigration(
     }
   }
 
-  // Remaining column renames (non-rebuilt tables)
+  // Remaining column renames (non-rebuilt tables), plus residual column modifications
   for (const { drop, add } of columnRenames) {
     const key = `${drop.schema || ""}:${drop.tableOrCollection}`;
     if (sqliteRebuildTables.has(key)) continue;
@@ -488,11 +821,57 @@ function generateSqlMigration(
     const newCol = quoteIdent(add.objectName!, dialect);
     upStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${oldCol} TO ${newCol};`);
     downStmts.push(`ALTER TABLE ${tableRef} RENAME COLUMN ${newCol} TO ${oldCol};`);
+
+    const beforeCol = drop.before as CanonicalColumn | undefined;
+    const afterCol = add.after as CanonicalColumn | undefined;
+    if (beforeCol && afterCol) {
+      const normalizedBefore: CanonicalColumn = { ...beforeCol, name: afterCol.name };
+      const upMod = buildColumnModifyStatements(tableRef, normalizedBefore, afterCol, dialect);
+      const downMod = buildColumnModifyStatements(tableRef, afterCol, normalizedBefore, dialect);
+      if (normalizedBefore.isPrimaryKey !== afterCol.isPrimaryKey) {
+        const msg = `Primary key change on '${drop.tableOrCollection}.${afterCol.name}' requires manual SQL.`;
+        warnings.push(msg);
+        upMod.push(
+          `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
+        );
+        downMod.push(
+          `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${newCol}; manual SQL required.`,
+        );
+      }
+      if (upMod.length > 0) upStmts.push(upMod.join("\n"));
+      if (downMod.length > 0) downStmts.push(downMod.join("\n"));
+    }
   }
 
-  for (const item of diff.items) {
-    if (consumedIds.has(item.id)) continue;
+  const remainingItems = expandSchemaAddedItems(
+    diff.items.filter((item) => !consumedIds.has(item.id)),
+  );
 
+  // Order remaining items by dependency phase, with topological sorting for TABLE_ADDED & TABLE_DROPPED
+  const rawTableAdded = remainingItems.filter((i) => i.type === "TABLE_ADDED");
+  const rawTableDropped = remainingItems.filter((i) => i.type === "TABLE_DROPPED");
+  const { ordered: sortedTableAdded, cycleKeys } = sortTableAddedByDependencies(rawTableAdded);
+  const sortedTableDropped = sortTableDroppedByDependencies(rawTableDropped);
+
+  const otherItems = remainingItems.filter(
+    (i) => i.type !== "TABLE_ADDED" && i.type !== "TABLE_DROPPED",
+  );
+  const orderedItems = [
+    ...otherItems.filter((i) => (SQL_PHASE_ORDER[i.type] ?? 50) < SQL_PHASE_ORDER.TABLE_DROPPED),
+    ...sortedTableDropped,
+    ...otherItems.filter(
+      (i) =>
+        (SQL_PHASE_ORDER[i.type] ?? 50) > SQL_PHASE_ORDER.TABLE_DROPPED &&
+        (SQL_PHASE_ORDER[i.type] ?? 50) < SQL_PHASE_ORDER.TABLE_ADDED,
+    ),
+    ...sortedTableAdded,
+    ...otherItems.filter((i) => (SQL_PHASE_ORDER[i.type] ?? 50) > SQL_PHASE_ORDER.TABLE_ADDED),
+  ];
+
+  const deferredCycleFks: Array<{ schema?: string; tableName: string; fk: CanonicalForeignKey }> =
+    [];
+
+  for (const item of orderedItems) {
     switch (item.type) {
       case "SCHEMA_ADDED": {
         const schemaIdent = quoteIdent(item.tableOrCollection, dialect);
@@ -546,14 +925,54 @@ function generateSqlMigration(
         const after = item.after as CanonicalEnum;
         const enumRef = qualifyName(item.schema, after.name, dialect);
         const beforeSet = new Set(before.values);
-        for (const val of after.values) {
-          if (!beforeSet.has(val)) {
+        const afterSet = new Set(after.values);
+
+        const beforeCommon = before.values.filter((v) => afterSet.has(v));
+        const afterCommon = after.values.filter((v) => beforeSet.has(v));
+        if (beforeCommon.some((v, idx) => v !== afterCommon[idx])) {
+          const msg = `PostgreSQL cannot reorder existing enum values for ${after.name} (${beforeCommon.join(", ")} -> ${afterCommon.join(", ")}); manual migration required.`;
+          warnings.push(msg);
+          upStmts.push(`-- WARNING: ${msg}`);
+        }
+
+        const currentValues = [...before.values];
+        for (let i = 0; i < after.values.length; i++) {
+          const val = after.values[i];
+          if (currentValues.includes(val)) continue;
+          const escVal = val.replace(/'/g, "''");
+
+          let prevAnchor: string | undefined;
+          for (let j = i - 1; j >= 0; j--) {
+            if (currentValues.includes(after.values[j])) {
+              prevAnchor = after.values[j];
+              break;
+            }
+          }
+          let nextAnchor: string | undefined;
+          for (let j = i + 1; j < after.values.length; j++) {
+            if (currentValues.includes(after.values[j])) {
+              nextAnchor = after.values[j];
+              break;
+            }
+          }
+
+          if (prevAnchor !== undefined && nextAnchor !== undefined) {
             upStmts.push(
-              `ALTER TYPE ${enumRef} ADD VALUE IF NOT EXISTS '${val.replace(/'/g, "''")}';`,
+              `ALTER TYPE ${enumRef} ADD VALUE IF NOT EXISTS '${escVal}' AFTER '${prevAnchor.replace(/'/g, "''")}';`,
             );
+            currentValues.splice(currentValues.indexOf(prevAnchor) + 1, 0, val);
+          } else if (nextAnchor !== undefined) {
+            upStmts.push(
+              `ALTER TYPE ${enumRef} ADD VALUE IF NOT EXISTS '${escVal}' BEFORE '${nextAnchor.replace(/'/g, "''")}';`,
+            );
+            currentValues.splice(currentValues.indexOf(nextAnchor), 0, val);
+          } else {
+            upStmts.push(`ALTER TYPE ${enumRef} ADD VALUE IF NOT EXISTS '${escVal}';`);
+            currentValues.push(val);
           }
         }
-        const removed = before.values.filter((v) => !after.values.includes(v));
+
+        const removed = before.values.filter((v) => !afterSet.has(v));
         if (removed.length > 0) {
           const msg = `PostgreSQL does not support removing enum values (${removed.join(", ")}) from ${after.name}`;
           warnings.push(msg);
@@ -567,7 +986,22 @@ function generateSqlMigration(
       case "TABLE_ADDED": {
         const table = item.after as CanonicalTable;
         const tableRef = qualifyName(item.schema, table.name, dialect);
-        const createSql = buildCreateTableSql(item.schema, table, dialect);
+        const key = tableDependencyKey(item.schema, table.name);
+        let omitFkNames: Set<string> | undefined;
+        if (cycleKeys.has(key) && dialect !== "sqlite" && dialect !== "clickhouse") {
+          omitFkNames = new Set<string>();
+          for (const fk of table.foreignKeys || []) {
+            const targetKey = tableDependencyKey(
+              fk.referencedSchema || item.schema,
+              fk.referencedTable,
+            );
+            if (targetKey !== key && cycleKeys.has(targetKey)) {
+              omitFkNames.add(fk.name);
+              deferredCycleFks.push({ schema: item.schema, tableName: table.name, fk });
+            }
+          }
+        }
+        const createSql = buildCreateTableSql(item.schema, table, dialect, undefined, omitFkNames);
         const indexSqls = (table.indexes || []).map((idx) =>
           buildCreateIndexSql(item.schema, table.name, idx, dialect, false),
         );
@@ -616,8 +1050,21 @@ function generateSqlMigration(
         const before = item.before as CanonicalColumn;
         const after = item.after as CanonicalColumn;
         const tableRef = qualifyName(item.schema, item.tableOrCollection, dialect);
-        const upSql = buildColumnModifyStatements(tableRef, before, after, dialect).join("\n");
-        const downSql = buildColumnModifyStatements(tableRef, after, before, dialect).join("\n");
+        const upParts = buildColumnModifyStatements(tableRef, before, after, dialect);
+        const downParts = buildColumnModifyStatements(tableRef, after, before, dialect);
+        if (before.isPrimaryKey !== after.isPrimaryKey) {
+          const msg = `Primary key change on '${item.tableOrCollection}.${after.name}' requires manual SQL.`;
+          warnings.push(msg);
+          const colIdent = quoteIdent(after.name, dialect);
+          upParts.push(
+            `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${colIdent}; manual SQL required.`,
+          );
+          downParts.push(
+            `-- WARNING: Unsupported automatic primary-key change on ${tableRef}.${colIdent}; manual SQL required.`,
+          );
+        }
+        const upSql = upParts.join("\n");
+        const downSql = downParts.join("\n");
         if (item.severity === "destructive") {
           pushDestructive(item, upSql, downSql);
         } else {
@@ -772,6 +1219,31 @@ function generateSqlMigration(
     }
   }
 
+  for (const { schema, tableName, fk } of deferredCycleFks) {
+    upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
+    downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+  }
+
+  return { upStmts, downStmts, warnings, hasDestructive };
+}
+
+function generateSqlMigration(
+  diff: SchemaDiffResult,
+  sourceAst: CanonicalSchemaAST,
+  targetAst: CanonicalSchemaAST,
+  dialect: CanonicalDialect,
+  version: string,
+  slug: string,
+  options: GenerateMigrationOptions,
+): GeneratedMigrationResult {
+  const { upStmts, downStmts, warnings, hasDestructive } = buildSqlStatementsFromDiff(
+    diff,
+    sourceAst,
+    targetAst,
+    dialect,
+    options,
+  );
+
   const filename = `${version}_${slug}.sql`;
   const upSql = upStmts.length > 0 ? upStmts.join("\n\n") : "-- No changes detected";
   const downSql =
@@ -815,7 +1287,7 @@ function generateMongoMigration(
   slug: string,
 ): GeneratedMigrationResult {
   const up: MongoMigrationStep[] = [];
-  const down: MongoMigrationStep[] = [];
+  const downGroups: MongoMigrationStep[][] = [];
   const warnings: string[] = [];
   let hasDestructive = false;
   let allowIrreversible = false;
@@ -826,6 +1298,11 @@ function generateMongoMigration(
     switch (item.type) {
       case "COLLECTION_ADDED": {
         const after = item.after as CanonicalCollection;
+        if (after.type === "view") {
+          throw new UnsupportedMigrationError(
+            `MongoDB view creation for '${coll}' is not supported in declarative .mql.json migrations (views require viewOn and pipeline definitions).`,
+          );
+        }
         const options: Record<string, unknown> = {};
         if (after.validator) options.validator = after.validator;
         if (after.validationLevel) options.validationLevel = after.validationLevel;
@@ -840,7 +1317,7 @@ function generateMongoMigration(
           if (idx.name === "_id_") continue;
           up.push(toMongoCreateIndexStep(coll, idx));
         }
-        down.push({ type: "dropCollection", collection: coll });
+        downGroups.push([{ type: "dropCollection", collection: coll }]);
         break;
       }
       case "COLLECTION_DROPPED": {
@@ -849,15 +1326,17 @@ function generateMongoMigration(
         warnings.push(`Destructive operation: ${item.details}`);
         up.push({ type: "dropCollection", collection: coll });
         const before = item.before as CanonicalCollection | undefined;
-        if (before) {
-          down.push({ type: "createCollection", collection: coll });
+        if (before && before.type !== "view") {
+          downGroups.push([{ type: "createCollection", collection: coll }]);
+        } else if (before?.type === "view") {
+          warnings.push(`Rollback for dropped MongoDB view '${coll}' requires manual recreation.`);
         }
         break;
       }
       case "MONGO_INDEX_ADDED": {
         const after = item.after as CanonicalMongoIndex;
         up.push(toMongoCreateIndexStep(coll, after));
-        down.push({ type: "dropIndex", collection: coll, indexName: after.name });
+        downGroups.push([{ type: "dropIndex", collection: coll, indexName: after.name }]);
         break;
       }
       case "MONGO_INDEX_DROPPED": {
@@ -866,7 +1345,7 @@ function generateMongoMigration(
         warnings.push(`Dropping index '${indexName}' on collection '${coll}'`);
         up.push({ type: "dropIndex", collection: coll, indexName });
         if (before) {
-          down.push(toMongoCreateIndexStep(coll, before));
+          downGroups.push([toMongoCreateIndexStep(coll, before)]);
         }
         break;
       }
@@ -878,8 +1357,10 @@ function generateMongoMigration(
         );
         up.push({ type: "dropIndex", collection: coll, indexName: before.name });
         up.push(toMongoCreateIndexStep(coll, after));
-        down.push({ type: "dropIndex", collection: coll, indexName: after.name });
-        down.push(toMongoCreateIndexStep(coll, before));
+        downGroups.push([
+          { type: "dropIndex", collection: coll, indexName: after.name },
+          toMongoCreateIndexStep(coll, before),
+        ]);
         break;
       }
       case "VALIDATOR_ADDED": {
@@ -895,7 +1376,7 @@ function generateMongoMigration(
           ...(after.validationLevel ? { validationLevel: after.validationLevel as any } : {}),
           ...(after.validationAction ? { validationAction: after.validationAction as any } : {}),
         });
-        down.push({ type: "setValidator", collection: coll, validator: {} });
+        downGroups.push([{ type: "setValidator", collection: coll, validator: {} }]);
         break;
       }
       case "VALIDATOR_DROPPED": {
@@ -907,15 +1388,17 @@ function generateMongoMigration(
         warnings.push(`Dropping schema validator on collection '${coll}'`);
         up.push({ type: "setValidator", collection: coll, validator: {} });
         if (before?.validator) {
-          down.push({
-            type: "setValidator",
-            collection: coll,
-            validator: before.validator,
-            ...(before.validationLevel ? { validationLevel: before.validationLevel as any } : {}),
-            ...(before.validationAction
-              ? { validationAction: before.validationAction as any }
-              : {}),
-          });
+          downGroups.push([
+            {
+              type: "setValidator",
+              collection: coll,
+              validator: before.validator,
+              ...(before.validationLevel ? { validationLevel: before.validationLevel as any } : {}),
+              ...(before.validationAction
+                ? { validationAction: before.validationAction as any }
+                : {}),
+            },
+          ]);
         }
         break;
       }
@@ -937,13 +1420,17 @@ function generateMongoMigration(
           ...(after.validationLevel ? { validationLevel: after.validationLevel as any } : {}),
           ...(after.validationAction ? { validationAction: after.validationAction as any } : {}),
         });
-        down.push({
-          type: "setValidator",
-          collection: coll,
-          validator: before.validator || {},
-          ...(before.validationLevel ? { validationLevel: before.validationLevel as any } : {}),
-          ...(before.validationAction ? { validationAction: before.validationAction as any } : {}),
-        });
+        downGroups.push([
+          {
+            type: "setValidator",
+            collection: coll,
+            validator: before.validator || {},
+            ...(before.validationLevel ? { validationLevel: before.validationLevel as any } : {}),
+            ...(before.validationAction
+              ? { validationAction: before.validationAction as any }
+              : {}),
+          },
+        ]);
         break;
       }
     }
@@ -956,7 +1443,7 @@ function generateMongoMigration(
     description: `Generated from schema diff (${diff.sourceLabel} -> ${diff.targetLabel})`,
     ...(allowIrreversible ? { allowIrreversible: true } : {}),
     up,
-    down: [...down].reverse(),
+    down: [...downGroups].reverse().flat(),
   };
 
   const filename = `${version}_${slug}.mql.json`;
@@ -1007,6 +1494,14 @@ export interface IndexMigrationDropItem {
   tableOrCollection: string;
   indexName: string;
   columns?: string[];
+  sqlDefinition?: CanonicalIndex;
+  mongoDefinition?: CanonicalMongoIndex;
+  unique?: boolean;
+  partial?: string | null;
+  key?: Record<string, 1 | -1 | "text" | "2dsphere" | "hashed">;
+  sparse?: boolean;
+  expireAfterSeconds?: number;
+  partialFilterExpression?: Record<string, unknown> | null;
 }
 
 export interface GenerateIndexMigrationOptions {
@@ -1041,6 +1536,10 @@ export function generateIndexMigration(
   const warnings: string[] = [];
   const hasDestructive = dropIndexes.length > 0;
 
+  if (dialect === "clickhouse" && (createIndexes.length > 0 || dropIndexes.length > 0)) {
+    assertClickHouseIndexSupported(dialect);
+  }
+
   if (dialect === "mongodb") {
     const up: MongoMigrationStep[] = [];
     const down: MongoMigrationStep[] = [];
@@ -1070,17 +1569,29 @@ export function generateIndexMigration(
         collection: idx.tableOrCollection,
         indexName: idx.indexName,
       });
-      if (idx.columns && idx.columns.length > 0) {
+      if (idx.mongoDefinition) {
+        down.push(toMongoCreateIndexStep(idx.tableOrCollection, idx.mongoDefinition));
+      } else if (idx.key && Object.keys(idx.key).length > 0) {
         down.push({
           type: "createIndex",
           collection: idx.tableOrCollection,
-          key: toMongoKeySpec(idx.columns),
-          options: { name: idx.indexName },
+          key: idx.key,
+          options: {
+            name: idx.indexName,
+            ...(idx.unique !== undefined ? { unique: idx.unique } : {}),
+            ...(idx.sparse !== undefined ? { sparse: idx.sparse } : {}),
+            ...(idx.expireAfterSeconds !== undefined
+              ? { expireAfterSeconds: idx.expireAfterSeconds }
+              : {}),
+            ...(idx.partialFilterExpression
+              ? { partialFilterExpression: idx.partialFilterExpression }
+              : {}),
+          },
         });
       } else {
         allowIrreversible = true;
         warnings.push(
-          `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' cannot recreate it without column definitions.`,
+          `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (full index key/options definition unavailable).`,
         );
       }
     }
@@ -1148,7 +1659,17 @@ export function generateIndexMigration(
         concurrentIndexes,
       ),
     );
-    if (idx.columns && idx.columns.length > 0) {
+    if (idx.sqlDefinition) {
+      downStmts.push(
+        buildCreateIndexSql(
+          idx.schema,
+          idx.tableOrCollection,
+          idx.sqlDefinition,
+          dialect,
+          concurrentIndexes,
+        ),
+      );
+    } else if (idx.columns && idx.columns.length > 0 && idx.unique !== undefined) {
       downStmts.push(
         buildCreateIndexSql(
           idx.schema,
@@ -1156,15 +1677,19 @@ export function generateIndexMigration(
           {
             name: idx.indexName,
             columns: idx.columns,
-            unique: false,
+            unique: idx.unique,
+            partial: idx.partial,
           },
           dialect,
           concurrentIndexes,
         ),
       );
     } else {
+      warnings.push(
+        `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (full index definition unavailable).`,
+      );
       downStmts.push(
-        `-- Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} without column definitions`,
+        `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} without full index definition (uniqueness/columns).`,
       );
     }
   }

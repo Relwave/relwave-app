@@ -261,4 +261,68 @@ describe("schemaSnapshotNormalizer", () => {
     expect(ast.collections).toHaveLength(1);
     expect(ast.collections![0].indexes.map((i) => i.name)).toEqual(["_id_", "email_1"]);
   });
+
+  test("preserves quoted values in SQL types and skips prototype keys", () => {
+    expect(canonicalizeType("ENUM('Open','Closed')", "mysql")).toBe("enum('Open', 'Closed')");
+    expect(canonicalizeType("enum( 'Active' , 'In  Progress' )", "mysql")).toBe(
+      "enum('Active', 'In  Progress')",
+    );
+    expect(canonicalizeType("constructor", "postgresql")).toBe("constructor");
+    expect(canonicalizeType("toString", "postgresql")).toBe("tostring");
+  });
+
+  test("preserves SQL string literal contents and significant identifier quotes in expressions", () => {
+    expect(normalizeExpression("'A  B'")).toBe("'A  B'");
+    expect(normalizeExpression(`"Status" = 'Active  User'`)).toBe(`"Status" = 'Active  User'`);
+    expect(normalizeExpression(`'hello "age"  world'`)).toBe(`'hello "age"  world'`);
+  });
+
+  test("respects dialect override and engine metadata for saved DuckDB snapshots labeled sqlite", () => {
+    const saved = {
+      version: 2,
+      projectId: "proj-1",
+      databaseId: "db-1",
+      dialect: "sqlite",
+      cachedAt: "2026-01-01T00:00:00Z",
+      relwaveVersion: "1.3.5",
+      schemaHash: "abc",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            {
+              name: "metrics",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "amount",
+                  type: "DECIMAL(10,2)",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    } as SchemaFile;
+
+    const overridden = normalizeSchemaFile(saved, "duckdb");
+    expect(overridden.dialect).toBe("duckdb");
+    expect(overridden.schemas[0].tables[0].columns[0].type).toBe("numeric(10, 2)");
+
+    const withEngine = normalizeSchemaFile({ ...saved, engine: "duckdb" });
+    expect(withEngine.dialect).toBe("duckdb");
+    expect(withEngine.schemas[0].tables[0].columns[0].type).toBe("numeric(10, 2)");
+  });
 });

@@ -106,6 +106,7 @@ export function SchemaDiffMigrationDialog({
     isSaving,
     error,
     canSave,
+    hasPendingStageRetry,
     runDiff,
     saveMigration,
   } = useSchemaDiffMigration({
@@ -113,9 +114,11 @@ export function SchemaDiffMigrationDialog({
     dbId,
     projectDir,
     open,
-    onSaved: () => {
+    onSaved: (meta) => {
       onSaved?.();
-      onOpenChange(false);
+      if (!meta?.stagingFailed) {
+        onOpenChange(false);
+      }
     },
   });
 
@@ -140,35 +143,45 @@ export function SchemaDiffMigrationDialog({
     onChange: (val: string) => void,
     placeholder: string,
   ) => {
-    if (branchNames.length > 0) {
-      return (
-        <div className="flex flex-col gap-1 min-w-[150px]">
-          <Label className="text-[11px] text-muted-foreground">{label}</Label>
-          <Select value={value} onValueChange={onChange}>
-            <SelectTrigger className="h-8 text-xs font-mono">
-              <SelectValue placeholder={placeholder} />
-            </SelectTrigger>
-            <SelectContent>
-              {branchNames.map((name) => (
-                <SelectItem key={name} value={name} className="text-xs font-mono">
-                  {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      );
-    }
+    const datalistId = `schema-diff-refs-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 
     return (
-      <div className="flex flex-col gap-1 min-w-[150px]">
+      <div className="flex flex-col gap-1 min-w-[180px]">
         <Label className="text-[11px] text-muted-foreground">{label}</Label>
-        <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          className="h-8 text-xs font-mono"
-        />
+        <div className="flex items-center gap-1">
+          <Input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            list={branchNames.length > 0 ? datalistId : undefined}
+            className="h-8 text-xs font-mono flex-1 min-w-0"
+          />
+          {branchNames.length > 0 && (
+            <>
+              <datalist id={datalistId}>
+                {branchNames.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <Select value={branchNames.includes(value) ? value : ""} onValueChange={onChange}>
+                <SelectTrigger
+                  className="h-8 w-8 px-0 justify-center shrink-0"
+                  aria-label={`Select branch for ${label}`}
+                  title="Pick a branch"
+                >
+                  <span className="sr-only">Pick branch</span>
+                </SelectTrigger>
+                <SelectContent>
+                  {branchNames.map((name) => (
+                    <SelectItem key={name} value={name} className="text-xs font-mono">
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+        </div>
       </div>
     );
   };
@@ -557,14 +570,14 @@ export function SchemaDiffMigrationDialog({
                 size="sm"
                 className="h-8 text-xs gap-1.5"
                 onClick={() => void saveMigration(true)}
-                disabled={!canSave}
+                disabled={isSaving || (!canSave && !hasPendingStageRetry)}
               >
                 {isSaving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <GitCommitHorizontal className="h-3.5 w-3.5" />
                 )}
-                Save & Stage in Git
+                {hasPendingStageRetry ? "Retry Git Staging" : "Save & Stage in Git"}
               </Button>
             )}
           </div>

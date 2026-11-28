@@ -25,6 +25,7 @@ import { parseChartRecommendation } from "../ai/prompts/chart-recommendation";
 import {
   buildPerformanceCopilotPrompt,
   parsePerformanceCopilotResponse,
+  redactExplainPlanLiterals,
   redactQueryLiterals,
 } from "../ai/prompts/performance-copilot";
 import fsSync from "fs";
@@ -228,9 +229,13 @@ export class AIHandlers {
       const effectiveQuery = redacted
         ? redactQueryLiterals(params.input.query)
         : params.input.query;
+      const effectivePlan = redacted
+        ? redactExplainPlanLiterals(params.input.plan)
+        : params.input.plan;
       const effectiveInput = {
         ...params.input,
         query: effectiveQuery,
+        plan: effectivePlan,
       };
 
       const hash = hashPerformanceAnalysis(effectiveInput, params.datasourceName);

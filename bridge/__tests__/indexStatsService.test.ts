@@ -7,6 +7,9 @@ import { DBType } from "../src/types";
 import { IndexHealthEntry } from "../src/types/performance";
 import { collectIndexHealth, detectDuplicateIndexes } from "../src/services/indexStatsService";
 import { listCollections, mongoConnector } from "../src/connectors/mongo";
+import { getPool as getPgPool } from "../src/connectors/postgres";
+import { runQuery as runDuckDBQuery } from "../src/connectors/duckdb";
+import { getClient as getClickHouseClient } from "../src/connectors/clickhouse";
 
 jest.mock("mysql2/promise", () => {
   const actual = jest.requireActual("mysql2/promise");
@@ -32,6 +35,18 @@ jest.mock("../src/connectors/mongo", () => {
     },
   };
 });
+
+jest.mock("../src/connectors/postgres", () => ({
+  getPool: jest.fn(),
+}));
+
+jest.mock("../src/connectors/duckdb", () => ({
+  runQuery: jest.fn(),
+}));
+
+jest.mock("../src/connectors/clickhouse", () => ({
+  getClient: jest.fn(),
+}));
 
 describe("indexStatsService", () => {
   describe("detectDuplicateIndexes", () => {
@@ -133,6 +148,35 @@ describe("indexStatsService", () => {
       // Unique prefix index (uniq_orders_tenant_code) must NOT be flagged as redundant
       expect(pairs.some((p) => p.indexName === "uniq_orders_tenant_code")).toBe(false);
     });
+
+    it("does not collide schema/table pairs containing '::'", () => {
+      const entries: IndexHealthEntry[] = [
+        {
+          schema: "a::b",
+          tableOrCollection: "c",
+          indexName: "idx_1",
+          columns: ["email"],
+          isUnique: false,
+          isPrimary: false,
+          scans: 10,
+          sizeBytes: 1024,
+          status: "healthy",
+        },
+        {
+          schema: "a",
+          tableOrCollection: "b::c",
+          indexName: "idx_2",
+          columns: ["email", "status"],
+          isUnique: false,
+          isPrimary: false,
+          scans: 10,
+          sizeBytes: 1024,
+          status: "healthy",
+        },
+      ];
+
+      expect(detectDuplicateIndexes(entries)).toEqual([]);
+    });
   });
 
   describe("live SQLite collectIndexHealth", () => {
@@ -151,6 +195,14 @@ describe("indexStatsService", () => {
         );
         CREATE INDEX idx_items_sku ON items (sku);
         CREATE INDEX idx_items_sku_cat ON items (sku, category);
+
+        CREATE TABLE sqliteEvents (
+          id INTEGER PRIMARY KEY,
+          email TEXT NOT NULL,
+          active INTEGER NOT NULL
+        );
+        CREATE INDEX idx_a_partial_email ON sqliteEvents (email) WHERE active = 1;
+        CREATE INDEX idx_z_full_email ON sqliteEvents (email);
       `);
       db.close();
     });
@@ -163,14 +215,22 @@ describe("indexStatsService", () => {
       const report = await collectIndexHealth({ path: dbPath, readonly: true }, DBType.SQLITE);
 
       expect(report.dialect).toBe(DBType.SQLITE);
-      expect(report.summary.total).toBe(2);
-      expect(report.summary.duplicateCount).toBe(1);
+      expect(report.summary.total).toBe(4);
+      expect(report.summary.duplicateCount).toBe(2);
       expect(report.indexes.every((i) => i.scans === null)).toBe(true);
-      expect(report.duplicateIndexes[0]).toMatchObject({
-        tableOrCollection: "items",
-        indexName: "idx_items_sku",
-        redundantWith: "idx_items_sku_cat",
-      });
+      // User table starting with 'sqlite' (without underscore) must be included
+      expect(report.indexes.some((i) => i.tableOrCollection === "sqliteEvents")).toBe(true);
+      // Partial index idx_a_partial_email must NOT replace full index idx_z_full_email
+      expect(report.duplicateIndexes.some((d) => d.indexName === "idx_z_full_email")).toBe(false);
+      expect(report.duplicateIndexes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            tableOrCollection: "items",
+            indexName: "idx_items_sku",
+            redundantWith: "idx_items_sku_cat",
+          }),
+        ]),
+      );
     });
   });
 
@@ -268,6 +328,269 @@ describe("indexStatsService", () => {
         }),
       ]);
       expect(report.summary.totalSizeBytes).toBe(18432);
+    });
+
+    it("skips views, preserves unique indexes with ops === 0, and distinguishes key types", async () => {
+      (listCollections as jest.Mock).mockResolvedValue([
+        { name: "users", type: "collection" },
+        { name: "users_view", type: "view" },
+      ]);
+      (mongoConnector.listIndexes as jest.Mock).mockResolvedValue({
+        collection: "users",
+        totalSizeBytes: 8192,
+        indexes: [
+          {
+            name: "uniq_email",
+            key: { email: 1 },
+            sizeBytes: 4096,
+            unique: true,
+            isIdIndex: false,
+          },
+          {
+            name: "a_hashed_email",
+            key: { email: "hashed" },
+            sizeBytes: 2048,
+            unique: false,
+            isIdIndex: false,
+          },
+          {
+            name: "z_asc_email",
+            key: { email: 1 },
+            sizeBytes: 2048,
+            unique: false,
+            isIdIndex: false,
+          },
+        ],
+      });
+      (mongoConnector.getIndexStats as jest.Mock).mockResolvedValue({
+        collection: "users",
+        stats: {
+          uniq_email: { name: "uniq_email", ops: 0 },
+          a_hashed_email: { name: "a_hashed_email", ops: 5 },
+          z_asc_email: { name: "z_asc_email", ops: 5 },
+        },
+      });
+
+      const report = await collectIndexHealth({ database: "app" }, DBType.MONGODB);
+
+      expect(mongoConnector.listIndexes).toHaveBeenCalledTimes(1);
+      expect(mongoConnector.listIndexes).toHaveBeenCalledWith(
+        { database: "app" },
+        { collection: "users" },
+      );
+      // Unique index with 0 ops must NOT be flagged unused, while preserving scans: 0
+      const uniq = report.indexes.find((i) => i.indexName === "uniq_email");
+      expect(uniq?.scans).toBe(0);
+      expect(uniq?.status).not.toBe("unused");
+      expect(report.unusedIndexes).toEqual([]);
+      // z_asc_email is duplicate of uniq_email (both { email: 1 }), NOT a_hashed_email ({ email: "hashed" })
+      expect(report.duplicateIndexes).toEqual([
+        expect.objectContaining({
+          indexName: "z_asc_email",
+          redundantWith: "uniq_email",
+        }),
+      ]);
+    });
+  });
+
+  describe("PostgreSQL invalid index handling", () => {
+    it("keeps invalid indexes in inventory but excludes them from replacement selection", async () => {
+      const mockClient = {
+        query: jest.fn().mockResolvedValue({
+          rows: [
+            {
+              schema_name: "public",
+              table_name: "users",
+              index_name: "a_invalid_email",
+              scans: 0,
+              size_bytes: 1024,
+              is_unique: false,
+              is_primary: false,
+              is_valid: false,
+              columns: ["email"],
+            },
+            {
+              schema_name: "public",
+              table_name: "users",
+              index_name: "z_valid_email",
+              scans: 10,
+              size_bytes: 2048,
+              is_unique: false,
+              is_primary: false,
+              is_valid: true,
+              columns: ["email"],
+            },
+          ],
+        }),
+        release: jest.fn(),
+      };
+      (getPgPool as jest.Mock).mockReturnValue({
+        connect: jest.fn().mockResolvedValue(mockClient),
+      });
+
+      const report = await collectIndexHealth(
+        { host: "localhost", port: 5432, database: "app" },
+        DBType.POSTGRES,
+      );
+
+      expect(report.indexes).toHaveLength(2);
+      expect(report.duplicateIndexes).toEqual([
+        expect.objectContaining({
+          indexName: "a_invalid_email",
+          redundantWith: "z_valid_email",
+        }),
+      ]);
+      expect(report.duplicateIndexes.some((d) => d.indexName === "z_valid_email")).toBe(false);
+    });
+  });
+
+  describe("MySQL SUB_PART and missing perf_schema row", () => {
+    it("distinguishes prefix indexes via SUB_PART and keeps missing perf_schema scans as null", async () => {
+      const mockConn = {
+        query: jest
+          .fn()
+          .mockResolvedValueOnce([
+            [
+              {
+                schema_name: "app",
+                table_name: "users",
+                index_name: "a_email_prefix",
+                non_unique: 1,
+                column_name: "email",
+                seq_in_index: 1,
+                sub_part: 10,
+              },
+              {
+                schema_name: "app",
+                table_name: "users",
+                index_name: "z_email_full",
+                non_unique: 1,
+                column_name: "email",
+                seq_in_index: 1,
+                sub_part: null,
+              },
+            ],
+          ])
+          .mockResolvedValueOnce([
+            [{ table_name: "users", index_name: "a_email_prefix", scans: 0 }],
+          ]),
+        release: jest.fn(),
+      };
+      const mockPool = {
+        getConnection: jest.fn().mockResolvedValue(mockConn),
+        end: jest.fn().mockResolvedValue(undefined),
+      };
+      (mysql.createPool as jest.Mock).mockReturnValue(mockPool);
+
+      const report = await collectIndexHealth(
+        { host: "localhost", port: 3306, user: "root", database: "app" },
+        DBType.MYSQL,
+      );
+
+      expect(report.duplicateIndexes).toEqual([]);
+      const prefixIdx = report.indexes.find((i) => i.indexName === "a_email_prefix");
+      const fullIdx = report.indexes.find((i) => i.indexName === "z_email_full");
+      expect(prefixIdx?.scans).toBe(0);
+      expect(prefixIdx?.status).toBe("unused");
+      expect(fullIdx?.scans).toBeNull();
+      expect(fullIdx?.status).toBe("healthy");
+    });
+  });
+
+  describe("DuckDB and ClickHouse index comparisons", () => {
+    it("parses DuckDB expressions/trailing-semicolon SQL and disables strict-prefix rule", async () => {
+      (runDuckDBQuery as jest.Mock).mockResolvedValue([
+        {
+          schema_name: "main",
+          table_name: "orders",
+          index_name: "idx_customer",
+          is_unique: false,
+          is_primary: false,
+          expressions: "[customer_id]",
+          sql: "CREATE INDEX idx_customer ON orders (customer_id);",
+        },
+        {
+          schema_name: "main",
+          table_name: "orders",
+          index_name: "idx_customer_created",
+          is_unique: false,
+          is_primary: false,
+          expressions: null,
+          sql: "CREATE INDEX idx_customer_created ON orders (customer_id, created_at);",
+        },
+        {
+          schema_name: "main",
+          table_name: "orders",
+          index_name: "idx_customer_dup",
+          is_unique: false,
+          is_primary: false,
+          expressions: "[customer_id]",
+          sql: "CREATE INDEX idx_customer_dup ON orders (customer_id);",
+        },
+      ]);
+
+      const report = await collectIndexHealth({ path: ":memory:" }, DBType.DUCKDB);
+
+      expect(report.indexes.find((i) => i.indexName === "idx_customer")?.columns).toEqual([
+        "customer_id",
+      ]);
+      expect(report.indexes.find((i) => i.indexName === "idx_customer_created")?.columns).toEqual([
+        "customer_id",
+        "created_at",
+      ]);
+      // Only exact duplicate flagged; idx_customer is NOT flagged as prefix-redundant with idx_customer_created
+      expect(report.duplicateIndexes).toEqual([
+        expect.objectContaining({
+          indexName: "idx_customer_dup",
+          redundantWith: "idx_customer",
+        }),
+      ]);
+    });
+
+    it("compares ClickHouse skip-index type_full and granularity", async () => {
+      (getClickHouseClient as jest.Mock).mockReturnValue({
+        query: jest.fn().mockResolvedValue({
+          json: jest.fn().mockResolvedValue([
+            {
+              database: "default",
+              table: "events",
+              index_name: "idx_minmax",
+              expr: "user_id",
+              type_full: "minmax",
+              granularity: 1,
+            },
+            {
+              database: "default",
+              table: "events",
+              index_name: "idx_bloom",
+              expr: "user_id",
+              type_full: "bloom_filter(0.01)",
+              granularity: 1,
+            },
+            {
+              database: "default",
+              table: "events",
+              index_name: "idx_minmax_dup",
+              expr: "user_id",
+              type_full: "minmax",
+              granularity: 1,
+            },
+          ]),
+        }),
+      });
+
+      const report = await collectIndexHealth(
+        { host: "localhost", database: "default" },
+        DBType.CLICKHOUSE,
+      );
+
+      expect(report.duplicateIndexes).toEqual([
+        expect.objectContaining({
+          indexName: "idx_minmax_dup",
+          redundantWith: "idx_minmax",
+        }),
+      ]);
+      expect(report.duplicateIndexes.some((d) => d.indexName === "idx_bloom")).toBe(false);
     });
   });
 });

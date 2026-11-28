@@ -10,7 +10,12 @@ import {
   formatIndexBytes,
 } from "../features/database/components/IndexHealthPanel";
 import type { ExplainBottleneck, ExplainPlanNode } from "../services/bridge/query";
-import type { IndexHealthEntry } from "../services/bridge/indexHealth";
+import {
+  normalizeIndexHealthEntry,
+  normalizeIndexHealthReport,
+  type IndexHealthEntry,
+} from "../services/bridge/indexHealth";
+import { indexHealthKeys } from "../features/database/hooks/useIndexHealth";
 
 describe("ExplainPlanDialog pure helpers", () => {
   it("computeSelectivityRatio computes ratio and handles invalid/edge inputs", () => {
@@ -152,5 +157,61 @@ describe("IndexHealthPanel pure helpers", () => {
     assert.equal(formatIndexBytes(1536), "1.5 KB");
     assert.equal(formatIndexBytes(1048576), "1.0 MB");
     assert.equal(formatIndexBytes(2 * 1024 * 1024 * 1024), "2.0 GB");
+  });
+
+  it("normalizeIndexHealthEntry and normalizeIndexHealthReport map bridge fields and preserve isOffline", () => {
+    const mapped = normalizeIndexHealthEntry({
+      schema: "public",
+      tableOrCollection: "orders",
+      indexName: "idx_orders_dup",
+      columns: ["user_id"],
+      isUnique: true,
+      isPrimary: false,
+      scans: null,
+      sizeBytes: 4096,
+      status: "duplicate",
+      duplicateOf: "idx_orders_user_created",
+    });
+
+    assert.equal(mapped.name, "idx_orders_dup");
+    assert.equal(mapped.unique, true);
+    assert.equal(mapped.primary, false);
+    assert.equal(mapped.scans, undefined);
+    assert.equal(mapped.sizeBytes, 4096);
+    assert.equal(mapped.redundantWith, "idx_orders_user_created");
+
+    const report = normalizeIndexHealthReport({
+      ok: true,
+      isOffline: true,
+      data: {
+        dialect: "postgresql",
+        indexes: [
+          {
+            tableOrCollection: "orders",
+            indexName: "orders_pkey",
+            columns: ["id"],
+            isUnique: true,
+            isPrimary: true,
+            scans: 10,
+            sizeBytes: 8192,
+            status: "healthy",
+          },
+        ],
+        unusedIndexes: [],
+        duplicateIndexes: [],
+        summary: { total: 1, unusedCount: 0, duplicateCount: 0, totalSizeBytes: 8192 },
+      },
+    });
+
+    assert.equal(report.isOffline, true);
+    assert.equal(report.indexes[0].name, "orders_pkey");
+    assert.equal(report.indexes[0].primary, true);
+    assert.equal(report.summary.total, 1);
+  });
+
+  it("indexHealthKeys.detail keeps all-tables scope distinct from table named 'all'", () => {
+    assert.notDeepEqual(indexHealthKeys.detail("db-1"), indexHealthKeys.detail("db-1", "all"));
+    assert.deepEqual(indexHealthKeys.detail("db-1"), ["indexHealth", "db-1", null]);
+    assert.deepEqual(indexHealthKeys.detail("db-1", "all"), ["indexHealth", "db-1", "all"]);
   });
 });

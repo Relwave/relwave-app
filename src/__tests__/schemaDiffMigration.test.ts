@@ -2,9 +2,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   canSaveGeneratedMigration,
+  doPreviewInputsMatch,
   filterDiffItems,
   groupDiffItemsByTarget,
   hasRequiredRefs,
+  normalizePreviewInputs,
   toggleRenameCandidateId,
 } from "../features/database/hooks/useSchemaDiffMigration";
 import type { GeneratedMigrationResult, SchemaDiffItem } from "../services/bridge/migration";
@@ -184,5 +186,78 @@ describe("schemaDiffMigration pure helpers", () => {
     assert.equal(hasRequiredRefs("ref-vs-ref", "main", ""), false);
     assert.equal(hasRequiredRefs("ref-vs-ref", "", "feature"), false);
     assert.equal(hasRequiredRefs("ref-vs-ref", "main", "feature"), true);
+  });
+
+  it("matches preview input snapshots canonically and rejects mismatched or pending saves", () => {
+    const base = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "ref-vs-ref",
+      sourceRef: " main ",
+      targetRef: "feature",
+      acceptRenameIds: ["b", "a"],
+      concurrentIndexes: false,
+    });
+
+    const reordered = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "ref-vs-ref",
+      sourceRef: "main",
+      targetRef: " feature ",
+      acceptRenameIds: ["a", "b"],
+      concurrentIndexes: false,
+    });
+
+    const changedTarget = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "ref-vs-ref",
+      sourceRef: "main",
+      targetRef: "HEAD~1",
+      acceptRenameIds: ["a", "b"],
+      concurrentIndexes: false,
+    });
+
+    assert.equal(doPreviewInputsMatch(null, base), false);
+    assert.equal(doPreviewInputsMatch(base, reordered), true);
+    assert.equal(doPreviewInputsMatch(base, changedTarget), false);
+
+    assert.equal(
+      canSaveGeneratedMigration({
+        generated: makeGenerated(),
+        confirmDestructive: false,
+        isSaving: false,
+        isScanning: true,
+        previewMatchesInputs: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canSaveGeneratedMigration({
+        generated: makeGenerated(),
+        confirmDestructive: false,
+        isSaving: false,
+        isGeneratingPreview: true,
+        previewMatchesInputs: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canSaveGeneratedMigration({
+        generated: makeGenerated(),
+        confirmDestructive: false,
+        isSaving: false,
+        hasRequiredRefs: false,
+        previewMatchesInputs: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canSaveGeneratedMigration({
+        generated: makeGenerated(),
+        confirmDestructive: false,
+        isSaving: false,
+        previewMatchesInputs: false,
+      }),
+      false,
+    );
   });
 });

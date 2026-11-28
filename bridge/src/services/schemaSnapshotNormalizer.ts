@@ -69,24 +69,85 @@ export function normalizeDialect(rawDialect?: string | null): CanonicalDialect {
 }
 
 /**
+ * Split a SQL fragment into quoted and unquoted segments, preserving
+ * single-quoted string literals and double-quoted/backtick-quoted identifiers.
+ */
+function splitSqlQuoted(
+  input: string,
+): Array<{ text: string; quoted: boolean; quoteChar?: string }> {
+  const parts: Array<{ text: string; quoted: boolean; quoteChar?: string }> = [];
+  let buf = "";
+  let i = 0;
+
+  while (i < input.length) {
+    const ch = input[i];
+    if (ch === "'" || ch === '"' || ch === "`") {
+      if (buf) {
+        parts.push({ text: buf, quoted: false });
+        buf = "";
+      }
+      const quote = ch;
+      let token = quote;
+      i++;
+      while (i < input.length) {
+        const c = input[i];
+        token += c;
+        if (c === "\\" && i + 1 < input.length) {
+          i++;
+          token += input[i];
+          i++;
+          continue;
+        }
+        if (c === quote) {
+          if (i + 1 < input.length && input[i + 1] === quote) {
+            i++;
+            token += input[i];
+            i++;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      parts.push({ text: token, quoted: true, quoteChar: quote });
+    } else {
+      buf += ch;
+      i++;
+    }
+  }
+
+  if (buf) {
+    parts.push({ text: buf, quoted: false });
+  }
+  return parts;
+}
+
+/**
  * Canonicalize a SQL column type string for a given dialect.
  * Collapses whitespace, lowercases, and normalizes dialect-specific aliases
- * (e.g. Postgres `int4` -> `integer`, MySQL `int(11)` -> `int`).
+ * (e.g. Postgres `int4` -> `integer`, MySQL `int(11)` -> `int`) outside quoted values.
  */
 export function canonicalizeType(
   rawType: string | null | undefined,
   dialect: CanonicalDialect,
 ): string {
   if (!rawType) return "unknown";
+  const trimmed = rawType.trim();
+  if (!trimmed) return "unknown";
 
-  let normalized = rawType
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .replace(/\s*\(\s*/g, "(")
-    .replace(/\s*\)/g, ")")
-    .replace(/\)(?=[a-z])/g, ") ")
-    .replace(/\s*,\s*/g, ", ");
+  let normalized = splitSqlQuoted(trimmed)
+    .map((part) => {
+      if (part.quoted) return part.text;
+      return part.text
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .replace(/\s*\(\s*/g, "(")
+        .replace(/\s*\)/g, ")")
+        .replace(/\)(?=[a-z])/g, ") ")
+        .replace(/\s*,\s*/g, ", ");
+    })
+    .join("");
 
   if (dialect === "postgresql" || dialect === "duckdb") {
     normalized = normalized
@@ -108,7 +169,7 @@ export function canonicalizeType(
       serial8: "bigserial",
       serial2: "smallserial",
     };
-    if (pgAliases[normalized]) {
+    if (Object.prototype.hasOwnProperty.call(pgAliases, normalized)) {
       return pgAliases[normalized];
     }
     return normalized;
@@ -140,18 +201,28 @@ export function canonicalizeType(
 
 /**
  * Normalize SQL expressions (defaults, check constraints, index predicates, view definitions).
- * Collapses whitespace, normalizes spacing around parentheses, and unquotes simple identifiers.
+ * Collapses whitespace outside quoted literals/identifiers and unquotes simple lowercase identifiers.
  */
 export function normalizeExpression(expr: string | null | undefined): string | null {
   if (expr === null || expr === undefined) return null;
   const trimmed = String(expr).trim();
   if (!trimmed) return null;
 
-  return trimmed
-    .replace(/\s+/g, " ")
-    .replace(/\(\s+/g, "(")
-    .replace(/\s+\)/g, ")")
-    .replace(/["`]([a-zA-Z_][a-zA-Z0-9_]*)["`]/g, "$1")
+  return splitSqlQuoted(trimmed)
+    .map((part) => {
+      if (part.quoted) {
+        if (part.quoteChar === "'" || !part.quoteChar) {
+          return part.text;
+        }
+        const inner = part.text.slice(1, -1);
+        if (/^[a-z_][a-z0-9_]*$/.test(inner)) {
+          return inner;
+        }
+        return part.text;
+      }
+      return part.text.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
+    })
+    .join("")
     .trim();
 }
 
@@ -403,9 +474,17 @@ function normalizeSqlSchemaArray(rawSchemas: any[], dialect: CanonicalDialect): 
 export function normalizeSchemaFile(
   input:
     | SchemaFile
-    | { dialect?: string; schemas?: SchemaSnapshot[]; collections?: MongoIntrospectionInput[] },
+    | {
+        dialect?: string;
+        engine?: string;
+        schemas?: SchemaSnapshot[];
+        collections?: MongoIntrospectionInput[];
+      },
+  dialectOverride?: string | CanonicalDialect,
 ): CanonicalSchemaAST {
-  const dialect = normalizeDialect((input as any)?.dialect);
+  const dialect = normalizeDialect(
+    dialectOverride ?? (input as any)?.engine ?? (input as any)?.dialect,
+  );
   if (dialect === "mongodb") {
     const rawCollections = (input as any)?.collections || [];
     return normalizeMongoIntrospection(rawCollections);

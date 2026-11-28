@@ -39,6 +39,25 @@ function isStrictPrefix(prefix: string[], full: string[]): boolean {
   return true;
 }
 
+interface IndexComparisonMeta {
+  comparisonKeys?: string[];
+  signature?: string;
+  canReplace?: boolean;
+  allowPrefix?: boolean;
+}
+
+function indexGroupKey(schema: string | undefined, tableOrCollection: string): string {
+  return JSON.stringify([schema ?? null, tableOrCollection]);
+}
+
+function indexIdentityKey(
+  schema: string | undefined,
+  tableOrCollection: string,
+  indexName: string,
+): string {
+  return JSON.stringify([schema ?? null, tableOrCollection, indexName]);
+}
+
 /**
  * Pure helper that detects exact duplicate and prefix-redundant indexes
  * on the same schema + table/collection.
@@ -47,13 +66,17 @@ function isStrictPrefix(prefix: string[], full: string[]): boolean {
  * - A and B have the exact same ordered columns (canonical preference: primary > unique > first), OR
  * - A's columns form a strict prefix of B's columns.
  */
-export function detectDuplicateIndexes(entries: IndexHealthEntry[]): DuplicateIndexPair[] {
+export function detectDuplicateIndexes(
+  entries: IndexHealthEntry[],
+  metaByEntry?: WeakMap<IndexHealthEntry, IndexComparisonMeta>,
+): DuplicateIndexPair[] {
   const pairs: DuplicateIndexPair[] = [];
   const groups = new Map<string, IndexHealthEntry[]>();
 
   for (const entry of entries) {
-    if (entry.columns.length === 0) continue;
-    const key = `${entry.schema ?? ""}::${entry.tableOrCollection}`;
+    const keys = metaByEntry?.get(entry)?.comparisonKeys ?? entry.columns;
+    if (keys.length === 0) continue;
+    const key = indexGroupKey(entry.schema, entry.tableOrCollection);
     const list = groups.get(key);
     if (list) {
       list.push(entry);
@@ -63,24 +86,38 @@ export function detectDuplicateIndexes(entries: IndexHealthEntry[]): DuplicateIn
   }
 
   for (const group of groups.values()) {
-    // Sort canonical candidates first: primary > unique > wider > earlier name
+    // Sort canonical candidates first: replaceable > primary > unique > wider > earlier name
     const sorted = [...group].sort((a, b) => {
+      const aCanReplace = metaByEntry?.get(a)?.canReplace !== false;
+      const bCanReplace = metaByEntry?.get(b)?.canReplace !== false;
+      if (aCanReplace !== bCanReplace) return aCanReplace ? -1 : 1;
       if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
       if (a.isUnique !== b.isUnique) return a.isUnique ? -1 : 1;
-      if (a.columns.length !== b.columns.length) return b.columns.length - a.columns.length;
+      const aLen = (metaByEntry?.get(a)?.comparisonKeys ?? a.columns).length;
+      const bLen = (metaByEntry?.get(b)?.comparisonKeys ?? b.columns).length;
+      if (aLen !== bLen) return bLen - aLen;
       return a.indexName.localeCompare(b.indexName);
     });
 
-    const flagged = new Set<string>();
+    const flagged = new Set<IndexHealthEntry>();
 
     for (const candidate of group) {
       if (candidate.isPrimary) continue;
-      if (flagged.has(candidate.indexName)) continue;
+      if (flagged.has(candidate)) continue;
+
+      const candidateMeta = metaByEntry?.get(candidate);
+      const candidateKeys = candidateMeta?.comparisonKeys ?? candidate.columns;
 
       for (const other of sorted) {
-        if (other.indexName === candidate.indexName) continue;
+        if (other === candidate || other.indexName === candidate.indexName) continue;
 
-        if (arraysEqual(candidate.columns, other.columns)) {
+        const otherMeta = metaByEntry?.get(other);
+        if (otherMeta?.canReplace === false) continue;
+
+        const otherKeys = otherMeta?.comparisonKeys ?? other.columns;
+        const sameSignature = (candidateMeta?.signature ?? null) === (otherMeta?.signature ?? null);
+
+        if (sameSignature && arraysEqual(candidateKeys, otherKeys)) {
           // Only flag candidate if `other` outranks it in canonical order
           const candidateIdx = sorted.indexOf(candidate);
           const otherIdx = sorted.indexOf(other);
@@ -92,13 +129,16 @@ export function detectDuplicateIndexes(entries: IndexHealthEntry[]): DuplicateIn
               redundantWith: other.indexName,
               reason: `Exact duplicate of index '${other.indexName}' on (${candidate.columns.join(", ")})`,
             });
-            flagged.add(candidate.indexName);
+            flagged.add(candidate);
             break;
           }
         } else if (
+          (candidateMeta?.allowPrefix ?? true) &&
+          (otherMeta?.allowPrefix ?? true) &&
+          sameSignature &&
           !candidate.isUnique &&
           !candidate.isPrimary &&
-          isStrictPrefix(candidate.columns, other.columns)
+          isStrictPrefix(candidateKeys, otherKeys)
         ) {
           pairs.push({
             schema: candidate.schema,
@@ -107,7 +147,7 @@ export function detectDuplicateIndexes(entries: IndexHealthEntry[]): DuplicateIn
             redundantWith: other.indexName,
             reason: `Columns (${candidate.columns.join(", ")}) are a strict prefix of index '${other.indexName}' (${other.columns.join(", ")})`,
           });
-          flagged.add(candidate.indexName);
+          flagged.add(candidate);
           break;
         }
       }
@@ -117,16 +157,20 @@ export function detectDuplicateIndexes(entries: IndexHealthEntry[]): DuplicateIn
   return pairs;
 }
 
-function finalizeReport(dialect: string, indexes: IndexHealthEntry[]): IndexHealthReport {
-  const duplicateIndexes = detectDuplicateIndexes(indexes);
+function finalizeReport(
+  dialect: string,
+  indexes: IndexHealthEntry[],
+  metaByEntry?: WeakMap<IndexHealthEntry, IndexComparisonMeta>,
+): IndexHealthReport {
+  const duplicateIndexes = detectDuplicateIndexes(indexes, metaByEntry);
   const dupMap = new Map<string, DuplicateIndexPair>();
   for (const pair of duplicateIndexes) {
-    dupMap.set(`${pair.schema ?? ""}::${pair.tableOrCollection}::${pair.indexName}`, pair);
+    dupMap.set(indexIdentityKey(pair.schema, pair.tableOrCollection, pair.indexName), pair);
   }
 
   const enriched = indexes.map((entry) => {
     const pair = dupMap.get(
-      `${entry.schema ?? ""}::${entry.tableOrCollection}::${entry.indexName}`,
+      indexIdentityKey(entry.schema, entry.tableOrCollection, entry.indexName),
     );
     if (pair) {
       return {
@@ -172,6 +216,7 @@ async function collectPostgresIndexHealth(
         pg_relation_size(s.indexrelid) AS size_bytes,
         i.indisunique AS is_unique,
         i.indisprimary AS is_primary,
+        i.indisvalid AS is_valid,
         ARRAY(
           SELECT a.attname
           FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
@@ -186,16 +231,18 @@ async function collectPostgresIndexHealth(
       [options?.tableOrCollection ?? null],
     );
 
+    const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
     const entries: IndexHealthEntry[] = res.rows.map((r: any) => {
       const scans = r.scans !== null && r.scans !== undefined ? Number(r.scans) : null;
       const sizeBytes =
         r.size_bytes !== null && r.size_bytes !== undefined ? Number(r.size_bytes) : null;
       const isUnique = Boolean(r.is_unique);
       const isPrimary = Boolean(r.is_primary);
+      const isValid = r.is_valid !== false;
       const columns = Array.isArray(r.columns) ? r.columns.map(String) : [];
       const status = scans === 0 && !isPrimary && !isUnique ? "unused" : "healthy";
 
-      return {
+      const entry: IndexHealthEntry = {
         schema: r.schema_name ? String(r.schema_name) : undefined,
         tableOrCollection: String(r.table_name),
         indexName: String(r.index_name),
@@ -206,9 +253,13 @@ async function collectPostgresIndexHealth(
         sizeBytes,
         status,
       };
+      if (!isValid) {
+        metaByEntry.set(entry, { canReplace: false });
+      }
+      return entry;
     });
 
-    return finalizeReport(DBType.POSTGRES, entries);
+    return finalizeReport(DBType.POSTGRES, entries, metaByEntry);
   } finally {
     client.release();
   }
@@ -236,7 +287,8 @@ async function collectMysqlIndexHealth(
         INDEX_NAME AS index_name,
         NON_UNIQUE AS non_unique,
         COLUMN_NAME AS column_name,
-        SEQ_IN_INDEX AS seq_in_index
+        SEQ_IN_INDEX AS seq_in_index,
+        SUB_PART AS sub_part
       FROM information_schema.STATISTICS
       WHERE TABLE_SCHEMA = DATABASE()
         AND (? IS NULL OR TABLE_NAME = ?)
@@ -263,7 +315,12 @@ async function collectMysqlIndexHealth(
       );
       hasPerfSchema = true;
       for (const r of perfRows) {
-        scanCounts.set(`${r.table_name}::${r.index_name}`, Number(r.scans || 0));
+        if (r.scans !== null && r.scans !== undefined) {
+          scanCounts.set(
+            JSON.stringify([String(r.table_name), String(r.index_name)]),
+            Number(r.scans),
+          );
+        }
       }
     } catch {
       // performance_schema may be disabled or inaccessible; fall back to scans: null
@@ -271,20 +328,25 @@ async function collectMysqlIndexHealth(
     }
 
     const grouped = new Map<string, IndexHealthEntry>();
+    const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
     for (const row of statRows) {
+      const schemaName = row.schema_name ? String(row.schema_name) : undefined;
       const tableName = String(row.table_name);
       const indexName = String(row.index_name);
-      const key = `${row.schema_name ?? ""}::${tableName}::${indexName}`;
+      const key = indexIdentityKey(schemaName, tableName, indexName);
 
       let entry = grouped.get(key);
       if (!entry) {
         const isPrimary = indexName === "PRIMARY";
         const isUnique = Number(row.non_unique) === 0;
-        const scans = hasPerfSchema ? (scanCounts.get(`${tableName}::${indexName}`) ?? 0) : null;
+        const measuredScans = hasPerfSchema
+          ? scanCounts.get(JSON.stringify([tableName, indexName]))
+          : undefined;
+        const scans = measuredScans !== undefined ? measuredScans : null;
         const status = scans === 0 && !isPrimary && !isUnique ? "unused" : "healthy";
 
         entry = {
-          schema: row.schema_name ? String(row.schema_name) : undefined,
+          schema: schemaName,
           tableOrCollection: tableName,
           indexName,
           columns: [],
@@ -295,14 +357,21 @@ async function collectMysqlIndexHealth(
           status,
         };
         grouped.set(key, entry);
+        metaByEntry.set(entry, { comparisonKeys: [] });
       }
 
       if (row.column_name) {
-        entry.columns.push(String(row.column_name));
+        const colName = String(row.column_name);
+        entry.columns.push(colName);
+        const subPart =
+          row.sub_part !== null && row.sub_part !== undefined ? Number(row.sub_part) : null;
+        const comparisonKey =
+          subPart !== null && !Number.isNaN(subPart) ? `${colName}(${subPart})` : colName;
+        metaByEntry.get(entry)?.comparisonKeys?.push(comparisonKey);
       }
     }
 
-    return finalizeReport(dbType, Array.from(grouped.values()));
+    return finalizeReport(dbType, Array.from(grouped.values()), metaByEntry);
   } finally {
     if (connection) connection.release();
     await pool.end();
@@ -320,17 +389,19 @@ async function collectSqliteIndexHealth(
       : (
           db
             .prepare(
-              `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+              `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name`,
             )
             .all() as Array<{ name: string }>
         ).map((r) => r.name);
 
     const entries: IndexHealthEntry[] = [];
+    const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
     for (const tableName of tables) {
       const idxList = db.pragma(`index_list(${quoteSqliteIdent(tableName)})`) as Array<{
         name: string;
         unique: number;
         origin: string;
+        partial?: number;
       }>;
 
       for (const idx of idxList) {
@@ -344,7 +415,7 @@ async function collectSqliteIndexHealth(
           .map((c) => c.name)
           .filter((c): c is string => Boolean(c));
 
-        entries.push({
+        const entry: IndexHealthEntry = {
           schema: "main",
           tableOrCollection: tableName,
           indexName: idx.name,
@@ -354,19 +425,35 @@ async function collectSqliteIndexHealth(
           scans: null,
           sizeBytes: null,
           status: "healthy",
-        });
+        };
+        if (idx.partial === 1) {
+          metaByEntry.set(entry, { canReplace: false });
+        }
+        entries.push(entry);
       }
     }
 
-    return finalizeReport(DBType.SQLITE, entries);
+    return finalizeReport(DBType.SQLITE, entries, metaByEntry);
   } finally {
     db.close();
   }
 }
 
-function parseDuckdbIndexColumns(sql?: string): string[] {
+function parseDuckdbIndexColumns(expressions?: unknown, sql?: string): string[] {
+  if (Array.isArray(expressions)) {
+    const cols = expressions.map((c) => String(c).trim().replace(/^"|"$/g, "")).filter(Boolean);
+    if (cols.length > 0) return cols;
+  } else if (typeof expressions === "string" && expressions.trim()) {
+    const stripped = expressions.trim().replace(/^\[|\]$/g, "");
+    const cols = stripped
+      .split(",")
+      .map((c) => c.trim().replace(/^"|"$/g, ""))
+      .filter(Boolean);
+    if (cols.length > 0) return cols;
+  }
+
   if (!sql) return [];
-  const match = sql.match(/\(([^)]+)\)\s*$/);
+  const match = sql.match(/\(([^)]+)\)\s*;?\s*$/);
   if (!match) return [];
   return match[1]
     .split(",")
@@ -380,26 +467,31 @@ async function collectDuckdbIndexHealth(
 ): Promise<IndexHealthReport> {
   const rows = await runDuckDBQuery<any>(
     cfg,
-    `SELECT schema_name, table_name, index_name, is_unique, is_primary, sql FROM duckdb_indexes()`,
+    `SELECT schema_name, table_name, index_name, is_unique, is_primary, expressions, sql FROM duckdb_indexes()`,
   );
 
   const filtered = options?.tableOrCollection
     ? rows.filter((r) => r.table_name === options.tableOrCollection)
     : rows;
 
-  const entries: IndexHealthEntry[] = filtered.map((r) => ({
-    schema: r.schema_name ? String(r.schema_name) : undefined,
-    tableOrCollection: String(r.table_name),
-    indexName: String(r.index_name),
-    columns: parseDuckdbIndexColumns(r.sql),
-    isUnique: Boolean(r.is_unique),
-    isPrimary: Boolean(r.is_primary),
-    scans: null,
-    sizeBytes: null,
-    status: "healthy",
-  }));
+  const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
+  const entries: IndexHealthEntry[] = filtered.map((r) => {
+    const entry: IndexHealthEntry = {
+      schema: r.schema_name ? String(r.schema_name) : undefined,
+      tableOrCollection: String(r.table_name),
+      indexName: String(r.index_name),
+      columns: parseDuckdbIndexColumns(r.expressions, r.sql),
+      isUnique: Boolean(r.is_unique),
+      isPrimary: Boolean(r.is_primary),
+      scans: null,
+      sizeBytes: null,
+      status: "healthy",
+    };
+    metaByEntry.set(entry, { allowPrefix: false });
+    return entry;
+  });
 
-  return finalizeReport(DBType.DUCKDB, entries);
+  return finalizeReport(DBType.DUCKDB, entries, metaByEntry);
 }
 
 async function collectClickhouseIndexHealth(
@@ -410,7 +502,7 @@ async function collectClickhouseIndexHealth(
   const dbName = cfg.database || "default";
   const res = await client.query({
     query: `
-      SELECT database, table, name AS index_name, expr
+      SELECT database, table, name AS index_name, expr, type_full, granularity
       FROM system.data_skipping_indices
       WHERE database = {db:String}
     `,
@@ -422,25 +514,45 @@ async function collectClickhouseIndexHealth(
     table: string;
     index_name: string;
     expr: string;
+    type_full?: string;
+    granularity?: number | string;
   }>;
 
   const filtered = options?.tableOrCollection
     ? rows.filter((r) => r.table === options.tableOrCollection)
     : rows;
 
-  const entries: IndexHealthEntry[] = filtered.map((r) => ({
-    schema: r.database,
-    tableOrCollection: r.table,
-    indexName: r.index_name,
-    columns: r.expr ? [r.expr] : [],
-    isUnique: false,
-    isPrimary: false,
-    scans: null,
-    sizeBytes: null,
-    status: "healthy",
-  }));
+  const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
+  const entries: IndexHealthEntry[] = filtered.map((r) => {
+    const entry: IndexHealthEntry = {
+      schema: r.database,
+      tableOrCollection: r.table,
+      indexName: r.index_name,
+      columns: r.expr ? [r.expr] : [],
+      isUnique: false,
+      isPrimary: false,
+      scans: null,
+      sizeBytes: null,
+      status: "healthy",
+    };
+    const hasComparableMeta =
+      Boolean(r.type_full) && r.granularity !== null && r.granularity !== undefined;
+    metaByEntry.set(
+      entry,
+      hasComparableMeta
+        ? {
+            signature: JSON.stringify([String(r.type_full), Number(r.granularity)]),
+            allowPrefix: false,
+          }
+        : {
+            canReplace: false,
+            allowPrefix: false,
+          },
+    );
+    return entry;
+  });
 
-  return finalizeReport(DBType.CLICKHOUSE, entries);
+  return finalizeReport(DBType.CLICKHOUSE, entries, metaByEntry);
 }
 
 async function collectMongoIndexHealth(
@@ -449,9 +561,12 @@ async function collectMongoIndexHealth(
 ): Promise<IndexHealthReport> {
   const collectionNames = options?.tableOrCollection
     ? [options.tableOrCollection]
-    : (await listCollections(cfg)).map((c) => c.name);
+    : (await listCollections(cfg))
+        .filter((c) => c.type === undefined || c.type === "collection")
+        .map((c) => c.name);
 
   const entries: IndexHealthEntry[] = [];
+  const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
 
   for (const collection of collectionNames) {
     const indexList = await mongoConnector.listIndexes(cfg, { collection });
@@ -468,22 +583,28 @@ async function collectMongoIndexHealth(
       const isUnique = Boolean(idx.unique);
       const stat = statsMap[idx.name];
       const scans = stat ? stat.ops : null;
-      const status = scans === 0 && !isPrimary && idx.name !== "_id_" ? "unused" : "healthy";
+      const status =
+        scans === 0 && !isPrimary && !isUnique && idx.name !== "_id_" ? "unused" : "healthy";
 
-      entries.push({
+      const keyEntries = Object.entries(idx.key || {});
+      const entry: IndexHealthEntry = {
         tableOrCollection: collection,
         indexName: idx.name,
-        columns: Object.keys(idx.key || {}),
+        columns: keyEntries.map(([k]) => k),
         isUnique,
         isPrimary,
         scans,
         sizeBytes: typeof idx.sizeBytes === "number" ? idx.sizeBytes : null,
         status,
+      };
+      metaByEntry.set(entry, {
+        comparisonKeys: keyEntries.map(([k, v]) => `${k}:${JSON.stringify(v)}`),
       });
+      entries.push(entry);
     }
   }
 
-  return finalizeReport(DBType.MONGODB, entries);
+  return finalizeReport(DBType.MONGODB, entries, metaByEntry);
 }
 
 /**

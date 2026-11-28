@@ -2,7 +2,12 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import Database from "better-sqlite3";
+import mysql from "mysql2/promise";
 import { DBType } from "../src/types";
+import * as postgresConnector from "../src/connectors/postgres";
+import * as duckdbConnector from "../src/connectors/duckdb";
+import * as clickhouseConnector from "../src/connectors/clickhouse";
+import * as mongoConnector from "../src/connectors/mongo";
 import {
   collectExplainPlan,
   isReadOnlySelectSql,
@@ -21,6 +26,8 @@ describe("explainCollector", () => {
       );
       expect(isReadOnlySelectSql("VALUES (1, 'a;b')")).toBe(true);
       expect(isReadOnlySelectSql("SELECT ';' AS semi")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT replace(name, 'a', 'b') FROM users")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT replace ('abc', 'a', 'x')")).toBe(true);
     });
 
     it("blocks mutating statements and multi-statement chains", () => {
@@ -32,6 +39,9 @@ describe("explainCollector", () => {
       expect(isReadOnlySelectSql("TRUNCATE TABLE users")).toBe(false);
       expect(isReadOnlySelectSql("CREATE TABLE t (id INT)")).toBe(false);
       expect(isReadOnlySelectSql("REPLACE INTO t VALUES (1)")).toBe(false);
+      expect(isReadOnlySelectSql("WITH d AS (REPLACE INTO t VALUES (1)) SELECT * FROM d")).toBe(
+        false,
+      );
       expect(isReadOnlySelectSql("MERGE INTO t USING s ON t.id = s.id")).toBe(false);
       expect(isReadOnlySelectSql("GRANT SELECT ON t TO u")).toBe(false);
       expect(isReadOnlySelectSql("REVOKE SELECT ON t FROM u")).toBe(false);
@@ -56,6 +66,24 @@ describe("explainCollector", () => {
           collectExplainPlan({ path: ":memory:" }, DBType.SQLITE, { sql, analyze: true }),
         ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       }
+    });
+
+    it("rejects multi-statement SQL even when analyze is false", async () => {
+      await expect(
+        collectExplainPlan({ path: ":memory:" }, DBType.SQLITE, {
+          sql: "SELECT 1; DELETE FROM users",
+          analyze: false,
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("rejects non-string sql with VALIDATION_ERROR instead of TypeError", async () => {
+      await expect(
+        collectExplainPlan({ path: ":memory:" }, DBType.SQLITE, {
+          sql: 42 as unknown as string,
+          analyze: false,
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
   });
 
@@ -233,6 +261,254 @@ describe("explainCollector", () => {
       );
       expect(ixExplain.bottlenecks).toHaveLength(0);
       expect(ixExplain.planTree.children[0].indexName).toBe("email_1");
+    });
+
+    it("multiplies PostgreSQL measured scan counts by Actual Loops in rowsExamined", () => {
+      const rawPg = [
+        {
+          "QUERY PLAN": [
+            {
+              Plan: {
+                "Node Type": "Nested Loop",
+                "Actual Rows": 50,
+                "Actual Loops": 1,
+                Plans: [
+                  {
+                    "Node Type": "Index Scan",
+                    "Relation Name": "items",
+                    "Plan Rows": 5,
+                    "Actual Rows": 10,
+                    "Rows Removed by Filter": 2,
+                    "Actual Loops": 100,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ];
+
+      const res = normalizePostgresExplain(rawPg, "SELECT * FROM items", true);
+      expect(res.rowsExamined).toBe(1200);
+    });
+
+    it("parses MySQL EXPLAIN ANALYZE estimated and actual rows separately", () => {
+      const textPlan =
+        "-> Nested loop inner join  (cost=76470.00 rows=76470) (actual time=0.042..155.829 rows=227103 loops=1)\n" +
+        "    -> Table scan on t1  (cost=1.25 rows=10) (actual time=0.025..0.038 rows=10 loops=1)";
+
+      const res = normalizeMysqlExplain(textPlan, "SELECT * FROM t1 JOIN t2", true, DBType.MYSQL);
+      expect(res.analyzed).toBe(true);
+      expect(res.planTree.rows).toBe(76470);
+      expect(res.planTree.actualRows).toBe(227103);
+      expect(res.rowsReturned).toBe(227103);
+      expect(res.executionTimeMs).toBe(155.829);
+    });
+
+    it("reads MariaDB plan-only table.rows and ANALYZE FORMAT=JSON r_* fields", () => {
+      const mariaPlanOnly = [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              select_id: 1,
+              nested_loop: [
+                {
+                  table: {
+                    table_name: "orders",
+                    access_type: "ALL",
+                    rows: 4200,
+                  },
+                },
+              ],
+            },
+          }),
+        },
+      ];
+
+      const planOnlyRes = normalizeMysqlExplain(
+        mariaPlanOnly,
+        "SELECT * FROM orders",
+        false,
+        DBType.MARIADB,
+      );
+      expect(planOnlyRes.rowsExamined).toBe(4200);
+      expect(planOnlyRes.bottlenecks.some((b) => b.type === "FULL_SCAN")).toBe(true);
+
+      const mariaAnalyzed = [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              select_id: 1,
+              r_total_time_ms: 12.5,
+              table: {
+                table_name: "orders",
+                access_type: "ref",
+                key: "idx_status",
+                rows: 100,
+                r_loops: 2,
+                r_rows: 45,
+                r_total_time_ms: 8.2,
+              },
+            },
+          }),
+        },
+      ];
+
+      const analyzedRes = normalizeMysqlExplain(
+        mariaAnalyzed,
+        "SELECT * FROM orders WHERE status = 'open'",
+        true,
+        DBType.MARIADB,
+      );
+      expect(analyzedRes.executionTimeMs).toBe(12.5);
+      expect(analyzedRes.planTree.rows).toBe(100);
+      expect(analyzedRes.planTree.actualRows).toBe(90);
+      expect(analyzedRes.planTree.actualTimeMs).toBe(8.2);
+      expect(analyzedRes.rowsExamined).toBe(90);
+      expect(analyzedRes.rowsReturned).toBe(90);
+    });
+
+    it("recognizes runtime stats inside MongoDB aggregation $cursor.executionStats", () => {
+      const aggExplain = {
+        stages: [
+          {
+            $cursor: {
+              queryPlanner: { winningPlan: { stage: "COLLSCAN" } },
+              executionStats: {
+                nReturned: 500,
+                executionTimeMillis: 24,
+                totalDocsExamined: 1200,
+                executionStages: { stage: "COLLSCAN", nReturned: 500 },
+              },
+            },
+          },
+          { $group: { _id: "$status", count: { $sum: 1 } } },
+        ],
+      };
+
+      const res = normalizeMongoExplain(aggExplain, "db.orders.aggregate([...])", true);
+      expect(res.analyzed).toBe(true);
+      expect(res.executionTimeMs).toBe(24);
+      expect(res.rowsExamined).toBe(1200);
+      expect(res.rowsReturned).toBeUndefined();
+    });
+  });
+
+  describe("collectExplainPlan dialect dispatch", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("uses BEGIN READ ONLY for PostgreSQL analyze: true", async () => {
+      const queries: string[] = [];
+      const mockClient = {
+        query: jest.fn(async (sql: string) => {
+          queries.push(sql);
+          if (sql.startsWith("EXPLAIN")) {
+            return { rows: [{ "QUERY PLAN": [{ Plan: { "Node Type": "Result" } }] }] };
+          }
+          return { rows: [] };
+        }),
+        release: jest.fn(),
+      };
+      jest.spyOn(postgresConnector, "getPool").mockReturnValue({
+        connect: jest.fn(async () => mockClient),
+      } as any);
+
+      const res = await collectExplainPlan({} as any, DBType.POSTGRES, {
+        sql: "SELECT 1;",
+        analyze: true,
+      });
+
+      expect(queries[0]).toBe("BEGIN READ ONLY");
+      expect(queries[1]).toContain("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT 1");
+      expect(queries[2]).toBe("ROLLBACK");
+      expect(res.analyzed).toBe(true);
+    });
+
+    it("uses queryPlanner for MongoDB plan-only and executionStats for analyze: true", async () => {
+      const spy = jest.spyOn(mongoConnector, "explainMql").mockResolvedValue({
+        queryPlanner: { winningPlan: { stage: "COLLSCAN" } },
+      } as any);
+
+      const planOnly = await collectExplainPlan({} as any, DBType.MONGODB, {
+        collection: "users",
+        filter: {},
+        analyze: false,
+      });
+      expect(spy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ verbosity: "queryPlanner" }),
+      );
+      expect(planOnly.analyzed).toBe(false);
+
+      await collectExplainPlan({} as any, DBType.MONGODB, {
+        collection: "users",
+        filter: {},
+        analyze: true,
+      });
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ verbosity: "executionStats" }),
+      );
+    });
+
+    it("uses ANALYZE FORMAT=JSON for MariaDB when analyze: true", async () => {
+      const executed: string[] = [];
+      const mockConn = {
+        query: jest.fn(async (q: string) => {
+          executed.push(q);
+          return [[{ EXPLAIN: JSON.stringify({ query_block: { select_id: 1 } }) }]];
+        }),
+        release: jest.fn(),
+      };
+      jest.spyOn(mysql, "createPool").mockReturnValue({
+        getConnection: jest.fn(async () => mockConn),
+        end: jest.fn(async () => {}),
+      } as any);
+
+      await collectExplainPlan({} as any, DBType.MARIADB, { sql: "SELECT 1", analyze: true });
+      expect(executed[0]).toBe("ANALYZE FORMAT=JSON SELECT 1");
+
+      await collectExplainPlan({} as any, DBType.MARIADB, { sql: "SELECT 1", analyze: false });
+      expect(executed[1]).toBe("EXPLAIN FORMAT=JSON SELECT 1");
+    });
+
+    it("uses EXPLAIN ANALYZE for DuckDB analyze: true and keeps plan-only as analyzed: false", async () => {
+      const spy = jest
+        .spyOn(duckdbConnector, "runQuery")
+        .mockResolvedValue([{ explain_value: "SEQ_SCAN" }] as any);
+
+      const planOnly = await collectExplainPlan({ path: ":memory:" } as any, DBType.DUCKDB, {
+        sql: "SELECT 1",
+        analyze: false,
+      });
+      expect(spy).toHaveBeenCalledWith(expect.anything(), "EXPLAIN (FORMAT JSON) SELECT 1");
+      expect(planOnly.analyzed).toBe(false);
+
+      const analyzed = await collectExplainPlan({ path: ":memory:" } as any, DBType.DUCKDB, {
+        sql: "SELECT 1",
+        analyze: true,
+      });
+      expect(spy).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT 1",
+      );
+      expect(analyzed.analyzed).toBe(true);
+    });
+
+    it("marks ClickHouse EXPLAIN PLAN as analyzed: false even when analyze: true", async () => {
+      jest.spyOn(clickhouseConnector, "getClient").mockReturnValue({
+        query: jest.fn(async () => ({
+          json: async () => [{ explain: "Expression" }],
+        })),
+      } as any);
+
+      const res = await collectExplainPlan({} as any, DBType.CLICKHOUSE, {
+        sql: "SELECT 1",
+        analyze: true,
+      });
+      expect(res.analyzed).toBe(false);
     });
   });
 });

@@ -41,6 +41,53 @@ export interface IndexHealthReport {
   unusedIndexes: IndexHealthEntry[];
   duplicateIndexes: DuplicateIndexPair[];
   summary: IndexHealthSummary;
+  isOffline?: boolean;
+}
+
+/**
+ * Normalizes a raw index health entry from the bridge (`indexName`, `isUnique`,
+ * `isPrimary`, `duplicateOf`) into the frontend `IndexHealthEntry` shape.
+ */
+export function normalizeIndexHealthEntry(raw: any): IndexHealthEntry {
+  return {
+    name: raw?.name ?? raw?.indexName ?? "",
+    tableOrCollection: raw?.tableOrCollection ?? "",
+    schema: raw?.schema,
+    columns: Array.isArray(raw?.columns) ? raw.columns : [],
+    unique: raw?.unique ?? raw?.isUnique,
+    primary: raw?.primary ?? raw?.isPrimary,
+    sizeBytes: raw?.sizeBytes ?? undefined,
+    scans: raw?.scans ?? undefined,
+    tuplesRead: raw?.tuplesRead,
+    tuplesFetched: raw?.tuplesFetched,
+    status: raw?.status,
+    definition: raw?.definition,
+    reason: raw?.reason,
+    redundantWith: raw?.redundantWith ?? raw?.duplicateOf,
+  };
+}
+
+/**
+ * Normalizes the bridge `index.getHealth` response into an `IndexHealthReport`,
+ * mapping index entries and preserving `summary`, `duplicateIndexes`, and `isOffline`.
+ */
+export function normalizeIndexHealthReport(result: any): IndexHealthReport {
+  const report = result?.data ?? {};
+  return {
+    dialect: report.dialect ?? "unknown",
+    indexes: Array.isArray(report.indexes) ? report.indexes.map(normalizeIndexHealthEntry) : [],
+    unusedIndexes: Array.isArray(report.unusedIndexes)
+      ? report.unusedIndexes.map(normalizeIndexHealthEntry)
+      : [],
+    duplicateIndexes: Array.isArray(report.duplicateIndexes) ? report.duplicateIndexes : [],
+    summary: report.summary ?? {
+      total: 0,
+      unusedCount: 0,
+      duplicateCount: 0,
+      totalSizeBytes: 0,
+    },
+    isOffline: Boolean(result?.isOffline),
+  };
 }
 
 class IndexHealthService {
@@ -57,7 +104,7 @@ class IndexHealthService {
         dbId,
         ...(tableOrCollection ? { tableOrCollection } : {}),
       });
-      return result?.data;
+      return normalizeIndexHealthReport(result);
     } catch (error: any) {
       console.error("Failed to fetch index health:", error);
       throw new Error(`Failed to fetch index health: ${error.message}`);

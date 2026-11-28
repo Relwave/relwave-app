@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback } from "react";
+import { useMemo, useState, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -203,10 +203,12 @@ export function IndexHealthPanel({
 
   const [dropDialogOpen, setDropDialogOpen] = useState(false);
   const [dropPreview, setDropPreview] = useState<ScaffoldIndexMigrationResult | null>(null);
+  const [previewedEntries, setPreviewedEntries] = useState<IndexHealthEntry[]>([]);
   const [isPreviewingDrop, setIsPreviewingDrop] = useState(false);
   const [isSavingDrop, setIsSavingDrop] = useState(false);
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
+  const dropPreviewRequestIdRef = useRef(0);
 
   const handleSort = (key: IndexSortKey) => {
     if (sortKey === key) {
@@ -285,6 +287,16 @@ export function IndexHealthPanel({
     }
   };
 
+  const closeDropDialog = useCallback(() => {
+    dropPreviewRequestIdRef.current += 1;
+    setIsPreviewingDrop(false);
+    setDropDialogOpen(false);
+    setDropPreview(null);
+    setPreviewedEntries([]);
+    setDropError(null);
+    setConfirmDestructive(false);
+  }, []);
+
   const handleOpenDropScaffold = useCallback(async () => {
     if (selectedEntries.length === 0) return;
     if (!effectiveProjectId) {
@@ -293,33 +305,48 @@ export function IndexHealthPanel({
       });
       return;
     }
+    const requestId = ++dropPreviewRequestIdRef.current;
+    const snapshot = [...selectedEntries];
+    setPreviewedEntries(snapshot);
+    setDropPreview(null);
     setDropDialogOpen(true);
     setConfirmDestructive(false);
     setDropError(null);
     setIsPreviewingDrop(true);
     try {
       const preview = await migrationService.scaffoldIndexMigration(
-        buildScaffoldDropPayload(effectiveProjectId, selectedEntries, {
+        buildScaffoldDropPayload(effectiveProjectId, snapshot, {
           save: false,
           confirmDestructive: false,
         }),
       );
+      if (dropPreviewRequestIdRef.current !== requestId) return;
       setDropPreview(preview);
     } catch (err: any) {
+      if (dropPreviewRequestIdRef.current !== requestId) return;
       setDropPreview(null);
       setDropError(err?.message ?? "Failed to preview drop migration");
     } finally {
-      setIsPreviewingDrop(false);
+      if (dropPreviewRequestIdRef.current === requestId) {
+        setIsPreviewingDrop(false);
+      }
     }
   }, [effectiveProjectId, selectedEntries]);
 
   const handleConfirmSaveDrop = useCallback(async () => {
-    if (!effectiveProjectId || selectedEntries.length === 0 || !confirmDestructive) return;
+    if (
+      !effectiveProjectId ||
+      previewedEntries.length === 0 ||
+      !dropPreview ||
+      !confirmDestructive
+    ) {
+      return;
+    }
     setIsSavingDrop(true);
     setDropError(null);
     try {
       const saved = await migrationService.scaffoldIndexMigration(
-        buildScaffoldDropPayload(effectiveProjectId, selectedEntries, {
+        buildScaffoldDropPayload(effectiveProjectId, previewedEntries, {
           save: true,
           confirmDestructive: true,
         }),
@@ -333,8 +360,7 @@ export function IndexHealthPanel({
       ]);
       toast.success("Drop migration saved", { description: saved.filename });
       setSelectedKeys([]);
-      setDropDialogOpen(false);
-      setDropPreview(null);
+      closeDropDialog();
     } catch (err: any) {
       const msg = err?.message ?? "Failed to save drop migration";
       setDropError(msg);
@@ -344,12 +370,14 @@ export function IndexHealthPanel({
     }
   }, [
     effectiveProjectId,
-    selectedEntries,
+    previewedEntries,
+    dropPreview,
     confirmDestructive,
     invalidateDatabase,
     dbId,
     queryClient,
     tableOrCollection,
+    closeDropDialog,
   ]);
 
   const renderSortIcon = (key: IndexSortKey) => {
@@ -710,10 +738,7 @@ export function IndexHealthPanel({
         open={dropDialogOpen}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && !isSavingDrop) {
-            setDropDialogOpen(false);
-            setDropPreview(null);
-            setDropError(null);
-            setConfirmDestructive(false);
+            closeDropDialog();
           }
         }}
       >
@@ -724,8 +749,8 @@ export function IndexHealthPanel({
               Scaffold Drop Index Migration
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Review the generated migration to drop {selectedEntries.length}{" "}
-              {selectedEntries.length === 1 ? "index" : "indexes"}
+              Review the generated migration to drop {previewedEntries.length}{" "}
+              {previewedEntries.length === 1 ? "index" : "indexes"}
               {dropPreview?.filename ? ` (${dropPreview.filename})` : ""}.
             </DialogDescription>
           </DialogHeader>
@@ -743,7 +768,7 @@ export function IndexHealthPanel({
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              {selectedEntries.map((e) => (
+              {previewedEntries.map((e) => (
                 <Badge
                   key={getIndexSelectionKey(e)}
                   variant="outline"
@@ -801,12 +826,7 @@ export function IndexHealthPanel({
           </div>
 
           <DialogFooter>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setDropDialogOpen(false)}
-              disabled={isSavingDrop}
-            >
+            <Button variant="outline" size="sm" onClick={closeDropDialog} disabled={isSavingDrop}>
               Cancel
             </Button>
             <Button

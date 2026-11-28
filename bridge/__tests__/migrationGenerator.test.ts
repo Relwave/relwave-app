@@ -1,8 +1,10 @@
 import { describe, expect, test } from "@jest/globals";
 import { diffSchemas } from "../src/services/schemaDiffEngine";
 import {
+  generateIndexMigration,
   generateMigrationFromDiff,
   slugifyMigrationName,
+  UnsupportedMigrationError,
 } from "../src/services/migrationGenerator";
 import { MANIFEST_FILENAME_REGEX, validateManifest } from "../src/services/mongoMigrationEngine";
 import type { CanonicalColumn, CanonicalSchemaAST, CanonicalTable } from "../src/types/schemaDiff";
@@ -78,7 +80,7 @@ describe("migrationGenerator", () => {
               "users",
               [
                 col("id", "integer", { nullable: false, isPrimaryKey: true }),
-                col("email", "varchar(255)", { nullable: false, defaultValue: "''" }),
+                col("email", "varchar(255)", { nullable: true }),
               ],
               {
                 indexes: [{ name: "idx_users_email", columns: ["email"], unique: true }],
@@ -245,7 +247,7 @@ describe("migrationGenerator", () => {
 
     expect(res.hasDestructive).toBe(true);
     expect(res.upSql).toContain("PRAGMA foreign_keys=OFF;");
-    expect(res.upSql).toContain("BEGIN;");
+    expect(res.upSql).not.toContain("BEGIN;");
     expect(res.upSql).toContain('CREATE TABLE "__relwave_new_items"');
     expect(res.upSql).toContain(
       'INSERT INTO "__relwave_new_items" ("id", "price") SELECT "id", "price" FROM "items";',
@@ -253,7 +255,7 @@ describe("migrationGenerator", () => {
     expect(res.upSql).toContain('DROP TABLE "items";');
     expect(res.upSql).toContain('ALTER TABLE "__relwave_new_items" RENAME TO "items";');
     expect(res.upSql).toContain("PRAGMA foreign_key_check;");
-    expect(res.upSql).toContain("COMMIT;");
+    expect(res.upSql).not.toContain("COMMIT;");
     expect(res.upSql).toContain("PRAGMA foreign_keys=ON;");
   });
 
@@ -443,5 +445,482 @@ describe("migrationGenerator", () => {
 
     const validation = validateManifest(res.manifest);
     expect(validation.valid).toBe(true);
+  });
+
+  test("Composite primary key emits single table-level PRIMARY KEY in original column order", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("tenant_users", [
+              col("user_id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("tenant_id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("role", "text", { nullable: false }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120007" });
+    expect(res.upSql).toContain('PRIMARY KEY ("user_id", "tenant_id")');
+    expect(res.upSql).not.toContain('"user_id" integer NOT NULL PRIMARY KEY');
+    expect(res.upSql).not.toContain('"tenant_id" integer NOT NULL PRIMARY KEY');
+  });
+
+  test("SQLite rebuild with zero mapped columns preserves defaulted rows and rejects NOT NULL without default", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("a", "integer", { nullable: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const targetWithDefault: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("b", "text", { nullable: false, defaultValue: "'x'" })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diffOk = diffSchemas(source, targetWithDefault, { detectRenames: false });
+    const resOk = generateMigrationFromDiff(diffOk, source, targetWithDefault, {
+      version: "20261128120008",
+    });
+    expect(resOk.upSql).toContain(
+      'INSERT INTO "__relwave_new_items" ("b") SELECT \'x\' FROM "items";',
+    );
+
+    const targetNoDefault: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("b", "text", { nullable: false })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const diffBad = diffSchemas(source, targetNoDefault, { detectRenames: false });
+    expect(() =>
+      generateMigrationFromDiff(diffBad, source, targetNoDefault, { version: "20261128120009" }),
+    ).toThrow(UnsupportedMigrationError);
+  });
+
+  test("SQLite rebuild preserves unaffected triggers and rejects triggers referencing dropped columns", () => {
+    const baseTrigger = {
+      name: "trg_items_audit",
+      sql: 'CREATE TRIGGER "trg_items_audit" AFTER INSERT ON "items" BEGIN SELECT 1; END',
+    };
+    const sourceWithTrigger: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            {
+              ...tbl("items", [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("old_col", "text"),
+              ]),
+              triggers: [baseTrigger],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("id", "integer", { nullable: false, isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diffOk = diffSchemas(sourceWithTrigger, target, { detectRenames: false });
+    const resOk = generateMigrationFromDiff(diffOk, sourceWithTrigger, target, {
+      version: "20261128120010",
+    });
+    expect(resOk.upSql).toContain(baseTrigger.sql);
+
+    const sourceBadTrigger: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            {
+              ...tbl("items", [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("old_col", "text"),
+              ]),
+              triggers: [
+                {
+                  name: "trg_bad",
+                  sql: "CREATE TRIGGER trg_bad AFTER INSERT ON items BEGIN SELECT NEW.old_col; END",
+                },
+              ],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const diffBad = diffSchemas(sourceBadTrigger, target, { detectRenames: false });
+    expect(() =>
+      generateMigrationFromDiff(diffBad, sourceBadTrigger, target, { version: "20261128120011" }),
+    ).toThrow(UnsupportedMigrationError);
+  });
+
+  test("PostgreSQL COLUMN_MODIFIED primary-key change emits warning instead of No changes detected", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [tbl("items", [col("id", "integer", { nullable: false, isPrimaryKey: false })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [tbl("items", [col("id", "integer", { nullable: false, isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120012" });
+    expect(res.upSql).not.toBe("-- No changes detected");
+    expect(res.upSql).toContain("Unsupported automatic primary-key change");
+    expect(res.warnings.some((w) => w.includes("Primary key change"))).toBe(true);
+  });
+
+  test("acceptRenameIds generates residual changes on renamed tables and renamed columns", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("old_users", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("email", "text", { nullable: false }),
+              col("full_name", "text", { nullable: true, defaultValue: null }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("users", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("email", "text", { nullable: false }),
+              col("full_name", "text", { nullable: false, defaultValue: "'anon'" }),
+              col("active", "boolean", { nullable: false, defaultValue: "true" }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target, { detectRenames: true });
+    const dropTable = diff.items.find((i) => i.type === "TABLE_DROPPED")!;
+    const res = generateMigrationFromDiff(diff, source, target, {
+      version: "20261128120013",
+      acceptRenameIds: [dropTable.id],
+    });
+    expect(res.upSql).toContain('ALTER TABLE "public"."old_users" RENAME TO "users";');
+    expect(res.upSql).toContain('ALTER TABLE "public"."users" ADD COLUMN "active"');
+    expect(res.upSql).toContain(
+      'ALTER TABLE "public"."users" ALTER COLUMN "full_name" SET NOT NULL;',
+    );
+    expect(res.upSql).toContain("SET DEFAULT 'anon';");
+
+    // Column rename with residual default change
+    const colSource: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [tbl("t", [col("id", "integer"), col("old_c", "text", { defaultValue: "'a'" })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const colTarget: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [tbl("t", [col("id", "integer"), col("new_c", "text", { defaultValue: "'b'" })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const colDiff = diffSchemas(colSource, colTarget, { detectRenames: true });
+    const dropCol = colDiff.items.find((i) => i.type === "COLUMN_DROPPED")!;
+    const colRes = generateMigrationFromDiff(colDiff, colSource, colTarget, {
+      version: "20261128120014",
+      acceptRenameIds: [dropCol.id],
+    });
+    expect(colRes.upSql).toContain('RENAME COLUMN "old_c" TO "new_c";');
+    expect(colRes.upSql).toContain("ALTER COLUMN \"new_c\" SET DEFAULT 'b';");
+  });
+
+  test("Orders SQL statements by dependency and expands SCHEMA_ADDED objects", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        { name: "public", tables: [], enums: [], views: [] },
+        {
+          name: "reporting",
+          enums: [{ name: "status_enum", values: ["open", "closed"] }],
+          tables: [
+            tbl(
+              "child_orders",
+              [col("id", "integer", { isPrimaryKey: true }), col("parent_id", "integer")],
+              {
+                foreignKeys: [
+                  {
+                    name: "fk_parent",
+                    columns: ["parent_id"],
+                    referencedSchema: "reporting",
+                    referencedTable: "parent_users",
+                    referencedColumns: ["id"],
+                    onDelete: "CASCADE",
+                    onUpdate: "NO ACTION",
+                  },
+                ],
+              },
+            ),
+            tbl("parent_users", [col("id", "integer", { isPrimaryKey: true })]),
+          ],
+          views: [{ name: "v_orders", definition: "SELECT id FROM reporting.child_orders" }],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120015" });
+    const schemaIdx = res.upSql!.indexOf('CREATE SCHEMA IF NOT EXISTS "reporting";');
+    const enumIdx = res.upSql!.indexOf('CREATE TYPE "reporting"."status_enum"');
+    const parentIdx = res.upSql!.indexOf('CREATE TABLE "reporting"."parent_users"');
+    const childIdx = res.upSql!.indexOf('CREATE TABLE "reporting"."child_orders"');
+    const viewIdx = res.upSql!.indexOf('CREATE VIEW "reporting"."v_orders"');
+
+    expect(schemaIdx).toBeGreaterThanOrEqual(0);
+    expect(enumIdx).toBeGreaterThan(schemaIdx);
+    expect(parentIdx).toBeGreaterThan(enumIdx);
+    expect(childIdx).toBeGreaterThan(parentIdx);
+    expect(viewIdx).toBeGreaterThan(childIdx);
+  });
+
+  test("PostgreSQL ENUM_MODIFIED preserves label order with BEFORE/AFTER and warns on reordering", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [],
+          enums: [
+            { name: "prio", values: ["low", "high"] },
+            { name: "reord", values: ["b", "a"] },
+          ],
+          views: [],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [],
+          enums: [
+            { name: "prio", values: ["first", "low", "medium", "high"] },
+            { name: "reord", values: ["a", "b"] },
+          ],
+          views: [],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120016" });
+    expect(res.upSql).toContain(
+      "ALTER TYPE \"public\".\"prio\" ADD VALUE IF NOT EXISTS 'first' BEFORE 'low';",
+    );
+    expect(res.upSql).toContain(
+      "ALTER TYPE \"public\".\"prio\" ADD VALUE IF NOT EXISTS 'medium' AFTER 'low';",
+    );
+    expect(res.warnings.some((w) => w.includes("cannot reorder existing enum values"))).toBe(true);
+  });
+
+  test("ClickHouse index changes and MongoDB view creation throw UnsupportedMigrationError", () => {
+    expect(() =>
+      generateIndexMigration({
+        dialect: "clickhouse",
+        createIndexes: [{ tableOrCollection: "events", indexName: "idx_e", columns: ["id"] }],
+      }),
+    ).toThrow(UnsupportedMigrationError);
+
+    const mongoSource: CanonicalSchemaAST = { dialect: "mongodb", schemas: [], collections: [] };
+    const mongoTarget: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [{ name: "active_view", type: "view", indexes: [] }],
+    };
+    const mongoDiff = diffSchemas(mongoSource, mongoTarget);
+    expect(() =>
+      generateMigrationFromDiff(mongoDiff, mongoSource, mongoTarget, {
+        version: "20261128120017",
+      }),
+    ).toThrow(UnsupportedMigrationError);
+  });
+
+  test("MongoDB rollback reverses operation groups without reversing MONGO_INDEX_MODIFIED internal steps", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        {
+          name: "users",
+          type: "collection",
+          indexes: [
+            { name: "_id_", key: { _id: 1 }, unique: true, sparse: false },
+            { name: "email_idx", key: { email: 1 }, unique: false, sparse: false },
+          ],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        {
+          name: "users",
+          type: "collection",
+          indexes: [
+            { name: "_id_", key: { _id: 1 }, unique: true, sparse: false },
+            { name: "email_idx", key: { email: -1 }, unique: true, sparse: false },
+          ],
+        },
+      ],
+    };
+
+    const diff = diffSchemas(source, target);
+    const res = generateMigrationFromDiff(diff, source, target, { version: "20261128120018" });
+    const down = res.manifest!.down!;
+    expect(down).toHaveLength(2);
+    expect(down[0].type).toBe("dropIndex");
+    expect(down[1].type).toBe("createIndex");
+  });
+
+  test("generateIndexMigration requires authoritative metadata for drop rollback", () => {
+    const sqlNoMeta = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261128120019",
+      dropIndexes: [
+        { schema: "public", tableOrCollection: "users", indexName: "idx_u", columns: ["email"] },
+      ],
+    });
+    expect(sqlNoMeta.downSql).toContain("MANUAL ROLLBACK REQUIRED");
+    expect(sqlNoMeta.warnings.some((w) => w.includes("manual recreation"))).toBe(true);
+
+    const sqlWithMeta = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261128120020",
+      dropIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "users",
+          indexName: "idx_u",
+          columns: ["email"],
+          unique: true,
+        },
+      ],
+    });
+    expect(sqlWithMeta.downSql).toContain(
+      'CREATE UNIQUE INDEX "idx_u" ON "public"."users" ("email");',
+    );
+
+    const mongoNoMeta = generateIndexMigration({
+      dialect: "mongodb",
+      version: "20261128120021",
+      dropIndexes: [{ tableOrCollection: "users", indexName: "idx_u", columns: ["email"] }],
+    });
+    expect(mongoNoMeta.manifest!.allowIrreversible).toBe(true);
+    expect(mongoNoMeta.manifest!.down).toEqual([]);
+
+    const mongoWithMeta = generateIndexMigration({
+      dialect: "mongodb",
+      version: "20261128120022",
+      dropIndexes: [
+        {
+          tableOrCollection: "users",
+          indexName: "idx_u",
+          key: { email: -1 },
+          unique: true,
+        },
+      ],
+    });
+    expect(mongoWithMeta.manifest!.allowIrreversible).toBeUndefined();
+    expect(mongoWithMeta.manifest!.down).toEqual([
+      {
+        type: "createIndex",
+        collection: "users",
+        key: { email: -1 },
+        options: { name: "idx_u", unique: true },
+      },
+    ]);
   });
 });

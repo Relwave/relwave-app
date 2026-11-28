@@ -312,10 +312,20 @@ export function ExplainPlanDialog({
 
   const [scaffoldRec, setScaffoldRec] = useState<AIRecommendedIndex | null>(null);
   const [scaffoldPreview, setScaffoldPreview] = useState<ScaffoldIndexMigrationResult | null>(null);
+  const [scaffoldPreviewMeta, setScaffoldPreviewMeta] = useState<{
+    projectId: string;
+    rec: AIRecommendedIndex;
+    concurrent: boolean;
+  } | null>(null);
   const [concurrentIndexes, setConcurrentIndexes] = useState(false);
   const [isScaffolding, setIsScaffolding] = useState(false);
   const [isSavingMigration, setIsSavingMigration] = useState(false);
   const [scaffoldError, setScaffoldError] = useState<string | null>(null);
+
+  const explainRequestIdRef = useRef(0);
+  const planGenerationRef = useRef(0);
+  const copilotRequestIdRef = useRef(0);
+  const scaffoldRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (!hasToggledRedactRef.current) {
@@ -326,10 +336,14 @@ export function ExplainPlanDialog({
   const runExplain = useCallback(
     async (useAnalyze: boolean) => {
       if (!dbId || (!sql?.trim() && !collection)) return;
+      const requestId = ++explainRequestIdRef.current;
+      planGenerationRef.current += 1;
+      copilotRequestIdRef.current += 1;
       setLoading(true);
       setError(null);
       setAiResult(null);
       setAiError(null);
+      setAiLoading(false);
       try {
         const result = await queryService.explainPlan({
           dbId,
@@ -339,26 +353,45 @@ export function ExplainPlanDialog({
           pipeline,
           analyze: useAnalyze,
         });
+        if (explainRequestIdRef.current !== requestId) return;
         setPlan(result);
       } catch (err: any) {
+        if (explainRequestIdRef.current !== requestId) return;
         setError(err?.message ?? String(err));
         setPlan(null);
       } finally {
-        setLoading(false);
+        if (explainRequestIdRef.current === requestId) {
+          setLoading(false);
+        }
       }
     },
     [dbId, sql, collection, filter, pipeline],
   );
 
   useEffect(() => {
-    if (open) {
-      runExplain(analyze);
+    if (!open) {
+      explainRequestIdRef.current += 1;
+      planGenerationRef.current += 1;
+      copilotRequestIdRef.current += 1;
+      setLoading(false);
+      setAiLoading(false);
+      return;
     }
+    void runExplain(analyze);
+    return () => {
+      explainRequestIdRef.current += 1;
+      planGenerationRef.current += 1;
+      copilotRequestIdRef.current += 1;
+      setLoading(false);
+      setAiLoading(false);
+    };
   }, [open, analyze, runExplain]);
 
   const runAICopilot = useCallback(
     async (skipCache = false) => {
       if (!plan) return;
+      const requestId = ++copilotRequestIdRef.current;
+      const expectedPlanGen = planGenerationRef.current;
       setAiLoading(true);
       setAiError(null);
       setActiveTab("copilot");
@@ -377,15 +410,41 @@ export function ExplainPlanDialog({
             datasourceName: database?.name,
           },
         );
+        if (
+          copilotRequestIdRef.current !== requestId ||
+          planGenerationRef.current !== expectedPlanGen
+        ) {
+          return;
+        }
         setAiResult(res);
       } catch (err: any) {
+        if (
+          copilotRequestIdRef.current !== requestId ||
+          planGenerationRef.current !== expectedPlanGen
+        ) {
+          return;
+        }
         setAiError(err?.message ?? String(err));
       } finally {
-        setAiLoading(false);
+        if (
+          copilotRequestIdRef.current === requestId &&
+          planGenerationRef.current === expectedPlanGen
+        ) {
+          setAiLoading(false);
+        }
       }
     },
     [plan, sql, collection, settings, redactLiterals, database?.name],
   );
+
+  const closeScaffoldDialog = useCallback(() => {
+    scaffoldRequestIdRef.current += 1;
+    setIsScaffolding(false);
+    setScaffoldRec(null);
+    setScaffoldPreview(null);
+    setScaffoldPreviewMeta(null);
+    setScaffoldError(null);
+  }, []);
 
   const openScaffoldPreview = useCallback(
     async (rec: AIRecommendedIndex, concurrent = concurrentIndexes) => {
@@ -395,37 +454,51 @@ export function ExplainPlanDialog({
         });
         return;
       }
+      const requestId = ++scaffoldRequestIdRef.current;
+      const targetProjectId = effectiveProjectId;
       setScaffoldRec(rec);
+      setScaffoldPreview(null);
+      setScaffoldPreviewMeta(null);
       setScaffoldError(null);
       setIsScaffolding(true);
       try {
         const preview = await migrationService.scaffoldIndexMigration(
-          buildScaffoldCreatePayload(effectiveProjectId, rec, concurrent, false),
+          buildScaffoldCreatePayload(targetProjectId, rec, concurrent, false),
         );
+        if (scaffoldRequestIdRef.current !== requestId) return;
         setScaffoldPreview(preview);
+        setScaffoldPreviewMeta({ projectId: targetProjectId, rec, concurrent });
       } catch (err: any) {
+        if (scaffoldRequestIdRef.current !== requestId) return;
         setScaffoldPreview(null);
+        setScaffoldPreviewMeta(null);
         setScaffoldError(err?.message ?? "Failed to preview index migration");
       } finally {
-        setIsScaffolding(false);
+        if (scaffoldRequestIdRef.current === requestId) {
+          setIsScaffolding(false);
+        }
       }
     },
     [effectiveProjectId, concurrentIndexes],
   );
 
   const handleSaveScaffoldedMigration = useCallback(async () => {
-    if (!effectiveProjectId || !scaffoldRec) return;
+    if (!scaffoldPreview || !scaffoldPreviewMeta) return;
     setIsSavingMigration(true);
     setScaffoldError(null);
     try {
       const saved = await migrationService.scaffoldIndexMigration(
-        buildScaffoldCreatePayload(effectiveProjectId, scaffoldRec, concurrentIndexes, true),
+        buildScaffoldCreatePayload(
+          scaffoldPreviewMeta.projectId,
+          scaffoldPreviewMeta.rec,
+          scaffoldPreviewMeta.concurrent,
+          true,
+        ),
       );
       await invalidateDatabase(dbId);
       await queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] });
       toast.success("Index migration saved", { description: saved.filename });
-      setScaffoldRec(null);
-      setScaffoldPreview(null);
+      closeScaffoldDialog();
     } catch (err: any) {
       const msg = err?.message ?? "Failed to save index migration";
       setScaffoldError(msg);
@@ -433,7 +506,14 @@ export function ExplainPlanDialog({
     } finally {
       setIsSavingMigration(false);
     }
-  }, [effectiveProjectId, scaffoldRec, concurrentIndexes, invalidateDatabase, dbId, queryClient]);
+  }, [
+    scaffoldPreview,
+    scaffoldPreviewMeta,
+    invalidateDatabase,
+    dbId,
+    queryClient,
+    closeScaffoldDialog,
+  ]);
 
   const handleCopyText = async (text: string, onCopied: (val: boolean) => void) => {
     try {
@@ -975,10 +1055,8 @@ export function ExplainPlanDialog({
       <Dialog
         open={Boolean(scaffoldRec)}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) {
-            setScaffoldRec(null);
-            setScaffoldPreview(null);
-            setScaffoldError(null);
+          if (!nextOpen && !isSavingMigration) {
+            closeScaffoldDialog();
           }
         }}
       >
@@ -1052,10 +1130,7 @@ export function ExplainPlanDialog({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                setScaffoldRec(null);
-                setScaffoldPreview(null);
-              }}
+              onClick={closeScaffoldDialog}
               disabled={isSavingMigration}
             >
               Cancel
@@ -1063,7 +1138,9 @@ export function ExplainPlanDialog({
             <Button
               size="sm"
               onClick={handleSaveScaffoldedMigration}
-              disabled={isScaffolding || isSavingMigration || !scaffoldPreview}
+              disabled={
+                isScaffolding || isSavingMigration || !scaffoldPreview || !scaffoldPreviewMeta
+              }
               className="gap-1.5"
             >
               {isSavingMigration ? (

@@ -4,7 +4,7 @@ import type {
   AIPerformanceResult,
   AIRecommendedIndex,
 } from "../../types/ai";
-import type { ExplainPlanNode } from "../../types/performance";
+import type { ExplainPlanNode, NormalizedExplainPlan } from "../../types/performance";
 import { SYSTEM_CONTEXT } from "./shared";
 
 function isIdentChar(ch: string): boolean {
@@ -101,6 +101,20 @@ export function redactQueryLiterals(query: string): string {
       continue;
     }
 
+    // PostgreSQL dollar-quoted string literals: $$...$$ or $tag$...$tag$
+    if (ch === "$") {
+      const dollarMatch = query.slice(i).match(/^\$([a-zA-Z_][a-zA-Z0-9_]*)?\$/);
+      if (dollarMatch) {
+        const delim = dollarMatch[0];
+        const closeIdx = query.indexOf(delim, i + delim.length);
+        if (closeIdx !== -1) {
+          out += "'?'";
+          i = closeIdx + delim.length;
+          continue;
+        }
+      }
+    }
+
     // Identifier starting with letter, underscore, or $: consume whole token without touching digits
     if (/[a-zA-Z_$]/.test(ch)) {
       const start = i;
@@ -137,6 +151,28 @@ export function redactQueryLiterals(query: string): string {
   }
 
   return out;
+}
+
+function redactPlanNodeLiterals(node: ExplainPlanNode): ExplainPlanNode {
+  return {
+    ...node,
+    ...(node.filter !== undefined ? { filter: redactQueryLiterals(node.filter) } : {}),
+    children: (node.children ?? []).map(redactPlanNodeLiterals),
+  };
+}
+
+/**
+ * Redact sensitive literal values inside an explain plan's tree filters and bottleneck details.
+ */
+export function redactExplainPlanLiterals(plan: NormalizedExplainPlan): NormalizedExplainPlan {
+  return {
+    ...plan,
+    bottlenecks: (plan.bottlenecks ?? []).map((b) => ({
+      ...b,
+      details: redactQueryLiterals(b.details),
+    })),
+    ...(plan.planTree ? { planTree: redactPlanNodeLiterals(plan.planTree) } : {}),
+  };
 }
 
 function serializePlanNode(node: ExplainPlanNode, depth = 0): string {

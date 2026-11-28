@@ -8,6 +8,7 @@
 import type {
   CanonicalCollection,
   CanonicalColumn,
+  CanonicalMongoIndex,
   CanonicalSchemaAST,
   CanonicalTable,
   DiffSeverity,
@@ -91,7 +92,9 @@ export function isTypeNarrowing(fromType: string, toType: string): boolean {
       return parsedTo.params[0] < parsedFrom.params[0];
     }
     if (parsedFrom.params.length >= 2 && parsedTo.params.length >= 2) {
-      return parsedTo.params[0] < parsedFrom.params[0] || parsedTo.params[1] < parsedFrom.params[1];
+      const fromIntDigits = parsedFrom.params[0] - parsedFrom.params[1];
+      const toIntDigits = parsedTo.params[0] - parsedTo.params[1];
+      return toIntDigits < fromIntDigits || parsedTo.params[1] < parsedFrom.params[1];
     }
   }
 
@@ -102,8 +105,8 @@ function classifyColumnModification(before: CanonicalColumn, after: CanonicalCol
   if (isTypeNarrowing(before.type, after.type)) {
     return "destructive";
   }
-  // Making a nullable column NOT NULL without a default value can fail on existing NULL rows
-  if (before.nullable && !after.nullable && !after.defaultValue) {
+  // Making a nullable column NOT NULL can fail on existing NULL rows even when a default is set
+  if (before.nullable && !after.nullable) {
     return "destructive";
   }
   return "warning";
@@ -113,7 +116,11 @@ function describeColumnChanges(before: CanonicalColumn, after: CanonicalColumn):
   const changes: string[] = [];
   if (before.type !== after.type) changes.push(`type ${before.type} -> ${after.type}`);
   if (before.nullable !== after.nullable) {
-    changes.push(after.nullable ? "NULLABLE" : "NOT NULL");
+    changes.push(
+      after.nullable
+        ? "NULLABLE"
+        : "NOT NULL (requires backfill or verification that no NULL rows exist)",
+    );
   }
   if (before.defaultValue !== after.defaultValue) {
     changes.push(`default ${before.defaultValue ?? "none"} -> ${after.defaultValue ?? "none"}`);
@@ -136,7 +143,7 @@ function buildItemId(
   tableOrCollection: string,
   objectName?: string,
 ): string {
-  return [type, schema || "", tableOrCollection, objectName || ""].join(":");
+  return JSON.stringify([type, schema || "", tableOrCollection, objectName || ""]);
 }
 
 function tableSignature(table: CanonicalTable): Set<string> {
@@ -615,6 +622,17 @@ function diffSqlSchemas(
   return items;
 }
 
+function mongoIndexKeySignature(key: Record<string, number | string>): string {
+  return JSON.stringify(Object.entries(key));
+}
+
+function mongoIndexesEqual(a: CanonicalMongoIndex, b: CanonicalMongoIndex): boolean {
+  if (a.name !== b.name || a.unique !== b.unique || a.sparse !== b.sparse) return false;
+  if ((a.expireAfterSeconds ?? undefined) !== (b.expireAfterSeconds ?? undefined)) return false;
+  if (mongoIndexKeySignature(a.key) !== mongoIndexKeySignature(b.key)) return false;
+  return deepEqual(a.partialFilterExpression ?? null, b.partialFilterExpression ?? null);
+}
+
 function diffMongoCollections(
   source: CanonicalSchemaAST,
   target: CanonicalSchemaAST,
@@ -638,6 +656,19 @@ function diffMongoCollections(
       continue;
     }
 
+    if (srcColl.type !== tgtColl.type) {
+      items.push({
+        id: buildItemId("TABLE_MODIFIED", undefined, collName, `${srcColl.type}->${tgtColl.type}`),
+        type: "TABLE_MODIFIED",
+        severity: "destructive",
+        tableOrCollection: collName,
+        before: srcColl,
+        after: tgtColl,
+        details: `Unsupported MongoDB type transition on ${collName}: ${srcColl.type} -> ${tgtColl.type}`,
+      });
+      continue;
+    }
+
     // MongoDB indexes
     const srcIdx = new Map(srcColl.indexes.map((i) => [i.name, i]));
     const tgtIdx = new Map(tgtColl.indexes.map((i) => [i.name, i]));
@@ -654,7 +685,7 @@ function diffMongoCollections(
           before,
           details: `Index ${idxName} dropped from collection ${collName}`,
         });
-      } else if (!deepEqual(before, after)) {
+      } else if (!mongoIndexesEqual(before, after)) {
         items.push({
           id: buildItemId("MONGO_INDEX_MODIFIED", undefined, collName, idxName),
           type: "MONGO_INDEX_MODIFIED",
@@ -760,7 +791,7 @@ function detectMongoCollectionRenames(
     const srcColl = srcColls.get(dropItem.tableOrCollection);
     if (!srcColl) continue;
     const srcKeys = new Set(
-      srcColl.indexes.filter((i) => i.name !== "_id_").map((i) => stableStringify(i.key)),
+      srcColl.indexes.filter((i) => i.name !== "_id_").map((i) => mongoIndexKeySignature(i.key)),
     );
     if (srcKeys.size === 0) continue;
 
@@ -769,7 +800,7 @@ function detectMongoCollectionRenames(
       const tgtColl = tgtColls.get(addItem.tableOrCollection);
       if (!tgtColl) continue;
       const tgtKeys = new Set(
-        tgtColl.indexes.filter((i) => i.name !== "_id_").map((i) => stableStringify(i.key)),
+        tgtColl.indexes.filter((i) => i.name !== "_id_").map((i) => mongoIndexKeySignature(i.key)),
       );
       if (tgtKeys.size > 0 && jaccardSimilarity(srcKeys, tgtKeys) >= 0.6) {
         matchedAdded.add(addItem.id);
@@ -791,6 +822,12 @@ export function diffSchemas(
   options: DiffSchemasOptions = {},
 ): SchemaDiffResult {
   const { sourceLabel = "source", targetLabel = "target", detectRenames = true } = options;
+
+  if (source.dialect && target.dialect && source.dialect !== target.dialect) {
+    throw new Error(
+      `Cannot diff schemas with mismatched dialects: ${source.dialect} vs ${target.dialect}`,
+    );
+  }
 
   const isMongo =
     source.dialect === "mongodb" ||

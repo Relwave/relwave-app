@@ -4,7 +4,7 @@ import { indexHealthService, type IndexHealthReport } from "@/services/bridge/in
 export const indexHealthKeys = {
   all: ["indexHealth"] as const,
   detail: (dbId: string, tableOrCollection?: string) =>
-    ["indexHealth", dbId, tableOrCollection ?? "all"] as const,
+    ["indexHealth", dbId, tableOrCollection ?? null] as const,
 };
 
 /**

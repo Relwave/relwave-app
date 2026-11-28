@@ -1,8 +1,10 @@
 import {
   buildPerformanceCopilotPrompt,
   parsePerformanceCopilotResponse,
+  redactExplainPlanLiterals,
   redactQueryLiterals,
 } from "../src/ai/prompts/performance-copilot";
+import { hashPerformanceAnalysis } from "../src/services/aiCacheService";
 import { generateIndexMigration } from "../src/services/migrationGenerator";
 import type { AIPerformanceAnalysisInput } from "../src/types/ai";
 import type { IndexHealthReport, NormalizedExplainPlan } from "../src/types/performance";
@@ -29,6 +31,84 @@ describe("redactQueryLiterals", () => {
     expect(redactQueryLiterals(mql)).toBe(
       'db.users.find({"email": "?", "age": ?, "roles": ["?", "?"]})',
     );
+  });
+
+  it("redacts PostgreSQL untagged and tagged dollar-quoted literals while preserving parameters", () => {
+    const sql =
+      "SELECT $1, $col FROM users WHERE email = $$alice@example.com$$ AND bio = $tag$hello 123 'world'$tag$";
+    expect(redactQueryLiterals(sql)).toBe(
+      "SELECT $1, $col FROM users WHERE email = '?' AND bio = '?'",
+    );
+  });
+
+  it("redacts planTree filters recursively and bottleneck details", () => {
+    const plan: NormalizedExplainPlan = {
+      dialect: "postgresql",
+      query: "SELECT * FROM users WHERE email = 'alice@example.com'",
+      analyzed: true,
+      bottlenecks: [
+        {
+          type: "FULL_SCAN",
+          target: "users",
+          details: "Filter email = 'alice@example.com' matched 1 row",
+          severity: "warning",
+        },
+      ],
+      planTree: {
+        nodeType: "Nested Loop",
+        filter: "(status = 'active')",
+        children: [
+          {
+            nodeType: "Seq Scan",
+            relation: "users",
+            filter: "(email = 'alice@example.com' AND age > 21)",
+            children: [],
+          },
+        ],
+      },
+      rawPlan: {},
+    };
+
+    const redacted = redactExplainPlanLiterals(plan);
+    expect(redacted.planTree.filter).toBe("(status = '?')");
+    expect(redacted.planTree.children[0].filter).toBe("(email = '?' AND age > ?)");
+    expect(redacted.bottlenecks[0].details).toBe("Filter email = '?' matched ? row");
+    // Original plan must not be mutated
+    expect(plan.planTree.children[0].filter).toBe("(email = 'alice@example.com' AND age > 21)");
+  });
+});
+
+describe("hashPerformanceAnalysis", () => {
+  it("includes executionTimeMs and planningTimeMs in cache key", () => {
+    const baseInput: AIPerformanceAnalysisInput = {
+      dialect: "postgresql",
+      query: "SELECT * FROM orders WHERE customer_id = ?",
+      plan: {
+        dialect: "postgresql",
+        query: "SELECT * FROM orders WHERE customer_id = ?",
+        analyzed: true,
+        executionTimeMs: 10,
+        planningTimeMs: 1,
+        bottlenecks: [],
+        planTree: { nodeType: "Seq Scan", relation: "orders", children: [] },
+        rawPlan: {},
+      },
+    };
+
+    const hashA = hashPerformanceAnalysis(baseInput, "ds1");
+    const hashSame = hashPerformanceAnalysis({ ...baseInput }, "ds1");
+    const hashDiffExec = hashPerformanceAnalysis(
+      { ...baseInput, plan: { ...baseInput.plan, executionTimeMs: 10000 } },
+      "ds1",
+    );
+    const hashDiffPlan = hashPerformanceAnalysis(
+      { ...baseInput, plan: { ...baseInput.plan, planningTimeMs: 25 } },
+      "ds1",
+    );
+
+    expect(hashA).toBe(hashSame);
+    expect(hashA).not.toBe(hashDiffExec);
+    expect(hashA).not.toBe(hashDiffPlan);
   });
 });
 
@@ -202,6 +282,7 @@ describe("generateIndexMigration", () => {
           tableOrCollection: "orders",
           indexName: "idx_orders_legacy",
           columns: ["legacy_code"],
+          unique: false,
         },
       ],
     });

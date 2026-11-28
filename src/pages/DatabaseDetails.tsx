@@ -414,7 +414,7 @@ const DatabaseDetail = () => {
         title="Index Health"
         width="65%"
       >
-        {dbId && <IndexHealthPanel dbId={dbId} enabled={indexHealthOpen} />}
+        {dbId && <IndexHealthPanel key={dbId} dbId={dbId} enabled={indexHealthOpen} />}
       </SlideOutPanel>
 
       {/* Insert */}

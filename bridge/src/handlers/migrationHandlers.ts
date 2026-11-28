@@ -859,13 +859,15 @@ export class MigrationHandlers {
     mode?: string;
     sourceRef?: string;
     targetRef?: string;
+    detectRenames?: boolean;
   }): Promise<{
     project: any;
     sourceAST: CanonicalSchemaAST;
     targetAST: CanonicalSchemaAST;
     diff: SchemaDiffResult;
   }> {
-    const { projectId, mode = "live-vs-snapshot", sourceRef, targetRef } = params;
+    const { projectId, mode = "live-vs-snapshot", sourceRef, targetRef, detectRenames } = params;
+    const renameOpt = detectRenames !== undefined ? { detectRenames } : {};
     if (!projectId) {
       throw new RpcInputError("BAD_REQUEST", "Missing projectId");
     }
@@ -895,6 +897,7 @@ export class MigrationHandlers {
       const diff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: "snapshot",
         targetLabel: "live",
+        ...renameOpt,
       });
       return { project, sourceAST, targetAST, diff };
     }
@@ -926,6 +929,7 @@ export class MigrationHandlers {
       const diff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: "live",
         targetLabel: targetRef,
+        ...renameOpt,
       });
       return { project, sourceAST, targetAST, diff };
     }
@@ -953,6 +957,7 @@ export class MigrationHandlers {
       const diff = diffSchemas(sourceAST, targetAST, {
         sourceLabel: sourceRef,
         targetLabel: targetRef,
+        ...renameOpt,
       });
       return { project, sourceAST, targetAST, diff };
     }
@@ -984,6 +989,7 @@ export class MigrationHandlers {
         mode = "live-vs-snapshot",
         sourceRef,
         targetRef,
+        detectRenames,
         name,
         save = false,
         acceptRenameIds,
@@ -996,6 +1002,7 @@ export class MigrationHandlers {
         mode,
         sourceRef,
         targetRef,
+        detectRenames,
       });
 
       const generated = generateMigrationFromDiff(diff, sourceAST, targetAST, {
@@ -1033,7 +1040,9 @@ export class MigrationHandlers {
       const migrationsDir =
         diff.dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : await projectStoreInstance.resolveMigrationsDir(project.databaseId || projectId);
+          : project.databaseId
+            ? await projectStoreInstance.resolveMigrationsDir(project.databaseId)
+            : path.join(await projectStoreInstance.resolveProjectDir(projectId), "migrations");
 
       const filepath = path.join(migrationsDir, generated.filename);
       validateSafeFilePath(filepath, migrationsDir);
@@ -1147,7 +1156,9 @@ export class MigrationHandlers {
       const migrationsDir =
         dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : await projectStoreInstance.resolveMigrationsDir(project.databaseId || projectId);
+          : project.databaseId
+            ? await projectStoreInstance.resolveMigrationsDir(project.databaseId)
+            : path.join(await projectStoreInstance.resolveProjectDir(projectId), "migrations");
 
       const filepath = path.join(migrationsDir, generated.filename);
       validateSafeFilePath(filepath, migrationsDir);
