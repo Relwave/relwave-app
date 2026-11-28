@@ -95,6 +95,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   // M5: MongoDB MQL Workspace & Read-Only Engine (docs/MONGODB_M5_SPEC.md §5)
   rpcRegister(rpc, "query.executeMql", (p, id) => queryHandlers.handleExecuteMql(p, id));
   rpcRegister(rpc, "query.explainMql", (p, id) => queryHandlers.handleExplainMql(p, id));
+  rpcRegister(rpc, "query.explainPlan", (p, id) => queryHandlers.handleExplainPlan(p, id));
 
   // ==========================================
   // DATABASE CRUD HANDLERS
@@ -124,6 +125,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   rpcRegister(rpc, "index.create", (p, id) => indexHandlers.handleCreateIndex(p, id));
   rpcRegister(rpc, "index.drop", (p, id) => indexHandlers.handleDropIndex(p, id));
   rpcRegister(rpc, "index.getStats", (p, id) => indexHandlers.handleGetIndexStats(p, id));
+  rpcRegister(rpc, "index.getHealth", (p, id) => indexHandlers.handleGetIndexHealth(p, id));
   rpcRegister(rpc, "index.hide", (p, id) => indexHandlers.handleHideIndex(p, id));
 
   // ==========================================

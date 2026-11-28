@@ -7,6 +7,7 @@ import {
   ChevronDown,
   PanelLeftClose,
   PanelLeft,
+  Activity,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -47,6 +48,7 @@ interface DataViewPanelProps {
   // Actions
   onRefresh: () => void;
   onMigrationsOpen: () => void;
+  onIndexHealthOpen?: () => void;
   onExport: (format: "csv" | "json") => void;
   isExporting: boolean;
   onChart: () => void;
@@ -91,6 +93,7 @@ export const DataViewPanel = ({
   onToggleSidebar,
   onRefresh,
   onMigrationsOpen,
+  onIndexHealthOpen,
   onExport,
   isExporting,
   onChart,
@@ -164,6 +167,12 @@ export const DataViewPanel = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onIndexHealthOpen && (
+              <Button size="sm" variant="outline" onClick={onIndexHealthOpen} className="text-xs">
+                <Activity className="h-3.5 w-3.5 mr-1.5" />
+                Index Health
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={onMigrationsOpen} className="text-xs">
               <FileText className="h-3.5 w-3.5 mr-1.5" />
               Migrations

@@ -225,7 +225,11 @@ export async function closeDB(filePath: string): Promise<void> {
   openingPromises.delete(normalizedPath);
 }
 
-async function runQuery<T = any>(cfg: DuckDBConfig, sql: string, ...args: any[]): Promise<T[]> {
+export async function runQuery<T = any>(
+  cfg: DuckDBConfig,
+  sql: string,
+  ...args: any[]
+): Promise<T[]> {
   const { conn } = await openDB(cfg);
   try {
     const stmt = await conn.prepare(sql);

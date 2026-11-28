@@ -458,6 +458,13 @@ export function resolvePkgNativeBindingPath(): string | undefined {
   return undefined;
 }
 
+export function openSQLiteDB(
+  cfg: SQLiteConfig,
+  extraOptions: Database.Options = {},
+): Database.Database {
+  return openDB(cfg, extraOptions);
+}
+
 function openDB(cfg: SQLiteConfig, extraOptions: Database.Options = {}): Database.Database {
   const nativeBinding = resolvePkgNativeBindingPath();
   const dbPath = validateSQLitePath(cfg.path, {

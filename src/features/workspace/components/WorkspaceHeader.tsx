@@ -1,6 +1,7 @@
 import { Play, Square, Database, Loader2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExplainQueryButton } from "./ExplainQueryButton";
+import { ExplainPlanButton } from "./ExplainPlanDialog";
 
 interface WorkspaceHeaderProps {
   dbId: string;
@@ -51,6 +52,13 @@ export function WorkspaceHeader({
 
         {/* AI Explain Query */}
         <ExplainQueryButton
+          sql={activeQuery ?? ""}
+          disabled={isExecuting || !activeQuery?.trim()}
+          dbId={dbId}
+        />
+
+        {/* Execution Plan */}
+        <ExplainPlanButton
           sql={activeQuery ?? ""}
           disabled={isExecuting || !activeQuery?.trim()}
           dbId={dbId}

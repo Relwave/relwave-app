@@ -18,6 +18,7 @@ import ConfirmDialog from "@/components/shared/ConfirmDialog";
 import { DatabaseErrorView } from "@/features/database/components/DatabaseErrorView";
 import { DataViewPanel } from "@/features/database/components/DataViewPanel";
 import { MigrationsPanel } from "@/features/database/components";
+import { IndexHealthPanel } from "@/features/database/components/IndexHealthPanel";
 import InsertDataDialog from "@/features/database/components/InsertDataDialog";
 import EditRowDialog from "@/features/database/components/EditRowDialog";
 import { ChartVisualization } from "@/features/chart/components";
@@ -54,6 +55,8 @@ const DatabaseDetail = () => {
     setActivePanel,
     chartOpen,
     setChartOpen,
+    indexHealthOpen,
+    setIndexHealthOpen,
     insertDialogOpen,
     setInsertDialogOpen,
     sidebarOpen,
@@ -328,6 +331,7 @@ const DatabaseDetail = () => {
             onToggleSidebar={toggleSidebar}
             onRefresh={fetchTables}
             onMigrationsOpen={() => setActivePanel("migrations")}
+            onIndexHealthOpen={() => setIndexHealthOpen(true)}
             onExport={exportAllTables}
             isExporting={isExporting}
             onChart={() => setChartOpen(true)}
@@ -401,6 +405,16 @@ const DatabaseDetail = () => {
         width="60%"
       >
         {selectedTable && <ChartVisualization selectedTable={selectedTable} dbId={dbId} />}
+      </SlideOutPanel>
+
+      {/* Index Health */}
+      <SlideOutPanel
+        isOpen={indexHealthOpen}
+        onClose={() => setIndexHealthOpen(false)}
+        title="Index Health"
+        width="65%"
+      >
+        {dbId && <IndexHealthPanel dbId={dbId} enabled={indexHealthOpen} />}
       </SlideOutPanel>
 
       {/* Insert */}
