@@ -183,7 +183,7 @@ export function SchemaDiffMigrationDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl w-[95vw] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
+      <DialogContent className="w-[92vw] max-w-[92vw] sm:max-w-[92vw] lg:max-w-6xl h-[85vh] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
         <DialogHeader className="px-5 py-4 border-b border-border/50 shrink-0">
           <DialogTitle className="text-base font-semibold flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" />
@@ -268,7 +268,7 @@ export function SchemaDiffMigrationDialog({
         )}
 
         {/* Main Split Inspector & Preview */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border/50 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,44%)_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border/50 overflow-hidden">
           {/* Left Pane: Diff Inspector */}
           <div className="flex flex-col min-h-0 overflow-hidden">
             <div className="px-4 py-2.5 border-b border-border/40 flex flex-wrap items-center justify-between gap-2 bg-background shrink-0">
@@ -356,28 +356,30 @@ export function SchemaDiffMigrationDialog({
                           const isRenameAccepted = acceptRenameIds.includes(item.id);
                           return (
                             <div key={item.id} className="p-2.5 space-y-1.5 text-xs">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-center gap-1.5 min-w-0">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                   <SeverityIcon severity={item.severity} />
                                   <span className="font-mono font-medium truncate">
                                     {item.objectName ?? item.tableOrCollection}
                                   </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
                                   <Badge
                                     variant="outline"
-                                    className="text-[10px] font-mono px-1 py-0 shrink-0"
+                                    className="text-[10px] font-mono px-1.5 py-0"
                                   >
                                     {item.type}
                                   </Badge>
+                                  <Badge
+                                    variant="outline"
+                                    className={cn(
+                                      "text-[10px] capitalize",
+                                      SEVERITY_BADGE_STYLES[item.severity],
+                                    )}
+                                  >
+                                    {item.severity}
+                                  </Badge>
                                 </div>
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    "text-[10px] capitalize shrink-0",
-                                    SEVERITY_BADGE_STYLES[item.severity],
-                                  )}
-                                >
-                                  {item.severity}
-                                </Badge>
                               </div>
 
                               <p className="text-[11px] text-muted-foreground leading-relaxed">
