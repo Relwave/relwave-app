@@ -181,6 +181,36 @@ describe("IndexHealthPanel pure helpers", () => {
     assert.equal(mapped.sizeBytes, 4096);
     assert.equal(mapped.redundantWith, "idx_orders_user_created");
 
+    const partial = normalizeIndexHealthEntry({
+      schema: "public",
+      tableOrCollection: "orders",
+      indexName: "idx_orders_active",
+      columns: ["created_at"],
+      status: "unused",
+      sqlDefinition:
+        "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+      predicate: "(active = true)",
+      isPartial: true,
+    });
+    assert.equal(
+      partial.sqlDefinition,
+      "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+    );
+    assert.equal(partial.predicate, "(active = true)");
+    assert.equal(partial.isPartial, true);
+
+    const partialWithoutPredicate = normalizeIndexHealthEntry({
+      schema: "public",
+      tableOrCollection: "orders",
+      indexName: "idx_orders_partial_unknown",
+      columns: ["created_at"],
+      status: "unused",
+      predicate: null,
+      isPartial: true,
+    });
+    assert.equal(partialWithoutPredicate.predicate, null);
+    assert.equal(partialWithoutPredicate.isPartial, true);
+
     const report = normalizeIndexHealthReport({
       ok: true,
       isOffline: true,
@@ -274,6 +304,53 @@ describe("IndexHealthPanel pure helpers", () => {
         tableOrCollection: "logs",
         indexName: "idx_logs_created",
         columns: ["created_at"],
+      },
+    ]);
+  });
+
+  it("buildScaffoldDropPayload forwards partial-index metadata when defined", () => {
+    const entries: IndexHealthEntry[] = [
+      {
+        name: "idx_orders_active",
+        tableOrCollection: "orders",
+        schema: "public",
+        columns: ["created_at"],
+        status: "unused",
+        sqlDefinition:
+          "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+        predicate: "(active = true)",
+        isPartial: true,
+      },
+      {
+        name: "idx_orders_partial_null_pred",
+        tableOrCollection: "orders",
+        schema: "public",
+        columns: ["updated_at"],
+        status: "unused",
+        predicate: null,
+        isPartial: true,
+      },
+    ];
+
+    const payload = buildScaffoldDropPayload("proj-1", entries);
+    assert.deepEqual(payload.dropIndexes, [
+      {
+        schema: "public",
+        tableOrCollection: "orders",
+        indexName: "idx_orders_active",
+        columns: ["created_at"],
+        sqlDefinition:
+          "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+        predicate: "(active = true)",
+        isPartial: true,
+      },
+      {
+        schema: "public",
+        tableOrCollection: "orders",
+        indexName: "idx_orders_partial_null_pred",
+        columns: ["updated_at"],
+        predicate: null,
+        isPartial: true,
       },
     ]);
   });

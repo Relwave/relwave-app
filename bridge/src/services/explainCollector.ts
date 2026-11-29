@@ -99,8 +99,11 @@ function scanSqlTokens(sql: string): {
     }
 
     // PostgreSQL dollar-quoted string literal: $$...$$ or $tag$...$tag$
-    if (ch === "$" && (i === 0 || !/[\p{L}\p{N}_$]$/u.test(sql.slice(Math.max(0, i - 2), i)))) {
-      const dollarMatch = sql.slice(i).match(/^\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/u);
+    if (
+      ch === "$" &&
+      (i === 0 || !/[\p{L}\p{N}\p{M}_$]$/u.test(sql.slice(Math.max(0, i - 2), i)))
+    ) {
+      const dollarMatch = sql.slice(i).match(/^\$(?:[\p{L}_][\p{L}\p{N}\p{M}_]*)?\$/u);
       if (dollarMatch) {
         const delim = dollarMatch[0];
         const closeIdx = sql.indexOf(delim, i + delim.length);
@@ -405,7 +408,8 @@ export function normalizeMysqlExplain(
             ? tbl.rows
             : undefined;
     const rLoops = typeof tbl?.r_loops === "number" ? tbl.r_loops : 1;
-    const rowsRead = typeof tbl?.r_rows === "number" ? tbl.r_rows * rLoops : undefined;
+    const rowsRead =
+      tbl?.r_loops === 0 ? 0 : typeof tbl?.r_rows === "number" ? tbl.r_rows * rLoops : undefined;
     const rFiltered = typeof tbl?.r_filtered === "number" ? tbl.r_filtered : undefined;
     const actualRows =
       rowsRead !== undefined
@@ -552,19 +556,12 @@ export function normalizeMysqlExplain(
       return children[0];
     }
 
-    const terminalActualRows =
-      Array.isArray(block.nested_loop) &&
-      !block.table &&
-      !block.grouping_operation &&
-      !block.materialized_from_subquery &&
-      children.length > 0
-        ? children[children.length - 1]?.actualRows
-        : undefined;
+    const directActualRows = typeof block.r_rows === "number" ? block.r_rows : undefined;
 
     return {
       nodeType: "Query Block",
       cost: totalCost,
-      ...(terminalActualRows !== undefined ? { actualRows: terminalActualRows } : {}),
+      ...(directActualRows !== undefined ? { actualRows: directActualRows } : {}),
       children,
     };
   };
@@ -961,6 +958,7 @@ export function normalizeDuckdbExplain(
 
       if (isProfilerPayload(rootRaw)) {
         let totalRowsScanned = 0;
+        let hasScannedCount = false;
         const executionTimeMs =
           typeof rootRaw?.latency === "number" ? rootRaw.latency * 1000 : undefined;
 
@@ -985,9 +983,12 @@ export function normalizeDuckdbExplain(
           const name = String(n?.operator_name || n?.operator_type || "Operator");
           const relation = n?.extra_info?.Table ? String(n.extra_info.Table) : undefined;
           const rowsScanned =
-            typeof n?.operator_rows_scanned === "number" ? n.operator_rows_scanned : undefined;
+            typeof n?.operator_rows_scanned === "number" && Number.isFinite(n.operator_rows_scanned)
+              ? n.operator_rows_scanned
+              : undefined;
           if (rowsScanned !== undefined) {
             totalRowsScanned += rowsScanned;
+            hasScannedCount = true;
           }
           const actualRows =
             typeof n?.operator_cardinality === "number"
@@ -1028,9 +1029,12 @@ export function normalizeDuckdbExplain(
 
         const planTree = mapProfilerNode(effectiveRoot);
         const rowsExamined =
-          typeof rootRaw?.cumulative_rows_scanned === "number"
-            ? rootRaw.cumulative_rows_scanned || undefined
-            : totalRowsScanned || undefined;
+          typeof rootRaw?.cumulative_rows_scanned === "number" &&
+          Number.isFinite(rootRaw.cumulative_rows_scanned)
+            ? rootRaw.cumulative_rows_scanned
+            : hasScannedCount
+              ? totalRowsScanned
+              : undefined;
 
         return {
           dialect: DBType.DUCKDB,

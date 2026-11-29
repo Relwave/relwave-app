@@ -566,7 +566,7 @@ describe("schemaDiffEngine", () => {
                   nullable: false,
                   isPrimaryKey: false,
                   isForeignKey: false,
-                  defaultValue: '("age" + 0)',
+                  defaultValue: '"abs"(-1)',
                   isUnique: false,
                   isSerial: false,
                   ordinalPosition: 1,
@@ -599,7 +599,7 @@ describe("schemaDiffEngine", () => {
                   nullable: false,
                   isPrimaryKey: false,
                   isForeignKey: false,
-                  defaultValue: "(age + 0)",
+                  defaultValue: "abs(-1)",
                   isUnique: false,
                   isSerial: false,
                   ordinalPosition: 1,
@@ -620,7 +620,183 @@ describe("schemaDiffEngine", () => {
     expect(res.hasChanges).toBe(false);
     expect(source.schemas[0].views[0].definition).toBe('SELECT "age" FROM "users"');
     expect(source.schemas[0].tables[0].checks[0].expression).toBe('("age" > 0)');
-    expect(source.schemas[0].tables[0].columns[0].defaultValue).toBe('("age" + 0)');
+    expect(source.schemas[0].tables[0].columns[0].defaultValue).toBe('"abs"(-1)');
+  });
+
+  test("treats unconstrained PostgreSQL numeric/decimal -> sized numeric as destructive narrowing", () => {
+    expect(isTypeNarrowing("numeric", "numeric(10, 2)")).toBe(true);
+    expect(isTypeNarrowing("decimal", "numeric(10, 2)")).toBe(true);
+    expect(isTypeNarrowing("numeric", "numeric(10)")).toBe(true);
+    expect(isTypeNarrowing("numeric(10, 2)", "numeric")).toBe(false);
+    expect(isTypeNarrowing("numeric", "decimal")).toBe(false);
+
+    const source = makePgAst([
+      {
+        name: "ledger",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "amount",
+            type: "numeric",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+          {
+            name: "rate",
+            type: "numeric(10, 2)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 2,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const target = makePgAst([
+      {
+        name: "ledger",
+        type: "BASE TABLE",
+        columns: [
+          {
+            name: "amount",
+            type: "numeric(10, 2)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 1,
+          },
+          {
+            name: "rate",
+            type: "numeric(12, 4)",
+            nullable: false,
+            isPrimaryKey: false,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 2,
+          },
+        ],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const res = diffSchemas(source, target);
+    const byCol = new Map(res.items.map((i) => [i.objectName, i]));
+    expect(byCol.get("amount")?.severity).toBe("destructive");
+    expect(byCol.get("rate")?.severity).toBe("warning");
+  });
+
+  test("reports TABLE_MODIFIED when ordered primaryKeyColumns change on a retained table", () => {
+    const cols = [
+      {
+        name: "tenant_id",
+        type: "integer",
+        nullable: false,
+        isPrimaryKey: true,
+        isForeignKey: false,
+        defaultValue: null,
+        isUnique: false,
+        isSerial: false,
+        ordinalPosition: 1,
+      },
+      {
+        name: "user_id",
+        type: "integer",
+        nullable: false,
+        isPrimaryKey: true,
+        isForeignKey: false,
+        defaultValue: null,
+        isUnique: false,
+        isSerial: false,
+        ordinalPosition: 2,
+      },
+    ];
+    const source = makePgAst([
+      {
+        name: "memberships",
+        type: "BASE TABLE",
+        columns: cols,
+        primaryKeyColumns: ["tenant_id", "user_id"],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const target = makePgAst([
+      {
+        name: "memberships",
+        type: "BASE TABLE",
+        columns: cols,
+        primaryKeyColumns: ["user_id", "tenant_id"],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const res = diffSchemas(source, target);
+    expect(res.hasChanges).toBe(true);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({
+      type: "TABLE_MODIFIED",
+      severity: "destructive",
+      tableOrCollection: "memberships",
+      objectName: "primaryKey",
+      before: ["tenant_id", "user_id"],
+      after: ["user_id", "tenant_id"],
+    });
+  });
+
+  test("reports VIEW_MODIFIED when explicit view columns change even if body is identical", () => {
+    const source: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [],
+          enums: [],
+          views: [{ name: "v", definition: "SELECT 1", columns: ["x"] }],
+        },
+      ],
+    };
+    const target: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [],
+          enums: [],
+          views: [{ name: "v", definition: "SELECT 1", columns: ["y"] }],
+        },
+      ],
+    };
+
+    const res = diffSchemas(source, target);
+    expect(res.hasChanges).toBe(true);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).toMatchObject({
+      type: "VIEW_MODIFIED",
+      objectName: "v",
+      before: { name: "v", definition: "SELECT 1", columns: ["x"] },
+      after: { name: "v", definition: "SELECT 1", columns: ["y"] },
+    });
   });
 
   test("rejects mixed-engine schema pairs", () => {

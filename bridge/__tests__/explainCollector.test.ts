@@ -32,11 +32,15 @@ describe("explainCollector", () => {
       expect(isReadOnlySelectSql("SELECT $$a;b$$")).toBe(true);
       expect(isReadOnlySelectSql("SELECT $tag$a;b;DROP TABLE x$tag$")).toBe(true);
       expect(isReadOnlySelectSql("SELECT $é$a;b$é$")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT $e\u0301$a;b$e\u0301$")).toBe(true);
+      expect(isReadOnlySelectSql("SELECT $é\u0301$a;b$é\u0301$")).toBe(true);
     });
 
     it("blocks mutating statements and multi-statement chains", () => {
       expect(isReadOnlySelectSql("SELECT $$a;b$$; DROP TABLE users")).toBe(false);
+      expect(isReadOnlySelectSql("SELECT $e\u0301$a;b$e\u0301$; DROP TABLE users")).toBe(false);
       expect(isReadOnlySelectSql("SELECT col$$a; DROP TABLE users")).toBe(false);
+      expect(isReadOnlySelectSql("SELECT col\u0301$$a; DROP TABLE users")).toBe(false);
       expect(isReadOnlySelectSql("INSERT INTO users VALUES (1)")).toBe(false);
       expect(isReadOnlySelectSql("UPDATE users SET name = 'x'")).toBe(false);
       expect(isReadOnlySelectSql("DELETE FROM users")).toBe(false);
@@ -451,6 +455,49 @@ describe("explainCollector", () => {
       );
       expect(groupedRes.rowsExamined).toBe(1000);
       expect(groupedRes.rowsReturned).toBeUndefined();
+
+      // Unexecuted inner scan (r_loops: 0, r_rows: null) counts as 0 rows read instead of estimated rows,
+      // and multi-table nested_loop leaves rowsReturned unset while preserving per-scan actualRows.
+      const mariaLeftJoin = [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              select_id: 1,
+              nested_loop: [
+                {
+                  table: {
+                    table_name: "users",
+                    access_type: "ALL",
+                    rows: 50,
+                    r_loops: 1,
+                    r_rows: 10,
+                  },
+                },
+                {
+                  table: {
+                    table_name: "orders",
+                    access_type: "ref",
+                    rows: 500,
+                    r_loops: 0,
+                    r_rows: null,
+                  },
+                },
+              ],
+            },
+          }),
+        },
+      ];
+      const leftJoinRes = normalizeMysqlExplain(
+        mariaLeftJoin,
+        "SELECT * FROM users LEFT JOIN orders ON users.id = orders.user_id",
+        true,
+        DBType.MARIADB,
+      );
+      expect(leftJoinRes.rowsExamined).toBe(10);
+      expect(leftJoinRes.rowsReturned).toBeUndefined();
+      expect(leftJoinRes.planTree.children).toHaveLength(2);
+      expect(leftJoinRes.planTree.children[0].actualRows).toBe(10);
+      expect(leftJoinRes.planTree.children[1].actualRows).toBe(0);
     });
 
     it("decodes DuckDB 1.5.6 profiler JSON separately from plan-only JSON", () => {
@@ -551,6 +598,75 @@ describe("explainCollector", () => {
       expect(analyzedRes.bottlenecks).toEqual([
         expect.objectContaining({ type: "FULL_SCAN", target: "memory.main.users" }),
       ]);
+
+      // Preserves cumulative_rows_scanned: 0
+      const duckZeroCumulative = normalizeDuckdbExplain(
+        [
+          {
+            explain_key: "analyzed_plan",
+            explain_value: JSON.stringify({
+              cumulative_rows_scanned: 0,
+              latency: 0.001,
+              children: [
+                {
+                  operator_name: "SEQ_SCAN",
+                  operator_cardinality: 0,
+                  operator_rows_scanned: 0,
+                  children: [],
+                },
+              ],
+            }),
+          },
+        ],
+        "SELECT * FROM empty_table",
+        true,
+      );
+      expect(duckZeroCumulative.rowsExamined).toBe(0);
+
+      // Preserves operator-sum 0 when operators supply operator_rows_scanned: 0
+      const duckZeroOpSum = normalizeDuckdbExplain(
+        [
+          {
+            explain_key: "analyzed_plan",
+            explain_value: JSON.stringify({
+              latency: 0.001,
+              children: [
+                {
+                  operator_name: "SEQ_SCAN",
+                  operator_cardinality: 0,
+                  operator_rows_scanned: 0,
+                  children: [],
+                },
+              ],
+            }),
+          },
+        ],
+        "SELECT * FROM empty_table",
+        true,
+      );
+      expect(duckZeroOpSum.rowsExamined).toBe(0);
+
+      // Leaves rowsExamined undefined when neither cumulative_rows_scanned nor operator_rows_scanned is present
+      const duckMissingScanCount = normalizeDuckdbExplain(
+        [
+          {
+            explain_key: "analyzed_plan",
+            explain_value: JSON.stringify({
+              latency: 0.001,
+              children: [
+                {
+                  operator_name: "RESULT_COLLECTOR",
+                  operator_cardinality: 1,
+                  children: [],
+                },
+              ],
+            }),
+          },
+        ],
+        "SELECT 1",
+        true,
+      );
+      expect(duckMissingScanCount.rowsExamined).toBeUndefined();
     });
 
     it("recognizes runtime stats inside MongoDB aggregation $cursor.executionStats", () => {

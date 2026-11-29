@@ -66,6 +66,7 @@ export interface PreviewInputSnapshot {
   mode: SchemaDiffMode;
   sourceRef: string;
   targetRef: string;
+  migrationName: string;
   acceptRenameIds: string[];
   concurrentIndexes: boolean;
 }
@@ -78,6 +79,7 @@ export function normalizePreviewInputs(params: {
   mode: SchemaDiffMode;
   sourceRef: string;
   targetRef: string;
+  migrationName?: string;
   acceptRenameIds: string[];
   concurrentIndexes: boolean;
 }): PreviewInputSnapshot {
@@ -86,6 +88,7 @@ export function normalizePreviewInputs(params: {
     mode: params.mode,
     sourceRef: params.mode === "ref-vs-ref" ? params.sourceRef.trim() : "",
     targetRef: params.mode !== "live-vs-snapshot" ? params.targetRef.trim() : "",
+    migrationName: (params.migrationName ?? "").trim(),
     acceptRenameIds: [...params.acceptRenameIds].sort(),
     concurrentIndexes: params.concurrentIndexes,
   };
@@ -104,6 +107,7 @@ export function doPreviewInputsMatch(
     snapshot.mode !== current.mode ||
     snapshot.sourceRef !== current.sourceRef ||
     snapshot.targetRef !== current.targetRef ||
+    snapshot.migrationName !== current.migrationName ||
     snapshot.concurrentIndexes !== current.concurrentIndexes ||
     snapshot.acceptRenameIds.length !== current.acceptRenameIds.length
   ) {
@@ -272,11 +276,13 @@ export function useSchemaDiffMigration({
 
       const activeRenameIds = opts?.renameIds ?? acceptRenameIdsRef.current;
       const activeConcurrent = opts?.concurrent ?? concurrentIndexesRef.current;
+      const activeMigrationName = opts?.name ?? migrationNameRef.current;
       const snapshot = normalizePreviewInputs({
         projectId,
         mode: activeMode,
         sourceRef: activeSource,
         targetRef: activeTarget,
+        migrationName: activeMigrationName,
         acceptRenameIds: activeRenameIds,
         concurrentIndexes: activeConcurrent,
       });
@@ -291,7 +297,7 @@ export function useSchemaDiffMigration({
           mode: activeMode,
           sourceRef: snapshot.sourceRef || undefined,
           targetRef: snapshot.targetRef || undefined,
-          name: (opts?.name ?? migrationNameRef.current).trim() || undefined,
+          name: snapshot.migrationName || undefined,
           save: false,
           acceptRenameIds: activeRenameIds,
           confirmDestructive: true,
@@ -427,11 +433,12 @@ export function useSchemaDiffMigration({
             mode,
             sourceRef,
             targetRef,
+            migrationName,
             acceptRenameIds,
             concurrentIndexes,
           })
         : null,
-    [projectId, mode, sourceRef, targetRef, acceptRenameIds, concurrentIndexes],
+    [projectId, mode, sourceRef, targetRef, migrationName, acceptRenameIds, concurrentIndexes],
   );
 
   const previewMatchesInputs = useMemo(
@@ -512,7 +519,8 @@ export function useSchemaDiffMigration({
           mode: previewedInputs.mode,
           sourceRef: previewedInputs.sourceRef || undefined,
           targetRef: previewedInputs.targetRef || undefined,
-          name: migrationName.trim() || undefined,
+          name: previewedInputs.migrationName || undefined,
+          version: generated.version,
           save: true,
           acceptRenameIds: previewedInputs.acceptRenameIds,
           confirmDestructive,
@@ -577,7 +585,6 @@ export function useSchemaDiffMigration({
       previewedInputs,
       generated,
       pendingStageFile,
-      migrationName,
       confirmDestructive,
       projectDir,
       dbId,
@@ -613,6 +620,7 @@ export function useSchemaDiffMigration({
     isSaving,
     error,
     canSave,
+    previewMatchesInputs,
     stagingFailed: Boolean(pendingStageFile),
     hasPendingStageRetry: Boolean(pendingStageFile),
     dismissPendingStageRetry,

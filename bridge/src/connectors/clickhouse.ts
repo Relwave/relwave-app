@@ -1,6 +1,6 @@
 import { createClient, type ClickHouseClient } from "@clickhouse/client";
-import { ClickHouseConfig, ClickHouseSchemaMetadataBatch } from "../types/clickhouse";
-export type { ClickHouseConfig, ClickHouseSchemaMetadataBatch };
+import { ClickHouseConfig } from "../types/clickhouse";
+export type { ClickHouseConfig };
 import {
   TableInfo,
   PrimaryKeyInfo,
@@ -533,6 +533,24 @@ export async function getTableDetails(
   return columns;
 }
 
+export type ClickHouseSchemaMetadataBatch = {
+  tables: Map<
+    string,
+    {
+      columns: ColumnDetail[];
+      primaryKeys: PrimaryKeyInfo[];
+      reportedPrimaryKeys: string[];
+      foreignKeys: ForeignKeyInfo[];
+      indexes: IndexInfo[];
+      uniqueConstraints: UniqueConstraintInfo[];
+      checkConstraints: CheckConstraintInfo[];
+    }
+  >;
+  indexMetadataError?: string;
+  columnMetadataErrors?: Record<string, string>;
+  columnMetadataError?: string;
+};
+
 export async function getSchemaMetadataBatch(
   cfg: ClickHouseConfig,
   schemaNameOrTables?: string | string[],
@@ -555,6 +573,7 @@ export async function getSchemaMetadataBatch(
     {
       columns: ColumnDetail[];
       primaryKeys: PrimaryKeyInfo[];
+      reportedPrimaryKeys: string[];
       foreignKeys: ForeignKeyInfo[];
       indexes: IndexInfo[];
       uniqueConstraints: UniqueConstraintInfo[];
@@ -568,6 +587,7 @@ export async function getSchemaMetadataBatch(
       entry = {
         columns: [],
         primaryKeys: [],
+        reportedPrimaryKeys: [],
         foreignKeys: [],
         indexes: [],
         uniqueConstraints: [],
@@ -647,6 +667,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 3. Batch fetch primary keys
+  let batchPrimaryKeysError: unknown = null;
   try {
     const pkRes = await client.query({
       query: CLICKHOUSE_BATCH_GET_PRIMARY_KEYS,
@@ -660,8 +681,12 @@ export async function getSchemaMetadataBatch(
       if (!tbl || (filterTables && !filterTables.has(tbl))) continue;
       const entry = getOrCreateTable(tbl);
       entry.primaryKeys.push({ column_name: r.column_name });
+      if (r.column_name && !entry.reportedPrimaryKeys.includes(r.column_name)) {
+        entry.reportedPrimaryKeys.push(r.column_name);
+      }
     }
   } catch (err: any) {
+    batchPrimaryKeysError = err;
     logger.warn(
       { err: err?.message, schema },
       "ClickHouse CLICKHOUSE_BATCH_GET_PRIMARY_KEYS failed",
@@ -669,6 +694,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 4. Batch fetch secondary indexes
+  let indexMetadataError: string | undefined;
   try {
     const idxRes = await client.query({
       query: CLICKHOUSE_BATCH_GET_INDEXES,
@@ -691,9 +717,10 @@ export async function getSchemaMetadataBatch(
       });
     }
   } catch (err: any) {
-    logger.debug(
-      { err: err?.message, schema },
-      "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES skipped/failed",
+    indexMetadataError = err instanceof Error ? err.message : String(err || "Unknown error");
+    logger.warn(
+      { err: indexMetadataError, schema },
+      "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES failed",
     );
   }
 
@@ -717,8 +744,9 @@ export async function getSchemaMetadataBatch(
   }
 
   // 6. Guaranteed population: Ensure every table in tablesMap has columns and primary keys populated
-  const unrecoveredColumnTables: string[] = [];
+  const columnMetadataErrors: Record<string, string> = {};
   let columnFallbackError: unknown = null;
+  let hasLoadedColumns = false;
   for (const [tableName, entry] of tablesMap.entries()) {
     if (entry.columns.length === 0) {
       try {
@@ -726,13 +754,30 @@ export async function getSchemaMetadataBatch(
         if (fallbackCols && fallbackCols.length > 0) {
           entry.columns = fallbackCols;
         } else if (batchColumnsError) {
-          unrecoveredColumnTables.push(tableName);
+          const msg =
+            batchColumnsError instanceof Error
+              ? batchColumnsError.message
+              : String(batchColumnsError || "unknown error");
+          columnMetadataErrors[tableName] = msg;
         }
       } catch (err: any) {
         columnFallbackError = err;
-        logger.warn({ err: err?.message, schema, tableName }, "Fallback getTableDetails failed");
-        unrecoveredColumnTables.push(tableName);
+        const msg = err instanceof Error ? err.message : String(err || "unknown error");
+        logger.warn({ err: msg, schema, tableName }, "Fallback getTableDetails failed");
+        columnMetadataErrors[tableName] = msg;
       }
+    }
+    if (entry.columns.length > 0) {
+      hasLoadedColumns = true;
+    }
+    if (
+      batchPrimaryKeysError &&
+      entry.reportedPrimaryKeys.length === 0 &&
+      entry.columns.length > 0
+    ) {
+      entry.reportedPrimaryKeys = entry.columns
+        .filter((col) => col.is_primary_key)
+        .map((col) => col.name);
     }
     if (entry.primaryKeys.length === 0) {
       try {
@@ -746,7 +791,8 @@ export async function getSchemaMetadataBatch(
     }
   }
 
-  if (unrecoveredColumnTables.length > 0 || (batchColumnsError && tablesMap.size === 0)) {
+  const failedColumnTables = Object.keys(columnMetadataErrors);
+  if (batchColumnsError && (tablesMap.size === 0 || !hasLoadedColumns)) {
     const rootCause = columnFallbackError ?? batchColumnsError;
     const causeMsg =
       rootCause instanceof Error
@@ -755,7 +801,7 @@ export async function getSchemaMetadataBatch(
           ? String(rootCause)
           : "unknown error";
     const tableSuffix =
-      unrecoveredColumnTables.length > 0 ? ` (tables: ${unrecoveredColumnTables.join(", ")})` : "";
+      failedColumnTables.length > 0 ? ` (tables: ${failedColumnTables.join(", ")})` : "";
     throw Object.assign(
       new Error(
         `Failed to retrieve ClickHouse column metadata for schema '${schema}'${tableSuffix}: ${causeMsg}`,
@@ -764,7 +810,16 @@ export async function getSchemaMetadataBatch(
     );
   }
 
-  return { tables: tablesMap };
+  const columnMetadataError =
+    failedColumnTables.length > 0
+      ? `Failed to retrieve ClickHouse column metadata for table(s) in schema '${schema}' (${failedColumnTables.join(", ")}): ${failedColumnTables.map((t) => `${t}: ${columnMetadataErrors[t]}`).join("; ")}`
+      : undefined;
+
+  return {
+    tables: tablesMap,
+    ...(indexMetadataError !== undefined ? { indexMetadataError } : {}),
+    ...(failedColumnTables.length > 0 ? { columnMetadataErrors, columnMetadataError } : {}),
+  };
 }
 
 export function streamQueryCancelable(

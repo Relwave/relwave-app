@@ -3,6 +3,7 @@ import { TableInfo } from "@/features/database/types";
 import type { MongoFindRequest } from "@/features/mongodb/types";
 import { isBridgeReady } from "@/services/bridge/bridgeClient";
 import { databaseService } from "@/services/bridge/database";
+import { databaseBridge } from "@/services/bridge/databaseBridge";
 import { queryService } from "@/services/bridge/query";
 
 // ============================================
@@ -94,10 +95,40 @@ export function useDatabase(id: string | undefined) {
 /**
  * Fetch migrations data for a database
  */
-export function useMigrations(dbId: string | undefined) {
+export function useMigrations(dbId: string | undefined, projectId?: string) {
   return useQuery({
-    queryKey: ["migrations", dbId] as const,
-    queryFn: () => databaseService.getMigrations(dbId!),
+    queryKey: ["migrations", dbId, projectId ?? null] as const,
+    queryFn: async () => {
+      const connectResult = await databaseService.getMigrations(dbId!);
+      if (!projectId) {
+        return connectResult;
+      }
+      const listResult = await databaseBridge.listMigrations(dbId!, undefined, projectId);
+      if (
+        listResult &&
+        typeof listResult === "object" &&
+        "localMigrations" in listResult &&
+        Array.isArray(listResult.localMigrations)
+      ) {
+        const sqlList = listResult as {
+          localMigrations: Array<{ version: string; name: string }>;
+          appliedMigrations?: Array<{
+            version: string;
+            name: string;
+            applied_at: string;
+            checksum: string;
+          }>;
+        };
+        return {
+          baselined: connectResult?.baselined ?? false,
+          migrations: {
+            local: sqlList.localMigrations,
+            applied: sqlList.appliedMigrations ?? connectResult?.migrations?.applied ?? [],
+          },
+        };
+      }
+      return connectResult;
+    },
     enabled: !!dbId,
     staleTime: 30 * 1000, // 30 seconds
     gcTime: 5 * 60 * 1000,

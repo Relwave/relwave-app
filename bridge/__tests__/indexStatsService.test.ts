@@ -288,6 +288,10 @@ describe("indexStatsService", () => {
       expect(report.indexes.some((i) => i.tableOrCollection === "sqliteEvents")).toBe(true);
       // Partial index idx_a_partial_email must NOT replace full index idx_z_full_email
       expect(report.duplicateIndexes.some((d) => d.indexName === "idx_z_full_email")).toBe(false);
+      expect(report.indexes.find((i) => i.indexName === "idx_a_partial_email")?.isPartial).toBe(
+        true,
+      );
+      expect(report.indexes.find((i) => i.indexName === "idx_z_full_email")?.isPartial).toBe(false);
       // Unique partial index uq_partial_email must NOT be flagged as duplicate of non-unique idx_full_non_unique_email
       expect(report.duplicateIndexes.some((d) => d.indexName === "uq_partial_email")).toBe(false);
       expect(report.duplicateIndexes.some((d) => d.indexName === "idx_full_non_unique_email")).toBe(
@@ -302,6 +306,39 @@ describe("indexStatsService", () => {
           }),
         ]),
       );
+    });
+
+    it("distinguishes SQLite index collations while flagging identical-collation duplicates", async () => {
+      const collDir = fs.mkdtempSync(path.join(os.tmpdir(), "relwave-idx-coll-"));
+      const collDbPath = path.join(collDir, "coll.db");
+      const db = new Database(collDbPath);
+      db.exec(`
+        CREATE TABLE users (
+          id INTEGER PRIMARY KEY,
+          email TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX a_binary ON users (email COLLATE BINARY);
+        CREATE UNIQUE INDEX z_nocase ON users (email COLLATE NOCASE);
+        CREATE UNIQUE INDEX z_nocase_dup ON users (email COLLATE NOCASE);
+      `);
+      db.close();
+
+      try {
+        const report = await collectIndexHealth(
+          { path: collDbPath, readonly: true },
+          DBType.SQLITE,
+        );
+        expect(report.duplicateIndexes).toEqual([
+          expect.objectContaining({
+            tableOrCollection: "users",
+            indexName: "z_nocase_dup",
+            redundantWith: "z_nocase",
+          }),
+        ]);
+        expect(report.duplicateIndexes.some((d) => d.indexName === "z_nocase")).toBe(false);
+      } finally {
+        fs.rmSync(collDir, { recursive: true, force: true });
+      }
     });
   });
 
@@ -512,6 +549,69 @@ describe("indexStatsService", () => {
         }),
       ]);
       expect(report.duplicateIndexes.some((d) => d.indexName === "z_valid_email")).toBe(false);
+    });
+
+    it("populates sqlDefinition, predicate, and isPartial for PostgreSQL partial indexes", async () => {
+      const mockClient = {
+        query: jest.fn().mockResolvedValue({
+          rows: [
+            {
+              schema_name: "public",
+              table_name: "users",
+              index_name: "idx_a_partial_email",
+              scans: 0,
+              size_bytes: 1024,
+              is_unique: false,
+              is_primary: false,
+              is_valid: true,
+              sql_definition:
+                "CREATE INDEX idx_a_partial_email ON public.users USING btree (email) WHERE (active = true)",
+              predicate: "(active = true)",
+              is_partial: true,
+              columns: ["email"],
+            },
+            {
+              schema_name: "public",
+              table_name: "users",
+              index_name: "idx_z_full_email",
+              scans: 10,
+              size_bytes: 2048,
+              is_unique: false,
+              is_primary: false,
+              is_valid: true,
+              sql_definition: "CREATE INDEX idx_z_full_email ON public.users USING btree (email)",
+              predicate: null,
+              is_partial: false,
+              columns: ["email"],
+            },
+          ],
+        }),
+        release: jest.fn(),
+      };
+      (getPgPool as jest.Mock).mockReturnValue({
+        connect: jest.fn().mockResolvedValue(mockClient),
+      });
+
+      const report = await collectIndexHealth(
+        { host: "localhost", port: 5432, database: "app" },
+        DBType.POSTGRES,
+      );
+
+      const partialEntry = report.indexes.find((i) => i.indexName === "idx_a_partial_email");
+      const fullEntry = report.indexes.find((i) => i.indexName === "idx_z_full_email");
+      expect(partialEntry).toMatchObject({
+        isPartial: true,
+        predicate: "(active = true)",
+        sqlDefinition:
+          "CREATE INDEX idx_a_partial_email ON public.users USING btree (email) WHERE (active = true)",
+      });
+      expect(fullEntry).toMatchObject({
+        isPartial: false,
+        predicate: null,
+        sqlDefinition: "CREATE INDEX idx_z_full_email ON public.users USING btree (email)",
+      });
+      // Partial index must NOT replace full index
+      expect(report.duplicateIndexes.some((d) => d.indexName === "idx_z_full_email")).toBe(false);
     });
   });
 

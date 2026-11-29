@@ -204,18 +204,119 @@ function buildCreateIndexSql(
 }
 
 /**
- * Normalizes a view definition to its query body so full `CREATE VIEW ... AS`
- * DDL (e.g. from legacy snapshots or catalog tables) is not double-prefixed.
+ * Normalizes a view definition into its query body and optional explicit column list
+ * so full `CREATE VIEW ... (<cols>) AS` DDL is not double-prefixed and preserves
+ * explicit view column names in both forward and rollback SQL.
  */
-function extractViewQueryBody(definition: string): string {
-  const trimmed = definition.trim().replace(/;+\s*$/, "");
-  const fullDdlMatch = trimmed.match(
-    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s(]+)(?:\s*\.\s*(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s(]+))?)(?:\s*\([^)]*\))?\s+AS\s+([\s\S]+)$/i,
+function extractViewSpec(
+  view: CanonicalView & { columns?: string[] },
+  dialect: CanonicalDialect,
+): { columnListClause: string; body: string } {
+  const trimmed = view.definition.trim().replace(/;+\s*$/, "");
+  let extractedColumnList: string | undefined;
+  let body = trimmed;
+
+  const prefixMatch = trimmed.match(
+    /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?/i,
   );
-  if (fullDdlMatch) {
-    return fullDdlMatch[1].trim().replace(/;+\s*$/, "");
+  if (prefixMatch) {
+    let pos = prefixMatch[0].length;
+
+    const skipWs = () => {
+      while (pos < trimmed.length && /\s/.test(trimmed[pos])) pos++;
+    };
+    const skipIdent = (): boolean => {
+      skipWs();
+      if (pos >= trimmed.length) return false;
+      const ch = trimmed[pos];
+      if (ch === '"' || ch === "`") {
+        pos++;
+        while (pos < trimmed.length) {
+          if (trimmed[pos] === ch) {
+            if (trimmed[pos + 1] === ch) {
+              pos += 2;
+              continue;
+            }
+            pos++;
+            return true;
+          }
+          pos++;
+        }
+        return false;
+      }
+      if (ch === "[") {
+        const end = trimmed.indexOf("]", pos + 1);
+        if (end === -1) return false;
+        pos = end + 1;
+        return true;
+      }
+      const start = pos;
+      while (pos < trimmed.length && !/[\s.(]/.test(trimmed[pos])) pos++;
+      return pos > start;
+    };
+
+    if (skipIdent()) {
+      skipWs();
+      if (trimmed[pos] === ".") {
+        pos++;
+        skipIdent();
+      }
+      skipWs();
+      if (trimmed[pos] === "(") {
+        const openPos = pos;
+        pos++;
+        let depth = 1;
+        while (pos < trimmed.length && depth > 0) {
+          const c = trimmed[pos];
+          if (c === '"' || c === "`" || c === "'") {
+            pos++;
+            while (pos < trimmed.length) {
+              if (trimmed[pos] === c) {
+                if (trimmed[pos + 1] === c) {
+                  pos += 2;
+                  continue;
+                }
+                pos++;
+                break;
+              }
+              pos++;
+            }
+            continue;
+          }
+          if (c === "[") {
+            const end = trimmed.indexOf("]", pos + 1);
+            pos = end === -1 ? trimmed.length : end + 1;
+            continue;
+          }
+          if (c === "(") depth++;
+          else if (c === ")") depth--;
+          pos++;
+        }
+        if (depth === 0) {
+          const inner = trimmed.slice(openPos + 1, pos - 1).trim();
+          if (inner) {
+            extractedColumnList = `(${inner})`;
+          }
+        }
+      }
+      skipWs();
+      const asMatch = trimmed.slice(pos).match(/^AS\s+([\s\S]+)$/i);
+      if (asMatch) {
+        body = asMatch[1].trim().replace(/;+\s*$/, "");
+      } else {
+        extractedColumnList = undefined;
+      }
+    }
   }
-  return trimmed;
+
+  let columnListClause = "";
+  if (Array.isArray(view.columns) && view.columns.length > 0) {
+    columnListClause = ` (${view.columns.map((c) => quoteIdent(c, dialect)).join(", ")})`;
+  } else if (extractedColumnList) {
+    columnListClause = ` ${extractedColumnList}`;
+  }
+
+  return { columnListClause, body };
 }
 
 function buildDropIndexSql(
@@ -351,13 +452,15 @@ function extractSqliteTriggerReferencedIdentifiers(sql: string, triggerName: str
       tokens.push({ kind: "other", value: "" });
       continue;
     }
-    // Single-quoted string literal
+    // Single-quoted string literal (or qualified identifier in SQLite such as NEW.'qty$')
     if (ch === "'") {
       i++;
+      let text = "";
       let closed = false;
       while (i < sql.length) {
         if (sql[i] === "'") {
           if (sql[i + 1] === "'") {
+            text += "'";
             i += 2;
             continue;
           }
@@ -365,6 +468,7 @@ function extractSqliteTriggerReferencedIdentifiers(sql: string, triggerName: str
           closed = true;
           break;
         }
+        text += sql[i];
         i++;
       }
       if (!closed) {
@@ -372,7 +476,11 @@ function extractSqliteTriggerReferencedIdentifiers(sql: string, triggerName: str
           `SQLite trigger '${triggerName}' has an unterminated string literal and cannot be verified.`,
         );
       }
-      tokens.push({ kind: "other", value: "" });
+      const prevTok = tokens[tokens.length - 1];
+      const isQualifiedIdent = prevTok?.kind === "other" && prevTok.value === ".";
+      tokens.push(
+        isQualifiedIdent ? { kind: "quotedIdent", value: text } : { kind: "other", value: "" },
+      );
       continue;
     }
     // Double-quoted or backtick-quoted identifier
@@ -599,10 +707,12 @@ function buildSqliteRebuildSql(
     insertStmt = `INSERT INTO ${tempRef} (${defaultCols.join(", ")}) SELECT ${defaultExprs.join(", ")} FROM ${fromRef};`;
   }
 
-  // Note: RelWave's SQLite migration runner disables PRAGMA foreign_keys before opening
-  // db.transaction(), executes PRAGMA foreign_key_check inside the transaction, and restores
-  // the prior foreign_keys setting afterwards. Keep these pragmas for standalone CLI runs too.
+  // Note: RelWave's SQLite migration runner checks for `-- @relwave-sqlite-rebuild` and disables
+  // PRAGMA foreign_keys before opening db.transaction(), executes PRAGMA foreign_key_check inside
+  // the transaction, and restores the prior foreign_keys setting afterwards. Keep these pragmas for
+  // standalone CLI runs too.
   const lines: string[] = [
+    "-- @relwave-sqlite-rebuild",
     "PRAGMA foreign_keys=OFF;",
     buildCreateTableSql(schema, toTable, "sqlite", tempName),
     insertStmt,
@@ -764,9 +874,9 @@ const SQL_PHASE_ORDER: Record<string, number> = {
   TABLE_ADDED: 7,
   CHECK_ADDED: 8,
   CHECK_MODIFIED: 8,
-  FK_ADDED: 8,
   INDEX_ADDED: 8,
   INDEX_MODIFIED: 8,
+  FK_ADDED: 8.5,
   VIEW_ADDED: 9,
   VIEW_MODIFIED: 9,
   ENUM_DROPPED: 10,
@@ -1275,6 +1385,110 @@ function buildSqlStatementsFromDiff(
 
   const deferredCycleFks: Array<{ schema?: string; tableName: string; fk: CanonicalForeignKey }> =
     [];
+  const deferredPostIndexFks: Array<{
+    schema?: string;
+    tableName: string;
+    fk: CanonicalForeignKey;
+  }> = [];
+
+  const normalizedColSetKey = (cols: string[]) => JSON.stringify([...cols].sort());
+  const addedTableKeys = new Set(
+    rawTableAdded.map((item) => {
+      const tbl = item.after as CanonicalTable | undefined;
+      return tableDependencyKey(item.schema, tbl?.name || item.tableOrCollection);
+    }),
+  );
+
+  const newUniqueIndexSpecsByTable = new Map<string, Map<string, SchemaDiffItem[]>>();
+  for (const item of remainingItems) {
+    if (item.type !== "INDEX_ADDED" && item.type !== "INDEX_MODIFIED") continue;
+    const afterIdx = item.after as CanonicalIndex | undefined;
+    if (!afterIdx?.unique || afterIdx.partial || !afterIdx.columns?.length) continue;
+    const tblKey = tableDependencyKey(item.schema, item.tableOrCollection);
+    if (!newUniqueIndexSpecsByTable.has(tblKey)) {
+      newUniqueIndexSpecsByTable.set(tblKey, new Map());
+    }
+    const byCols = newUniqueIndexSpecsByTable.get(tblKey)!;
+    const colKey = normalizedColSetKey(afterIdx.columns);
+    if (!byCols.has(colKey)) {
+      byCols.set(colKey, []);
+    }
+    byCols.get(colKey)!.push(item);
+  }
+
+  const hasExistingUniqueKeyInSource = (
+    schemaName: string | undefined,
+    tableName: string,
+    cols: string[],
+  ): boolean => {
+    const srcTable = findTableInAst(sourceAst, schemaName, tableName);
+    if (!srcTable) return false;
+    const targetColsKey = normalizedColSetKey(cols);
+    const pkCols =
+      Array.isArray(srcTable.primaryKeyColumns) && srcTable.primaryKeyColumns.length > 0
+        ? srcTable.primaryKeyColumns
+        : srcTable.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
+    if (pkCols.length > 0 && normalizedColSetKey(pkCols) === targetColsKey) {
+      return true;
+    }
+    if (cols.length === 1 && srcTable.columns.some((c) => c.name === cols[0] && c.isUnique)) {
+      return true;
+    }
+    return (srcTable.indexes || []).some(
+      (idx) => idx.unique && !idx.partial && normalizedColSetKey(idx.columns) === targetColsKey,
+    );
+  };
+
+  // For SQLite (which cannot defer FKs via ALTER TABLE ADD CONSTRAINT), schedule supporting
+  // unique indexes on existing tables before TABLE_ADDED.
+  const earlySqliteSupportingIndexIds = new Set<string>();
+  if (dialect === "sqlite") {
+    for (const item of sortedTableAdded) {
+      const table = item.after as CanonicalTable;
+      for (const fk of table.foreignKeys || []) {
+        const refSchema = fk.referencedSchema || item.schema;
+        const targetKey = tableDependencyKey(refSchema, fk.referencedTable);
+        if (addedTableKeys.has(targetKey)) continue;
+        if (hasExistingUniqueKeyInSource(refSchema, fk.referencedTable, fk.referencedColumns)) {
+          continue;
+        }
+        const matchingItems = newUniqueIndexSpecsByTable
+          .get(targetKey)
+          ?.get(normalizedColSetKey(fk.referencedColumns));
+        if (matchingItems) {
+          for (const idxItem of matchingItems) {
+            earlySqliteSupportingIndexIds.add(idxItem.id);
+          }
+        }
+      }
+    }
+  }
+
+  const buildRollbackIndexSql = (
+    schema: string | undefined,
+    tableName: string,
+    idx: CanonicalIndex,
+    concurrentFlag: boolean,
+  ): string => {
+    const unsupportedReason = getUnsupportedSqlIndexReason(idx, dialect);
+    if (unsupportedReason) {
+      warnings.push(
+        `Rollback for dropped index '${idx.name}' on '${tableName}' requires manual recreation (${unsupportedReason}).`,
+      );
+      return `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.name, dialect)} (${unsupportedReason}).`;
+    }
+    try {
+      return buildCreateIndexSql(schema, tableName, idx, dialect, concurrentFlag);
+    } catch (err) {
+      if (err instanceof UnsupportedMigrationError) {
+        warnings.push(
+          `Rollback for dropped index '${idx.name}' on '${tableName}' requires manual recreation (${err.message}).`,
+        );
+        return `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.name, dialect)} (${err.message}).`;
+      }
+      throw err;
+    }
+  };
 
   const emitDiffItem = (item: SchemaDiffItem) => {
     switch (item.type) {
@@ -1393,14 +1607,23 @@ function buildSqlStatementsFromDiff(
         const tableRef = qualifyName(item.schema, table.name, dialect);
         const key = tableDependencyKey(item.schema, table.name);
         let omitFkNames: Set<string> | undefined;
-        if (cycleKeys.has(key) && dialect !== "sqlite" && dialect !== "clickhouse") {
-          omitFkNames = new Set<string>();
+        if (dialect !== "sqlite" && dialect !== "clickhouse") {
           for (const fk of table.foreignKeys || []) {
-            const targetKey = tableDependencyKey(
-              fk.referencedSchema || item.schema,
-              fk.referencedTable,
-            );
-            if (targetKey !== key && cycleKeys.has(targetKey)) {
+            const refSchema = fk.referencedSchema || item.schema;
+            const targetKey = tableDependencyKey(refSchema, fk.referencedTable);
+            const hasSupportingNewIdx =
+              Boolean(
+                newUniqueIndexSpecsByTable
+                  .get(targetKey)
+                  ?.has(normalizedColSetKey(fk.referencedColumns)),
+              ) &&
+              !hasExistingUniqueKeyInSource(refSchema, fk.referencedTable, fk.referencedColumns);
+            if (hasSupportingNewIdx) {
+              if (!omitFkNames) omitFkNames = new Set<string>();
+              omitFkNames.add(fk.name);
+              deferredPostIndexFks.push({ schema: item.schema, tableName: table.name, fk });
+            } else if (cycleKeys.has(key) && targetKey !== key && cycleKeys.has(targetKey)) {
+              if (!omitFkNames) omitFkNames = new Set<string>();
               omitFkNames.add(fk.name);
               deferredCycleFks.push({ schema: item.schema, tableName: table.name, fk });
             }
@@ -1423,11 +1646,36 @@ function buildSqlStatementsFromDiff(
           ? [
               buildCreateTableSql(item.schema, before, dialect, undefined, omitFkNames),
               ...(before.indexes || []).map((idx) =>
-                buildCreateIndexSql(item.schema, before.name, idx, dialect, false),
+                buildRollbackIndexSql(item.schema, before.name, idx, false),
               ),
             ].join("\n")
           : `-- WARNING: Cannot automatically reverse DROP TABLE ${item.tableOrCollection}.`;
         pushDestructive(item, `DROP TABLE IF EXISTS ${tableRef};`, downSql);
+        break;
+      }
+      case "TABLE_MODIFIED": {
+        const beforeMeta = item.before as { primaryKeyColumns?: unknown } | undefined;
+        const afterMeta = item.after as { primaryKeyColumns?: unknown } | undefined;
+        const isPkDiff =
+          item.objectName === "primaryKey" ||
+          item.objectName === "primary_key" ||
+          Array.isArray(beforeMeta?.primaryKeyColumns) ||
+          Array.isArray(afterMeta?.primaryKeyColumns);
+        if (isPkDiff) {
+          const hasColPkWarning = diff.items.some(
+            (other) =>
+              other.type === "COLUMN_MODIFIED" &&
+              (other.schema || "") === (item.schema || "") &&
+              other.tableOrCollection === item.tableOrCollection &&
+              Boolean((other.before as CanonicalColumn | undefined)?.isPrimaryKey) !==
+                Boolean((other.after as CanonicalColumn | undefined)?.isPrimaryKey),
+          );
+          if (!hasColPkWarning) {
+            throw new UnsupportedMigrationError(
+              `Primary key modification on '${item.tableOrCollection}' is not supported automatically; manual SQL is required.`,
+            );
+          }
+        }
         break;
       }
       case "COLUMN_ADDED": {
@@ -1497,19 +1745,9 @@ function buildSqlStatementsFromDiff(
           buildDropIndexSql(item.schema, item.tableOrCollection, idxName, dialect, concurrent),
         );
         if (before) {
-          const unsupportedReason = getUnsupportedSqlIndexReason(before, dialect);
-          if (unsupportedReason) {
-            warnings.push(
-              `Rollback for dropped index '${idxName}' on '${item.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
-            );
-            downStmts.push(
-              `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idxName, dialect)} (${unsupportedReason}).`,
-            );
-          } else {
-            downStmts.push(
-              buildCreateIndexSql(item.schema, item.tableOrCollection, before, dialect, concurrent),
-            );
-          }
+          downStmts.push(
+            buildRollbackIndexSql(item.schema, item.tableOrCollection, before, concurrent),
+          );
         }
         break;
       }
@@ -1586,8 +1824,8 @@ function buildSqlStatementsFromDiff(
       case "VIEW_ADDED": {
         const after = item.after as CanonicalView;
         const viewRef = qualifyName(item.schema, after.name, dialect);
-        const body = extractViewQueryBody(after.definition);
-        upStmts.push(`CREATE VIEW ${viewRef} AS ${body};`);
+        const { columnListClause, body } = extractViewSpec(after, dialect);
+        upStmts.push(`CREATE VIEW ${viewRef}${columnListClause} AS ${body};`);
         downStmts.push(`DROP VIEW IF EXISTS ${viewRef};`);
         break;
       }
@@ -1596,8 +1834,8 @@ function buildSqlStatementsFromDiff(
         const viewRef = qualifyName(item.schema, item.tableOrCollection, dialect);
         upStmts.push(`DROP VIEW IF EXISTS ${viewRef};`);
         if (before) {
-          const body = extractViewQueryBody(before.definition);
-          downStmts.push(`CREATE VIEW ${viewRef} AS ${body};`);
+          const { columnListClause, body } = extractViewSpec(before, dialect);
+          downStmts.push(`CREATE VIEW ${viewRef}${columnListClause} AS ${body};`);
         }
         break;
       }
@@ -1605,16 +1843,18 @@ function buildSqlStatementsFromDiff(
         const before = item.before as CanonicalView;
         const after = item.after as CanonicalView;
         const viewRef = qualifyName(item.schema, after.name, dialect);
-        const afterBody = extractViewQueryBody(after.definition);
-        const beforeBody = extractViewQueryBody(before.definition);
+        const { columnListClause: afterCols, body: afterBody } = extractViewSpec(after, dialect);
+        const { columnListClause: beforeCols, body: beforeBody } = extractViewSpec(before, dialect);
         if (dialect === "sqlite") {
-          upStmts.push(`DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${afterBody};`);
+          upStmts.push(
+            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef}${afterCols} AS ${afterBody};`,
+          );
           downStmts.push(
-            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef} AS ${beforeBody};`,
+            `DROP VIEW IF EXISTS ${viewRef};\nCREATE VIEW ${viewRef}${beforeCols} AS ${beforeBody};`,
           );
         } else {
-          upStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${afterBody};`);
-          downStmts.push(`CREATE OR REPLACE VIEW ${viewRef} AS ${beforeBody};`);
+          upStmts.push(`CREATE OR REPLACE VIEW ${viewRef}${afterCols} AS ${afterBody};`);
+          downStmts.push(`CREATE OR REPLACE VIEW ${viewRef}${beforeCols} AS ${beforeBody};`);
         }
         break;
       }
@@ -1629,24 +1869,41 @@ function buildSqlStatementsFromDiff(
   }
   for (const item of remainingItems) {
     if (item.type === "TABLE_ADDED" || item.type === "TABLE_DROPPED") continue;
-    scheduleAction(SQL_PHASE_ORDER[item.type] ?? 50, () => emitDiffItem(item));
+    const phase = earlySqliteSupportingIndexIds.has(item.id)
+      ? 6.5
+      : (SQL_PHASE_ORDER[item.type] ?? 50);
+    scheduleAction(phase, () => emitDiffItem(item));
   }
 
   scheduledPhaseActions.sort((a, b) => a.phase - b.phase || a.seq - b.seq);
 
-  let deferredFksEmitted = false;
+  let deferredCycleFksEmitted = false;
+  let deferredPostIndexFksEmitted = false;
   for (const action of scheduledPhaseActions) {
-    if (!deferredFksEmitted && action.phase > SQL_PHASE_ORDER.TABLE_ADDED) {
+    if (!deferredCycleFksEmitted && action.phase > SQL_PHASE_ORDER.TABLE_ADDED) {
       for (const { schema, tableName, fk } of deferredCycleFks) {
         upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
         downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
       }
-      deferredFksEmitted = true;
+      deferredCycleFksEmitted = true;
+    }
+    if (!deferredPostIndexFksEmitted && action.phase > SQL_PHASE_ORDER.INDEX_ADDED) {
+      for (const { schema, tableName, fk } of deferredPostIndexFks) {
+        upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
+        downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+      }
+      deferredPostIndexFksEmitted = true;
     }
     action.emit();
   }
-  if (!deferredFksEmitted) {
+  if (!deferredCycleFksEmitted) {
     for (const { schema, tableName, fk } of deferredCycleFks) {
+      upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
+      downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
+    }
+  }
+  if (!deferredPostIndexFksEmitted) {
+    for (const { schema, tableName, fk } of deferredPostIndexFks) {
       upStmts.push(buildAddFkSql(schema, tableName, fk, dialect));
       downStmts.push(buildDropFkSql(schema, tableName, fk.name, dialect));
     }
@@ -1938,6 +2195,9 @@ export interface IndexMigrationDropItem {
   mongoDefinition?: CanonicalMongoIndex;
   unique?: boolean;
   partial?: string | null;
+  predicate?: string | null;
+  isPartial?: boolean;
+  indexType?: string;
   key?: Record<string, 1 | -1 | "text" | "2dsphere" | "hashed">;
   sparse?: boolean;
   expireAfterSeconds?: number;
@@ -2099,41 +2359,80 @@ export function generateIndexMigration(
         concurrentIndexes,
       ),
     );
+    const rawPredicate = idx.predicate ?? idx.partial ?? null;
+    const normalizedPredicate = rawPredicate?.trim().replace(/^WHERE\s+/i, "") || null;
+
     if (idx.sqlDefinition) {
-      const unsupportedReason = getUnsupportedSqlIndexReason(idx.sqlDefinition, dialect);
-      if (unsupportedReason) {
+      const effectivePartial =
+        idx.sqlDefinition.partial?.trim().replace(/^WHERE\s+/i, "") || normalizedPredicate;
+      const effectiveDef: CanonicalIndex = {
+        ...idx.sqlDefinition,
+        partial: effectivePartial,
+      };
+      if (idx.isPartial && !effectiveDef.partial) {
         warnings.push(
-          `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
+          `Rollback for dropped partial index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (partial predicate unavailable).`,
         );
         downStmts.push(
-          `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} (${unsupportedReason}).`,
+          `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped partial index ${quoteIdent(idx.indexName, dialect)} without its WHERE predicate.`,
         );
       } else {
-        downStmts.push(
-          buildCreateIndexSql(
-            idx.schema,
-            idx.tableOrCollection,
-            idx.sqlDefinition,
-            dialect,
-            concurrentIndexes,
-          ),
-        );
+        const unsupportedReason = getUnsupportedSqlIndexReason(effectiveDef, dialect);
+        if (unsupportedReason) {
+          warnings.push(
+            `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
+          );
+          downStmts.push(
+            `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} (${unsupportedReason}).`,
+          );
+        } else {
+          downStmts.push(
+            buildCreateIndexSql(
+              idx.schema,
+              idx.tableOrCollection,
+              effectiveDef,
+              dialect,
+              concurrentIndexes,
+            ),
+          );
+        }
       }
     } else if (idx.columns && idx.columns.length > 0 && idx.unique !== undefined) {
-      downStmts.push(
-        buildCreateIndexSql(
-          idx.schema,
-          idx.tableOrCollection,
-          {
-            name: idx.indexName,
-            columns: idx.columns,
-            unique: idx.unique,
-            partial: idx.partial,
-          },
-          dialect,
-          concurrentIndexes,
-        ),
-      );
+      if (idx.isPartial && !normalizedPredicate) {
+        warnings.push(
+          `Rollback for dropped partial index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (partial predicate unavailable).`,
+        );
+        downStmts.push(
+          `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped partial index ${quoteIdent(idx.indexName, dialect)} without its WHERE predicate.`,
+        );
+      } else {
+        const effectiveDef: CanonicalIndex = {
+          name: idx.indexName,
+          columns: idx.columns,
+          unique: idx.unique,
+          partial: normalizedPredicate,
+          ...(idx.indexType ? { indexType: idx.indexType } : {}),
+        };
+        const unsupportedReason = getUnsupportedSqlIndexReason(effectiveDef, dialect);
+        if (unsupportedReason) {
+          warnings.push(
+            `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (${unsupportedReason}).`,
+          );
+          downStmts.push(
+            `-- MANUAL ROLLBACK REQUIRED: Cannot automatically recreate dropped index ${quoteIdent(idx.indexName, dialect)} (${unsupportedReason}).`,
+          );
+        } else {
+          downStmts.push(
+            buildCreateIndexSql(
+              idx.schema,
+              idx.tableOrCollection,
+              effectiveDef,
+              dialect,
+              concurrentIndexes,
+            ),
+          );
+        }
+      }
     } else {
       warnings.push(
         `Rollback for dropped index '${idx.indexName}' on '${idx.tableOrCollection}' requires manual recreation (full index definition unavailable).`,

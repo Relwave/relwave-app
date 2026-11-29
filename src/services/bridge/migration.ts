@@ -31,6 +31,7 @@ export interface SchemaDiffResult {
   dialect: string;
   summary: SchemaDiffSummary;
   items: SchemaDiffItem[];
+  coverageWarnings?: string[];
 }
 
 export interface GeneratedMigrationResult {
@@ -61,6 +62,9 @@ export interface ScaffoldIndexDropSpec {
   indexName: string;
   columns?: string[];
   unique?: boolean;
+  sqlDefinition?: string;
+  predicate?: string | null;
+  isPartial?: boolean;
 }
 
 export interface ScaffoldIndexMigrationParams {
@@ -148,9 +152,13 @@ class MigrationService {
   /**
    * Apply a pending migration
    */
-  async applyMigration(dbId: string, version: string): Promise<boolean> {
+  async applyMigration(dbId: string, version: string, projectId?: string): Promise<boolean> {
     try {
-      const result = await bridgeRequest("migration.apply", { dbId, version });
+      const result = await bridgeRequest("migration.apply", {
+        dbId,
+        version,
+        ...(projectId ? { projectId } : {}),
+      });
       if (result?.ok) {
         analyticsService.trackMigrationApplied();
       }
@@ -164,9 +172,13 @@ class MigrationService {
   /**
    * Rollback an applied migration
    */
-  async rollbackMigration(dbId: string, version: string): Promise<boolean> {
+  async rollbackMigration(dbId: string, version: string, projectId?: string): Promise<boolean> {
     try {
-      const result = await bridgeRequest("migration.rollback", { dbId, version });
+      const result = await bridgeRequest("migration.rollback", {
+        dbId,
+        version,
+        ...(projectId ? { projectId } : {}),
+      });
       return result?.ok === true;
     } catch (error: any) {
       console.error("Failed to rollback migration:", error);
@@ -177,9 +189,13 @@ class MigrationService {
   /**
    * Delete a pending migration file
    */
-  async deleteMigration(dbId: string, version: string): Promise<boolean> {
+  async deleteMigration(dbId: string, version: string, projectId?: string): Promise<boolean> {
     try {
-      const result = await bridgeRequest("migration.delete", { dbId, version });
+      const result = await bridgeRequest("migration.delete", {
+        dbId,
+        version,
+        ...(projectId ? { projectId } : {}),
+      });
       return result?.ok === true;
     } catch (error: any) {
       console.error("Failed to delete migration:", error);
@@ -190,9 +206,17 @@ class MigrationService {
   /**
    * Get migration SQL (up and down)
    */
-  async getMigrationSQL(dbId: string, version: string): Promise<{ up: string; down: string }> {
+  async getMigrationSQL(
+    dbId: string,
+    version: string,
+    projectId?: string,
+  ): Promise<{ up: string; down: string }> {
     try {
-      const result = await bridgeRequest("migration.getSQL", { dbId, version });
+      const result = await bridgeRequest("migration.getSQL", {
+        dbId,
+        version,
+        ...(projectId ? { projectId } : {}),
+      });
       return result?.data;
     } catch (error: any) {
       console.error("Failed to get migration SQL:", error);
@@ -228,6 +252,7 @@ class MigrationService {
     sourceRef?: string;
     targetRef?: string;
     name?: string;
+    version?: string;
     save?: boolean;
     acceptRenameIds?: string[];
     confirmDestructive?: boolean;

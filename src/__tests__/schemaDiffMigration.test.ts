@@ -13,6 +13,7 @@ import {
   toggleRenameCandidateId,
 } from "../features/database/hooks/useSchemaDiffMigration";
 import type { GeneratedMigrationResult, SchemaDiffItem } from "../services/bridge/migration";
+import { DatabaseBridge } from "../services/bridge/databaseBridge";
 
 const SAMPLE_ITEMS: SchemaDiffItem[] = [
   {
@@ -197,6 +198,7 @@ describe("schemaDiffMigration pure helpers", () => {
       mode: "ref-vs-ref",
       sourceRef: " main ",
       targetRef: "feature",
+      migrationName: " add_bio ",
       acceptRenameIds: ["b", "a"],
       concurrentIndexes: false,
     });
@@ -206,6 +208,7 @@ describe("schemaDiffMigration pure helpers", () => {
       mode: "ref-vs-ref",
       sourceRef: "main",
       targetRef: " feature ",
+      migrationName: "add_bio",
       acceptRenameIds: ["a", "b"],
       concurrentIndexes: false,
     });
@@ -215,6 +218,17 @@ describe("schemaDiffMigration pure helpers", () => {
       mode: "ref-vs-ref",
       sourceRef: "main",
       targetRef: "HEAD~1",
+      migrationName: "add_bio",
+      acceptRenameIds: ["a", "b"],
+      concurrentIndexes: false,
+    });
+
+    const changedMigrationName = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "ref-vs-ref",
+      sourceRef: "main",
+      targetRef: "feature",
+      migrationName: "add_bio_v2",
       acceptRenameIds: ["a", "b"],
       concurrentIndexes: false,
     });
@@ -222,6 +236,7 @@ describe("schemaDiffMigration pure helpers", () => {
     assert.equal(doPreviewInputsMatch(null, base), false);
     assert.equal(doPreviewInputsMatch(base, reordered), true);
     assert.equal(doPreviewInputsMatch(base, changedTarget), false);
+    assert.equal(doPreviewInputsMatch(base, changedMigrationName), false);
 
     assert.equal(
       canSaveGeneratedMigration({
@@ -296,5 +311,51 @@ describe("schemaDiffMigration pure helpers", () => {
     assert.equal(reducePendingStageFile(failedState, { type: "stage_succeeded" }), null);
     assert.equal(reducePendingStageFile(failedState, { type: "dismissed" }), null);
     assert.equal(reducePendingStageFile(failedState, { type: "dialog_closed" }), null);
+  });
+
+  it("defaults omitted migrationName to empty string in normalizePreviewInputs", () => {
+    const omitted = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "live-vs-snapshot",
+      sourceRef: "",
+      targetRef: "",
+      acceptRenameIds: [],
+      concurrentIndexes: false,
+    });
+    const whitespace = normalizePreviewInputs({
+      projectId: "proj-1",
+      mode: "live-vs-snapshot",
+      sourceRef: "",
+      targetRef: "",
+      migrationName: "   ",
+      acceptRenameIds: [],
+      concurrentIndexes: false,
+    });
+    assert.equal(omitted.migrationName, "");
+    assert.equal(doPreviewInputsMatch(omitted, whitespace), true);
+  });
+
+  it("DatabaseBridge.listMigrations forwards optional projectRoot and projectId", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const mockBridge = new DatabaseBridge((async (
+      method: string,
+      params: Record<string, unknown>,
+    ) => {
+      calls.push({ method, params });
+      return { ok: true, data: { appliedMigrations: [], localMigrations: [] } };
+    }) as any);
+
+    await mockBridge.listMigrations("db-1", undefined, "proj-42");
+    await mockBridge.listMigrations("db-1", "/repo", "proj-42");
+    await mockBridge.listMigrations("db-1");
+
+    assert.deepEqual(calls, [
+      { method: "migration.list", params: { dbId: "db-1", projectId: "proj-42" } },
+      {
+        method: "migration.list",
+        params: { dbId: "db-1", projectRoot: "/repo", projectId: "proj-42" },
+      },
+      { method: "migration.list", params: { dbId: "db-1" } },
+    ]);
   });
 });

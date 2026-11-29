@@ -327,6 +327,7 @@ describe("MigrationHandlers & ProjectStore fixes", () => {
     expect(errors).toEqual([]);
     expect(responses[0].payload.data.items).toEqual([]);
     expect(responses[0].payload.data.hasChanges).toBe(false);
+    expect(responses[0].payload.data.coverageWarnings?.length).toBeGreaterThan(0);
 
     // Apply a migration and verify refreshed snapshot persists `views`
     const migrationsDir = await projectStoreInstance.resolveProjectMigrationsDir(project.id);
@@ -581,5 +582,281 @@ describe("MigrationHandlers & ProjectStore fixes", () => {
     expect(fs.readFileSync(path.join(dirB, filesB[0]), "utf8")).toContain("idx_users_email");
     expect(fs.readFileSync(path.join(dirB, filesB[1]), "utf8")).toContain("idx_users_name");
     expect(responses[1].payload.data.version).toBe("20261128120001");
+  });
+
+  test("V3 Inline 2: explicit views: [] preserves VIEW_ADDED, while omitted views surfaces coverageWarnings in diff and preview", async () => {
+    mockGetDB.mockResolvedValue({ id: "db-pg-views2", type: "postgresql" });
+    const project = await projectStoreInstance.createProject({
+      databaseId: "db-pg-views2",
+      name: "ViewsCoverage",
+    });
+
+    const baseTable = {
+      name: "users",
+      type: "BASE TABLE",
+      columns: [
+        {
+          name: "id",
+          type: "integer",
+          nullable: false,
+          isPrimaryKey: true,
+          isForeignKey: false,
+          defaultValue: null,
+          isUnique: false,
+          isSerial: false,
+          ordinalPosition: 1,
+          comment: null,
+        },
+      ],
+      indexes: [],
+      foreignKeys: [],
+      checks: [],
+    };
+
+    const liveAstWithView: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [{ ...baseTable, comment: null }],
+          enums: [],
+          views: [{ name: "active_users", definition: "SELECT id FROM public.users" }],
+        },
+      ],
+    };
+    mockIntrospectLiveCanonicalAST.mockResolvedValue(liveAstWithView);
+
+    // 1. Legacy snapshot without `views` omits VIEW_ADDED and adds coverageWarnings in both diff & preview
+    await projectStoreInstance.saveSchema(
+      project.id,
+      [{ name: "public", tables: [baseTable], enums: [] }],
+      "h-legacy",
+      "postgresql",
+    );
+
+    const { rpc, responses, errors } = createMockRpc();
+    const handlers = new MigrationHandlers(rpc, silentLogger, {} as any, {} as any);
+    await handlers.handleGenerateFromDiff(
+      { projectId: project.id, mode: "live-vs-snapshot", save: false },
+      1,
+    );
+    expect(errors).toEqual([]);
+    expect(responses[0].payload.data.diff.hasChanges).toBe(false);
+    expect(responses[0].payload.data.diff.coverageWarnings?.length).toBeGreaterThan(0);
+    expect(responses[0].payload.data.warnings.length).toBeGreaterThan(0);
+
+    // 2. Snapshot with explicit `views: []` preserves confirmed VIEW_ADDED and has no coverageWarnings
+    await projectStoreInstance.saveSchema(
+      project.id,
+      [{ name: "public", tables: [baseTable], enums: [], views: [] }],
+      "h-modern",
+      "postgresql",
+    );
+    await handlers.handleGenerateFromDiff(
+      { projectId: project.id, mode: "live-vs-snapshot", save: false },
+      2,
+    );
+    expect(errors).toEqual([]);
+    expect(responses[1].payload.data.diff.hasChanges).toBe(true);
+    expect(responses[1].payload.data.diff.items.map((i: any) => i.type)).toEqual(["VIEW_ADDED"]);
+    expect(responses[1].payload.data.diff.coverageWarnings).toBeUndefined();
+  });
+
+  test("V3 Inline 3: refreshProjectSchemaSnapshot returns new hash only after saveSchema succeeds and survives notification errors", async () => {
+    mockGetDB.mockResolvedValue({ id: "db-hash-fallback", type: "postgresql" });
+    const project = await projectStoreInstance.createProject({
+      databaseId: "db-hash-fallback",
+      name: "RefreshHash",
+    });
+    await projectStoreInstance.saveSchema(project.id, [], "stored-hash-fallback", "postgresql");
+
+    const migrationsDir = await projectStoreInstance.resolveProjectMigrationsDir(project.id);
+    fs.writeFileSync(
+      path.join(migrationsDir, "20261129100000_init.sql"),
+      "-- +up\nSELECT 1;\n-- +down\nSELECT 1;\n",
+      "utf8",
+    );
+
+    mockGetConnector.mockReturnValue({
+      applyMigration: jest.fn(async () => true),
+      listAppliedMigrations: jest.fn(async () => [{ version: "20261129100000" }]),
+    });
+    mockIntrospectLiveCanonicalAST.mockResolvedValue({
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    });
+
+    const dbService = {
+      getDatabaseConnection: jest.fn(async () => ({ conn: {}, dbType: "postgresql" })),
+      withConnection: jest.fn(),
+    } as any;
+    const { rpc, errors } = createMockRpc();
+    const handlers = new MigrationHandlers(rpc, silentLogger, dbService, {} as any);
+
+    // 1. saveSchema rejects -> lock must receive stored-hash-fallback, not computed unsaved hash
+    const saveSpy = jest
+      .spyOn(projectStoreInstance, "saveSchema")
+      .mockRejectedValueOnce(new Error("disk full"));
+    await handlers.handleApplyMigration(
+      { dbId: "db-hash-fallback", projectId: project.id, version: "20261129100000" },
+      1,
+    );
+    expect(errors).toEqual([]);
+    const lockAfterSaveFail = JSON.parse(
+      fs.readFileSync(path.join(migrationsDir, "migration.lock.json"), "utf8"),
+    );
+    expect(lockAfterSaveFail.schemaHash).toBe("stored-hash-fallback");
+    saveSpy.mockRestore();
+
+    // 2. saveSchema succeeds, sendNotification throws -> lock must still receive the newly saved hash
+    (rpc.sendNotification as jest.Mock).mockImplementationOnce(() => {
+      throw new Error("notification pipe closed");
+    });
+    await handlers.handleApplyMigration(
+      { dbId: "db-hash-fallback", projectId: project.id, version: "20261129100000" },
+      2,
+    );
+    const lockAfterNotifyFail = JSON.parse(
+      fs.readFileSync(path.join(migrationsDir, "migration.lock.json"), "utf8"),
+    );
+    const expectedNewHash = crypto
+      .createHash("sha256")
+      .update(JSON.stringify([{ name: "public", tables: [], enums: [], views: [] }]))
+      .digest("hex");
+    expect(lockAfterNotifyFail.schemaHash).toBe(expectedNewHash);
+  });
+
+  test("V3 Inline 4: resolveSchemaDiff does not overwrite a newer snapshot written during live introspection", async () => {
+    mockGetDB.mockResolvedValue({ id: "db-race", type: "duckdb" });
+    const project = await projectStoreInstance.createProject({
+      databaseId: "db-race",
+      name: "DialectRepairRace",
+    });
+
+    await projectStoreInstance.saveSchema(project.id, [], "old-hash", "duckdb");
+    const schemaPath = path.join(PROJECTS_FOLDER, project.id, "schema", "schema.json");
+    const raw = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+    raw.dialect = "sqlite";
+    fs.writeFileSync(schemaPath, JSON.stringify(raw, null, 2), "utf8");
+
+    const newerSchemas = [
+      {
+        name: "main",
+        tables: [
+          {
+            name: "newer_tbl",
+            type: "BASE TABLE",
+            columns: [],
+            indexes: [],
+            foreignKeys: [],
+            checks: [],
+          },
+        ],
+        enums: [],
+        views: [],
+      },
+    ];
+
+    mockIntrospectLiveCanonicalAST.mockImplementationOnce(async () => {
+      // Simulate concurrent snapshot refresh completing before introspection returns
+      await new Promise((r) => setTimeout(r, 15));
+      await projectStoreInstance.saveSchema(project.id, newerSchemas, "newer-hash", "duckdb");
+      return {
+        dialect: "duckdb",
+        schemas: newerSchemas,
+      };
+    });
+
+    const { rpc, errors } = createMockRpc();
+    const handlers = new MigrationHandlers(rpc, silentLogger, {} as any, {} as any);
+    await handlers.handleDiffSchema({ projectId: project.id, mode: "live-vs-snapshot" }, 1);
+    expect(errors).toEqual([]);
+
+    const onDisk = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+    expect(onDisk.schemaHash).toBe("newer-hash");
+    expect(onDisk.schemas).toHaveLength(1);
+    expect(onDisk.schemas[0].tables[0].name).toBe("newer_tbl");
+  });
+
+  test("V3 Inline 5: SQL list/getSQL/apply/applyMigrations/rollback/delete use resolveProjectMigrationsDir when projectId is supplied", async () => {
+    mockGetDB.mockResolvedValue({ id: "shared-db-2", type: "postgresql" });
+    const projectA = await projectStoreInstance.createProject({
+      databaseId: "shared-db-2",
+      name: "ProjA",
+    });
+    const projectB = await projectStoreInstance.createProject({
+      databaseId: "shared-db-2",
+      name: "ProjB",
+    });
+
+    const dirA = await projectStoreInstance.resolveProjectMigrationsDir(projectA.id);
+    const dirB = await projectStoreInstance.resolveProjectMigrationsDir(projectB.id);
+
+    fs.writeFileSync(
+      path.join(dirA, "20261129110000_proj_a.sql"),
+      "-- +up\nSELECT 'A';\n-- +down\nSELECT 'A_DOWN';\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(dirB, "20261129110001_proj_b.sql"),
+      "-- +up\nSELECT 'B';\n-- +down\nSELECT 'B_DOWN';\n",
+      "utf8",
+    );
+
+    const appliedPaths: string[] = [];
+    const rolledBackPaths: string[] = [];
+    mockGetConnector.mockReturnValue({
+      applyMigration: jest.fn(async (_conn: any, filePath: string) => {
+        appliedPaths.push(filePath);
+        return true;
+      }),
+      rollbackMigration: jest.fn(async (_conn: any, _ver: string, filePath: string) => {
+        rolledBackPaths.push(filePath);
+        return true;
+      }),
+      listAppliedMigrations: jest.fn(async () => []),
+    });
+    mockIntrospectLiveCanonicalAST.mockResolvedValue({
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    });
+
+    const dbService = {
+      getDatabaseConnection: jest.fn(async () => ({ conn: {}, dbType: "postgresql" })),
+      withConnection: jest.fn(),
+    } as any;
+    const { rpc, responses, errors } = createMockRpc();
+    const handlers = new MigrationHandlers(rpc, silentLogger, dbService, {} as any);
+
+    await handlers.handleListMigrations({ dbId: "shared-db-2", projectId: projectB.id }, 1);
+    expect(responses[0].payload.data.localMigrations.map((m: any) => m.version)).toEqual([
+      "20261129110001",
+    ]);
+
+    await handlers.handleGetMigrationSQL(
+      { dbId: "shared-db-2", projectId: projectB.id, version: "20261129110001" },
+      2,
+    );
+    expect(responses[1].payload.data.up).toContain("SELECT 'B';");
+
+    await handlers.handleApplyMigration(
+      { dbId: "shared-db-2", projectId: projectB.id, version: "20261129110001" },
+      3,
+    );
+    await handlers.handleApplyMigrations({ dbId: "shared-db-2", projectId: projectB.id }, 4);
+    await handlers.handleRollbackMigration(
+      { dbId: "shared-db-2", projectId: projectB.id, version: "20261129110001" },
+      5,
+    );
+    await handlers.handleDeleteMigration(
+      { dbId: "shared-db-2", projectId: projectB.id, version: "20261129110001" },
+      6,
+    );
+
+    expect(errors).toEqual([]);
+    expect(appliedPaths.every((p) => p.startsWith(dirB))).toBe(true);
+    expect(rolledBackPaths.every((p) => p.startsWith(dirB))).toBe(true);
+    expect(fs.readdirSync(dirB)).toEqual([]);
+    expect(fs.readdirSync(dirA)).toContain("20261129110000_proj_a.sql");
   });
 });

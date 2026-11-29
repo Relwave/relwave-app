@@ -15,6 +15,9 @@ export interface IndexHealthEntry {
   tuplesFetched?: number;
   status: IndexHealthStatus;
   definition?: string;
+  sqlDefinition?: string;
+  predicate?: string | null;
+  isPartial?: boolean;
   reason?: string;
   redundantWith?: string;
 }
@@ -62,6 +65,9 @@ export function normalizeIndexHealthEntry(raw: any): IndexHealthEntry {
     tuplesFetched: raw?.tuplesFetched,
     status: raw?.status,
     definition: raw?.definition,
+    sqlDefinition: raw?.sqlDefinition,
+    predicate: raw?.predicate,
+    isPartial: raw?.isPartial,
     reason: raw?.reason,
     redundantWith: raw?.redundantWith ?? raw?.duplicateOf,
   };

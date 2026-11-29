@@ -203,9 +203,25 @@ export class DatabaseBridge {
   // MongoDB Migration Engine RPC Methods
   // ==========================================
 
-  async listMongoMigrations(dbId: string, projectRoot?: string): Promise<MongoMigrationListResult> {
-    const res = await bridgeRequest("migration.list", { dbId, projectRoot });
+  async listMigrations(
+    dbId: string,
+    projectRoot?: string,
+    projectId?: string,
+  ): Promise<MongoMigrationListResult | { appliedMigrations: any[]; localMigrations: any[] }> {
+    const res = await this.bridgeFn("migration.list", {
+      dbId,
+      ...(projectRoot !== undefined ? { projectRoot } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
+    });
     return res?.data;
+  }
+
+  async listMongoMigrations(
+    dbId: string,
+    projectRoot?: string,
+    projectId?: string,
+  ): Promise<MongoMigrationListResult> {
+    return (await this.listMigrations(dbId, projectRoot, projectId)) as MongoMigrationListResult;
   }
 
   async validateMongoMigration(

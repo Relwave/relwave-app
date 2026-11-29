@@ -48,6 +48,9 @@ export type IndexHealthEntry = {
   columns: string[];
   isUnique: boolean;
   isPrimary: boolean;
+  sqlDefinition?: string;
+  predicate?: string | null;
+  isPartial?: boolean;
   scans: number | null;
   sizeBytes: number | null;
   status: "healthy" | "unused" | "duplicate";

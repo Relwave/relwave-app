@@ -149,11 +149,6 @@ const DatabaseDetail = () => {
     });
   }, [isNosql, queryClient]);
 
-  // Migrations
-  const { data: migrationsResponse } = useMigrations(isNosql ? undefined : dbId);
-  const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };
-  const baselined = migrationsResponse?.baselined || false;
-
   // Project sync
   const { data: schemaData, refetch: refetchSchema } = useFullSchema(isNosql ? undefined : dbId);
   const { projectId, importAnalysis, importAnalysisLoading, refetchImportAnalysis } =
@@ -162,6 +157,14 @@ const DatabaseDetail = () => {
   const effectiveProjectId = isNosql ? (noSqlProject?.id ?? null) : projectId;
   const { data: projectDir } = useProjectDir(effectiveProjectId ?? undefined);
   const [migrationSyncDismissed, setMigrationSyncDismissed] = useState(false);
+
+  // Migrations
+  const { data: migrationsResponse } = useMigrations(
+    isNosql ? undefined : dbId,
+    projectId ?? undefined,
+  );
+  const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };
+  const baselined = migrationsResponse?.baselined || false;
 
   // Keyboard shortcut listener: Alt+1..9 switches active database panel
   useEffect(() => {
@@ -306,7 +309,12 @@ const DatabaseDetail = () => {
       case "migrations":
         return (
           <div className="p-6 h-full" key={`mig-${dbId}`}>
-            <MigrationsPanel dbId={dbId || ""} migrations={migrationsData} baselined={baselined} />
+            <MigrationsPanel
+              dbId={dbId || ""}
+              projectId={projectId ?? undefined}
+              migrations={migrationsData}
+              baselined={baselined}
+            />
           </div>
         );
       default:
@@ -414,7 +422,14 @@ const DatabaseDetail = () => {
         title="Index Health"
         width="65%"
       >
-        {dbId && <IndexHealthPanel key={dbId} dbId={dbId} enabled={indexHealthOpen} />}
+        {dbId && (
+          <IndexHealthPanel
+            key={dbId}
+            dbId={dbId}
+            projectId={effectiveProjectId ?? undefined}
+            enabled={indexHealthOpen}
+          />
+        )}
       </SlideOutPanel>
 
       {/* Insert */}

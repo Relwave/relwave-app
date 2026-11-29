@@ -63,6 +63,7 @@ export interface CanonicalEnum {
 export interface CanonicalView {
   name: string;
   definition: string;
+  columns?: string[];
 }
 
 export interface CanonicalSchema {
@@ -158,4 +159,5 @@ export interface SchemaDiffResult {
   dialect: CanonicalDialect;
   summary: SchemaDiffSummary;
   items: SchemaDiffItem[];
+  coverageWarnings?: string[];
 }

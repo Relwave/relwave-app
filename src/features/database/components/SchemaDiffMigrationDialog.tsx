@@ -106,8 +106,10 @@ export function SchemaDiffMigrationDialog({
     isSaving,
     error,
     canSave,
+    previewMatchesInputs,
     hasPendingStageRetry,
     runDiff,
+    generatePreview,
     saveMigration,
   } = useSchemaDiffMigration({
     projectId,
@@ -292,6 +294,21 @@ export function SchemaDiffMigrationDialog({
           </div>
         )}
 
+        {/* Coverage Warnings Banner */}
+        {diffResult?.coverageWarnings && diffResult.coverageWarnings.length > 0 && (
+          <div className="px-5 pt-3 shrink-0">
+            <Alert className="py-2.5 border-amber-500/40 bg-amber-500/5">
+              <Info className="h-4 w-4 text-amber-500" />
+              <AlertTitle className="text-xs font-semibold">Coverage Notice</AlertTitle>
+              <AlertDescription className="text-xs space-y-1">
+                {diffResult.coverageWarnings.map((warning, idx) => (
+                  <div key={idx}>• {warning}</div>
+                ))}
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
+
         {/* Main Split Inspector & Preview */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,44%)_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border/50 overflow-hidden">
           {/* Left Pane: Diff Inspector */}
@@ -456,6 +473,34 @@ export function SchemaDiffMigrationDialog({
                 </label>
               )}
             </div>
+
+            {generated &&
+              !previewMatchesInputs &&
+              !isGeneratingPreview &&
+              !isScanning &&
+              diffResult?.hasChanges && (
+                <div className="px-4 pt-3 shrink-0">
+                  <Alert className="py-2 border-amber-500/40 bg-amber-500/5">
+                    <Info className="h-4 w-4 text-amber-500" />
+                    <AlertTitle className="text-xs font-semibold">Preview Out of Date</AlertTitle>
+                    <AlertDescription className="text-[11px] flex items-center justify-between gap-3 w-full">
+                      <span>
+                        Migration inputs changed since the last preview. Regenerate preview before
+                        saving.
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px] shrink-0"
+                        onClick={() => void generatePreview()}
+                      >
+                        Regenerate Preview
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
 
             {generated && generated.warnings.length > 0 && (
               <div className="px-4 pt-3 shrink-0 space-y-2">

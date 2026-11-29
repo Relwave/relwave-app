@@ -93,6 +93,9 @@ export function isTypeNarrowing(fromType: string, toType: string): boolean {
 
   const parsedFrom = parseSizedType(from);
   const parsedTo = parseSizedType(to);
+  if (isNumericPrecisionType(from) && parsedTo && isNumericPrecisionType(parsedTo.base)) {
+    return true;
+  }
   if (parsedFrom && parsedTo) {
     if (isNumericPrecisionType(parsedFrom.base) && isNumericPrecisionType(parsedTo.base)) {
       const fromPrecision = parsedFrom.params[0];
@@ -249,6 +252,16 @@ function detectColumnRenames(items: SchemaDiffItem[]): void {
   }
 }
 
+function getEffectivePrimaryKeyColumns(table: CanonicalTable): string[] {
+  if (table.primaryKeyColumns !== undefined) {
+    return table.primaryKeyColumns;
+  }
+  return [...table.columns]
+    .filter((c) => c.isPrimaryKey)
+    .sort((a, b) => a.ordinalPosition - b.ordinalPosition)
+    .map((c) => c.name);
+}
+
 function diffTableObjects(
   schemaName: string,
   srcTable: CanonicalTable,
@@ -269,6 +282,25 @@ function diffTableObjects(
       before: { type: srcTable.type, comment: srcTable.comment ?? null },
       after: { type: tgtTable.type, comment: tgtTable.comment ?? null },
       details: `Table ${schemaName}.${srcTable.name} metadata modified`,
+    });
+  }
+
+  const srcPkCols = getEffectivePrimaryKeyColumns(srcTable);
+  const tgtPkCols = getEffectivePrimaryKeyColumns(tgtTable);
+  if (
+    srcPkCols.length !== tgtPkCols.length ||
+    srcPkCols.some((col, idx) => col !== tgtPkCols[idx])
+  ) {
+    items.push({
+      id: buildItemId("TABLE_MODIFIED", schemaName, srcTable.name, "primaryKey"),
+      type: "TABLE_MODIFIED",
+      severity: srcPkCols.length > 0 ? "destructive" : "warning",
+      schema: schemaName,
+      tableOrCollection: srcTable.name,
+      objectName: "primaryKey",
+      before: srcPkCols,
+      after: tgtPkCols,
+      details: `Primary key on ${schemaName}.${srcTable.name} changed: (${srcPkCols.join(", ") || "none"}) -> (${tgtPkCols.join(", ") || "none"})`,
     });
   }
 
@@ -620,12 +652,14 @@ function diffSqlSchemas(
         });
       } else {
         const cmpBefore = {
-          ...before,
+          name: before.name,
           definition: normalizeExpressionForComparison(before.definition, dialect) || "",
+          columns: before.columns?.length ? before.columns : undefined,
         };
         const cmpAfter = {
-          ...after,
+          name: after.name,
           definition: normalizeExpressionForComparison(after.definition, dialect) || "",
+          columns: after.columns?.length ? after.columns : undefined,
         };
         if (!deepEqual(cmpBefore, cmpAfter)) {
           items.push({

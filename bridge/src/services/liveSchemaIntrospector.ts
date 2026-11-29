@@ -44,12 +44,12 @@ function skipSqlTrivia(sql: string, start: number): number {
   return i;
 }
 
-function skipSqlQuotedToken(sql: string, i: number): number | null {
+function skipSqlQuotedToken(sql: string, i: number, allowBackslashEscape = false): number | null {
   const ch = sql[i];
   if (ch === "'" || ch === '"' || ch === "`") {
     let j = i + 1;
     while (j < sql.length) {
-      if (sql[j] === "\\" && j + 1 < sql.length) {
+      if (allowBackslashEscape && sql[j] === "\\" && j + 1 < sql.length) {
         j += 2;
         continue;
       }
@@ -84,16 +84,103 @@ function skipSqlQuotedToken(sql: string, i: number): number | null {
   return null;
 }
 
+function unquoteViewColumnIdent(token: string, allowBackslashEscape: boolean): string {
+  const trimmed = token.trim();
+  if (!trimmed) return "";
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  if (
+    trimmed.length >= 2 &&
+    ((first === '"' && last === '"') ||
+      (first === "`" && last === "`") ||
+      (first === "'" && last === "'"))
+  ) {
+    let inner = trimmed.slice(1, -1).split(`${first}${first}`).join(first);
+    if (allowBackslashEscape) {
+      inner = inner.replace(/\\(.)/g, "$1");
+    }
+    return inner;
+  }
+  if (trimmed.length >= 2 && first === "[" && last === "]") {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function parseViewColumnList(inner: string, allowBackslashEscape: boolean): string[] | undefined {
+  const columns: string[] = [];
+  let i = 0;
+  while (i < inner.length) {
+    i = skipSqlTrivia(inner, i);
+    if (i >= inner.length) break;
+
+    if (inner[i] === ",") {
+      i++;
+      continue;
+    }
+
+    const quotedEnd = skipSqlQuotedToken(inner, i, allowBackslashEscape);
+    if (quotedEnd !== null) {
+      const colName = unquoteViewColumnIdent(inner.slice(i, quotedEnd), allowBackslashEscape);
+      if (colName) columns.push(colName);
+      i = quotedEnd;
+    } else {
+      const m = inner.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$]*/);
+      if (m) {
+        columns.push(m[0]);
+        i += m[0].length;
+      }
+    }
+
+    // Advance to the next top-level comma (skipping optional ClickHouse types or trailing tokens)
+    let nestedDepth = 0;
+    while (i < inner.length) {
+      i = skipSqlTrivia(inner, i);
+      if (i >= inner.length) break;
+      const qEnd = skipSqlQuotedToken(inner, i, allowBackslashEscape);
+      if (qEnd !== null) {
+        i = qEnd;
+        continue;
+      }
+      const c = inner[i];
+      if (c === "(") {
+        nestedDepth++;
+        i++;
+        continue;
+      }
+      if (c === ")") {
+        if (nestedDepth > 0) nestedDepth--;
+        i++;
+        continue;
+      }
+      if (c === "," && nestedDepth === 0) {
+        i++;
+        break;
+      }
+      i++;
+    }
+  }
+
+  return columns.length > 0 ? columns : undefined;
+}
+
+export interface ExtractedViewMetadata {
+  body: string;
+  columns?: string[];
+}
+
 /**
- * Normalize SQLite (`sqlite_master.sql`) and DuckDB full `CREATE VIEW ... AS <body>`
- * catalog DDL into consistent query body text at the introspector boundary, preserving
+ * Extract the query body and optional explicit column list from SQLite (`sqlite_master.sql`),
+ * DuckDB, and ClickHouse `CREATE VIEW ... [(cols)] AS <body>` catalog DDL, preserving
  * PostgreSQL and MySQL/MariaDB query bodies.
  */
-export function extractViewBody(rawDefinition: string, dbType: DBType): string {
+export function extractViewMetadata(rawDefinition: string, dbType: DBType): ExtractedViewMetadata {
   const raw = String(rawDefinition ?? "");
   if (dbType === DBType.POSTGRES || dbType === DBType.MYSQL || dbType === DBType.MARIADB) {
-    return raw;
+    return { body: raw };
   }
+
+  const allowBackslashEscape = dbType === DBType.CLICKHOUSE;
 
   let i = skipSqlTrivia(raw, 0);
   const readWord = (pos: number): { word: string; next: number } | null => {
@@ -105,7 +192,7 @@ export function extractViewBody(rawDefinition: string, dbType: DBType): string {
 
   const first = readWord(i);
   if (!first || first.word !== "CREATE") {
-    return raw.trim();
+    return { body: raw.trim() };
   }
   i = first.next;
 
@@ -131,15 +218,17 @@ export function extractViewBody(rawDefinition: string, dbType: DBType): string {
   }
 
   if (!seenView) {
-    return raw.trim();
+    return { body: raw.trim() };
   }
 
   let parenDepth = 0;
+  let colListStart: number | null = null;
+  let colListEnd: number | null = null;
   while (i < raw.length) {
     i = skipSqlTrivia(raw, i);
     if (i >= raw.length) break;
 
-    const quotedEnd = skipSqlQuotedToken(raw, i);
+    const quotedEnd = skipSqlQuotedToken(raw, i, allowBackslashEscape);
     if (quotedEnd !== null) {
       i = quotedEnd;
       continue;
@@ -147,12 +236,20 @@ export function extractViewBody(rawDefinition: string, dbType: DBType): string {
 
     const ch = raw[i];
     if (ch === "(") {
+      if (parenDepth === 0 && colListStart === null) {
+        colListStart = i + 1;
+      }
       parenDepth++;
       i++;
       continue;
     }
     if (ch === ")") {
-      if (parenDepth > 0) parenDepth--;
+      if (parenDepth > 0) {
+        parenDepth--;
+        if (parenDepth === 0 && colListStart !== null && colListEnd === null) {
+          colListEnd = i;
+        }
+      }
       i++;
       continue;
     }
@@ -163,7 +260,12 @@ export function extractViewBody(rawDefinition: string, dbType: DBType): string {
         const word = m[0].toUpperCase();
         i += m[0].length;
         if (parenDepth === 0 && word === "AS") {
-          return raw.slice(i).trim().replace(/;\s*$/, "").trim();
+          const body = raw.slice(i).trim().replace(/;\s*$/, "").trim();
+          const columns =
+            colListStart !== null && colListEnd !== null
+              ? parseViewColumnList(raw.slice(colListStart, colListEnd), allowBackslashEscape)
+              : undefined;
+          return columns ? { body, columns } : { body };
         }
         continue;
       }
@@ -172,7 +274,16 @@ export function extractViewBody(rawDefinition: string, dbType: DBType): string {
     i++;
   }
 
-  return raw.trim();
+  return { body: raw.trim() };
+}
+
+/**
+ * Normalize SQLite (`sqlite_master.sql`) and DuckDB full `CREATE VIEW ... AS <body>`
+ * catalog DDL into consistent query body text at the introspector boundary, preserving
+ * PostgreSQL and MySQL/MariaDB query bodies.
+ */
+export function extractViewBody(rawDefinition: string, dbType: DBType): string {
+  return extractViewMetadata(rawDefinition, dbType).body;
 }
 
 async function queryConnectorRows(
@@ -202,7 +313,7 @@ async function introspectSchemaViews(
   dbType: DBType,
   schemaName: string,
   tablesInSchema: Array<{ name: string; type?: string }>,
-): Promise<Array<{ name: string; definition: string }>> {
+): Promise<Array<{ name: string; definition: string; columns?: string[] }>> {
   const viewTables = tablesInSchema.filter((t) => String(t.type || "").toUpperCase() === "VIEW");
   if (typeof connector.streamQueryCancelable !== "function") {
     return viewTables.map((v) => ({ name: v.name, definition: "" }));
@@ -236,22 +347,26 @@ async function introspectSchemaViews(
   }
 
   const rows = await queryConnectorRows(connector, conn, sql);
-  const byName = new Map<string, string>();
+  const byName = new Map<string, ExtractedViewMetadata>();
   for (const row of rows) {
     const name = row.name ?? row.viewname ?? row.TABLE_NAME ?? row.view_name;
     if (!name) continue;
     const def = row.definition ?? row.VIEW_DEFINITION ?? row.sql ?? row.create_table_query ?? "";
-    byName.set(String(name), extractViewBody(String(def ?? ""), dbType));
+    byName.set(String(name), extractViewMetadata(String(def ?? ""), dbType));
   }
 
   // Ensure any view reported by listTables is included even if system catalog omitted its body
   for (const v of viewTables) {
     if (!byName.has(v.name)) {
-      byName.set(v.name, "");
+      byName.set(v.name, { body: "" });
     }
   }
 
-  return Array.from(byName.entries()).map(([name, definition]) => ({ name, definition }));
+  return Array.from(byName.entries()).map(([name, meta]) => ({
+    name,
+    definition: meta.body,
+    ...(meta.columns ? { columns: meta.columns } : {}),
+  }));
 }
 
 function mapRawColumn(col: any) {
@@ -332,6 +447,39 @@ export async function introspectLiveCanonicalAST(
       schemas.map(async (schema) => {
         const tablesInSchema = await connector.listTables(conn, schema.name);
         const batchData = await connector.getSchemaMetadataBatch(conn, schema.name);
+        if (dbType === DBType.CLICKHOUSE) {
+          if (batchData?.indexMetadataError) {
+            const err = batchData.indexMetadataError;
+            const msg = err instanceof Error ? err.message : String(err);
+            throw Object.assign(
+              new Error(`Incomplete ClickHouse index metadata for schema '${schema.name}': ${msg}`),
+              { cause: err },
+            );
+          }
+          const rawColErrors = batchData?.columnMetadataErrors;
+          const colErrorEntries: Array<[string, unknown]> =
+            rawColErrors instanceof Map
+              ? Array.from(rawColErrors.entries())
+              : Array.isArray(rawColErrors)
+                ? rawColErrors.map((e: any, idx: number) => [
+                    String(e?.table ?? e?.tableName ?? idx),
+                    e?.error ?? e,
+                  ])
+                : rawColErrors && typeof rawColErrors === "object"
+                  ? Object.entries(rawColErrors)
+                  : [];
+          if (colErrorEntries.length > 0) {
+            const tableList = colErrorEntries.map(([tbl]) => tbl).join(", ");
+            const firstErr = colErrorEntries[0][1];
+            const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+            throw Object.assign(
+              new Error(
+                `Incomplete ClickHouse column metadata for schema '${schema.name}' (tables: ${tableList}): ${firstMsg}`,
+              ),
+              { cause: firstErr },
+            );
+          }
+        }
         const views = await introspectSchemaViews(
           connector,
           conn,
@@ -351,7 +499,10 @@ export async function introspectLiveCanonicalAST(
               `Incomplete ClickHouse metadata for table '${schema.name}.${table.name}': missing column definitions`,
             );
           }
-          const primaryKeys = tableData?.primaryKeys ?? [];
+          const primaryKeys =
+            dbType === DBType.CLICKHOUSE && tableData?.reportedPrimaryKeys !== undefined
+              ? tableData.reportedPrimaryKeys
+              : (tableData?.primaryKeys ?? []);
           const primaryKeyColumns = primaryKeys
             .map((pk: any) =>
               typeof pk === "string"
@@ -382,9 +533,13 @@ export async function introspectLiveCanonicalAST(
       }),
     );
 
-    const rejected = settledSchemas.find(
+    const rejections = settledSchemas.filter(
       (result): result is PromiseRejectedResult => result.status === "rejected",
     );
+    const rejected =
+      (typeof dbService.isFatalConnectionError === "function"
+        ? rejections.find((result) => dbService.isFatalConnectionError(result.reason))
+        : undefined) ?? rejections[0];
     if (rejected) {
       throw rejected.reason;
     }

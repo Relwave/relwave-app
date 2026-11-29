@@ -1041,7 +1041,7 @@ describe("migrationGenerator", () => {
     expect(resSafe.upSql).toContain("CREATE TRIGGER trg_safe");
   });
 
-  test("Inline 13: SQLite applyMigration & rollbackMigration disable foreign_keys outside tx, check foreign_key_check, and rollback violations", async () => {
+  test("Inline 13 & V3 Inline 1: SQLite rebuild directive toggles foreign_keys, ordinary migrations keep ON DELETE CASCADE active, and state asserts apply + rollback", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "relwave-sqlite-fk-"));
     try {
       const dbPath = path.join(tmpDir, "test.db");
@@ -1052,14 +1052,50 @@ describe("migrationGenerator", () => {
         CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parents(id));
         INSERT INTO parents (id) VALUES (1);
         INSERT INTO children (id, parent_id) VALUES (10, 1);
+
+        CREATE TABLE cascade_parents (id INTEGER PRIMARY KEY);
+        CREATE TABLE cascade_children (
+          id INTEGER PRIMARY KEY,
+          parent_id INTEGER REFERENCES cascade_parents(id) ON DELETE CASCADE
+        );
+        INSERT INTO cascade_parents (id) VALUES (1);
+        INSERT INTO cascade_children (id, parent_id) VALUES (20, 1);
       `);
       db.close();
 
-      // A migration that creates a dangling FK violation should be rolled back by PRAGMA foreign_key_check
+      // Ordinary migration (without -- @relwave-sqlite-rebuild) keeps PRAGMA foreign_keys = ON,
+      // so ON DELETE CASCADE executes normally even if parent 1 is deleted and reinserted.
+      // Even a string literal containing the marker text must not disable foreign_keys.
+      const cascadeMigPath = path.join(tmpDir, "20261128120032_cascade_ordinary.sql");
+      fs.writeFileSync(
+        cascadeMigPath,
+        [
+          "-- 20261128120032_cascade_ordinary.sql",
+          "",
+          "-- +up",
+          "SELECT '-- @relwave-sqlite-rebuild';",
+          "DELETE FROM cascade_parents WHERE id = 1;",
+          "INSERT INTO cascade_parents (id) VALUES (1);",
+          "",
+          "-- +down",
+          "SELECT 1;",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      await expect(applyMigration({ path: dbPath }, cascadeMigPath)).resolves.toBe(true);
+      const afterCascadeDb = new Database(dbPath);
+      const cascadeChildCount = (
+        afterCascadeDb.prepare("SELECT COUNT(*) AS c FROM cascade_children").get() as { c: number }
+      ).c;
+      afterCascadeDb.close();
+      expect(cascadeChildCount).toBe(0);
+
+      // A rebuild migration that creates a dangling FK violation should be rolled back by PRAGMA foreign_key_check
       const badMigPath = path.join(tmpDir, "20261128120033_bad_fk.sql");
       fs.writeFileSync(
         badMigPath,
-        `-- 20261128120033_bad_fk.sql\n\n-- +up\nDELETE FROM parents WHERE id = 1;\n\n-- +down\nINSERT INTO parents (id) VALUES (1);\n`,
+        `-- 20261128120033_bad_fk.sql\n\n-- +up\n-- @relwave-sqlite-rebuild\nDELETE FROM parents WHERE id = 1;\n\n-- +down\nINSERT INTO parents (id) VALUES (1);\n`,
         "utf8",
       );
 
@@ -1067,15 +1103,15 @@ describe("migrationGenerator", () => {
         /foreign_key_check/i,
       );
 
-      // Verify transaction rolled back: parent row 1 is still intact and migration not recorded
+      // Verify transaction rolled back: parent row 1 is still intact and bad migration not recorded
       const verifyAfterFail = new Database(dbPath);
       const parentsCount = (
         verifyAfterFail.prepare("SELECT COUNT(*) AS c FROM parents").get() as { c: number }
       ).c;
       const migCount = (
-        verifyAfterFail.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as {
-          c: number;
-        }
+        verifyAfterFail
+          .prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '20261128120033'")
+          .get() as { c: number }
       ).c;
       verifyAfterFail.close();
       expect(parentsCount).toBe(1);
@@ -1089,12 +1125,14 @@ describe("migrationGenerator", () => {
           "-- 20261128120034_valid_rebuild.sql",
           "",
           "-- +up",
+          "-- @relwave-sqlite-rebuild",
           'CREATE TABLE "__relwave_new_parents" ("id" integer PRIMARY KEY, "label" text);',
           'INSERT INTO "__relwave_new_parents" ("id") SELECT "id" FROM "parents";',
           'DROP TABLE "parents";',
           'ALTER TABLE "__relwave_new_parents" RENAME TO "parents";',
           "",
           "-- +down",
+          "-- @relwave-sqlite-rebuild",
           'CREATE TABLE "__relwave_new_parents" ("id" integer PRIMARY KEY);',
           'INSERT INTO "__relwave_new_parents" ("id") SELECT "id" FROM "parents";',
           'DROP TABLE "parents";',
@@ -1105,9 +1143,40 @@ describe("migrationGenerator", () => {
       );
 
       await expect(applyMigration({ path: dbPath }, goodMigPath)).resolves.toBe(true);
+      const afterApplyDb = new Database(dbPath);
+      const colsAfterApply = afterApplyDb.prepare("PRAGMA table_info(parents)").all() as Array<{
+        name: string;
+      }>;
+      const migAfterApply = afterApplyDb
+        .prepare("SELECT version FROM schema_migrations WHERE version = '20261128120034'")
+        .get() as { version: string } | undefined;
+      const childAfterApply = afterApplyDb
+        .prepare("SELECT parent_id FROM children WHERE id = 10")
+        .get() as { parent_id: number } | undefined;
+      afterApplyDb.close();
+      expect(colsAfterApply.some((c) => c.name === "label")).toBe(true);
+      expect(migAfterApply?.version).toBe("20261128120034");
+      expect(childAfterApply?.parent_id).toBe(1);
+
       await expect(
         rollbackMigration({ path: dbPath }, "20261128120034", goodMigPath),
       ).resolves.toBe(true);
+      const afterRollbackDb = new Database(dbPath);
+      const colsAfterRollback = afterRollbackDb
+        .prepare("PRAGMA table_info(parents)")
+        .all() as Array<{
+        name: string;
+      }>;
+      const migAfterRollback = afterRollbackDb
+        .prepare("SELECT version FROM schema_migrations WHERE version = '20261128120034'")
+        .get() as { version: string } | undefined;
+      const childAfterRollback = afterRollbackDb
+        .prepare("SELECT parent_id FROM children WHERE id = 10")
+        .get() as { parent_id: number } | undefined;
+      afterRollbackDb.close();
+      expect(colsAfterRollback.some((c) => c.name === "label")).toBe(false);
+      expect(migAfterRollback).toBeUndefined();
+      expect(childAfterRollback?.parent_id).toBe(1);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1596,5 +1665,430 @@ describe("migrationGenerator", () => {
       version: "20261128120046",
     });
     expect(viewRes.upSql).toBe('CREATE VIEW "v_items" AS SELECT 1 AS x;');
+  });
+
+  test("V3 Inline 1, 9, 10, 11, 12, 17, 20: rebuild marker, view columns, single-quoted trigger idents, dropped table unsupported index, supporting unique index ordering, PK diff error, and partial index drop rollback", () => {
+    // V3 Inline 1: generated SQLite rebuild emits -- @relwave-sqlite-rebuild in both upSql and downSql
+    const sqSrc: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("items", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("qty", "integer"),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqTgt: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("items", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("qty", "real"),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqDiff = diffSchemas(sqSrc, sqTgt);
+    const sqRes = generateMigrationFromDiff(sqDiff, sqSrc, sqTgt, { version: "20261129000001" });
+    expect(sqRes.upSql).toContain("-- @relwave-sqlite-rebuild");
+    expect(sqRes.downSql).toContain("-- @relwave-sqlite-rebuild");
+
+    // V3 Inline 9: retain explicit view column lists in forward and rollback SQL
+    const viewSrc: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [],
+          enums: [],
+          views: [
+            { name: "v_old", definition: "CREATE VIEW v_old(display_id) AS SELECT id FROM items" },
+          ],
+        },
+      ],
+    };
+    const viewTgt: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [],
+          enums: [],
+          views: [
+            {
+              name: "v_new",
+              definition: "CREATE VIEW v_new(display_id, label) AS SELECT id, name FROM items;",
+            },
+            {
+              name: "v_cols_prop",
+              columns: ["a", "b"],
+              definition: "SELECT 1, 2",
+            } as any,
+          ],
+        },
+      ],
+    };
+    const viewDiff = diffSchemas(viewSrc, viewTgt);
+    const viewRes = generateMigrationFromDiff(viewDiff, viewSrc, viewTgt, {
+      version: "20261129000002",
+    });
+    expect(viewRes.upSql).toContain(
+      'CREATE VIEW "v_new" (display_id, label) AS SELECT id, name FROM items;',
+    );
+    expect(viewRes.upSql).toContain('CREATE VIEW "v_cols_prop" ("a", "b") AS SELECT 1, 2;');
+    expect(viewRes.downSql).toContain('CREATE VIEW "v_old" (display_id) AS SELECT id FROM items;');
+
+    // V3 Inline 10: single-quoted qualified identifiers in SQLite triggers (NEW.'qty$', OLD.'qty$', tbl.'qty$')
+    const dropQtyTarget: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [tbl("items", [col("id", "integer", { nullable: false, isPrimaryKey: true })])],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    for (const trigSql of [
+      "CREATE TRIGGER trg_new_sq AFTER INSERT ON items BEGIN SELECT NEW.'qty$'; END",
+      "CREATE TRIGGER trg_old_sq AFTER DELETE ON items BEGIN SELECT OLD.'qty$'; END",
+      "CREATE TRIGGER trg_tbl_sq AFTER INSERT ON items BEGIN SELECT items.'qty$'; END",
+    ]) {
+      const trigSrc: CanonicalSchemaAST = {
+        dialect: "sqlite",
+        schemas: [
+          {
+            name: "main",
+            tables: [
+              {
+                ...tbl("items", [
+                  col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                  col("qty$", "integer"),
+                ]),
+                triggers: [{ name: "trg_sq", sql: trigSql }],
+              } as CanonicalTable,
+            ],
+            enums: [],
+            views: [],
+          },
+        ],
+      };
+      const trigDiff = diffSchemas(trigSrc, dropQtyTarget, { detectRenames: false });
+      expect(() =>
+        generateMigrationFromDiff(trigDiff, trigSrc, dropQtyTarget, { version: "20261129000003" }),
+      ).toThrow(UnsupportedMigrationError);
+    }
+
+    // V3 Inline 11: TABLE_DROPPED with PostgreSQL ivfflat index emits manual rollback warning & succeeds forward DROP TABLE
+    const pgDropSrc: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl(
+              "embeddings",
+              [col("id", "integer", { isPrimaryKey: true }), col("vec", "vector")],
+              {
+                indexes: [
+                  { name: "idx_vec", columns: ["vec"], unique: false, indexType: "ivfflat" },
+                ],
+              },
+            ),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pgEmptyTgt: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [{ name: "public", tables: [], enums: [], views: [] }],
+    };
+    const pgDropDiff = diffSchemas(pgDropSrc, pgEmptyTgt);
+    const pgDropRes = generateMigrationFromDiff(pgDropDiff, pgDropSrc, pgEmptyTgt, {
+      version: "20261129000004",
+    });
+    expect(pgDropRes.upSql).toContain('DROP TABLE IF EXISTS "public"."embeddings";');
+    expect(pgDropRes.downSql).toContain("MANUAL ROLLBACK REQUIRED");
+    expect(pgDropRes.warnings.some((w) => w.includes("manual recreation"))).toBe(true);
+
+    // Forward INDEX_ADDED with ivfflat still throws UnsupportedMigrationError
+    const pgAddIdxDiff = diffSchemas(pgEmptyTgt, pgDropSrc);
+    expect(() =>
+      generateMigrationFromDiff(pgAddIdxDiff, pgEmptyTgt, pgDropSrc, {
+        version: "20261129000005",
+      }),
+    ).toThrow(UnsupportedMigrationError);
+
+    // V3 Inline 12: supporting non-partial unique INDEX_ADDED before referencing TABLE_ADDED FK (PostgreSQL & SQLite)
+    const pgFkSrc: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl("parent", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("code", "text", { nullable: false }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pgFkTgt: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            tbl(
+              "parent",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("code", "text", { nullable: false }),
+              ],
+              {
+                indexes: [{ name: "idx_parent_code", columns: ["code"], unique: true }],
+              },
+            ),
+            tbl(
+              "child",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("parent_code", "text", { nullable: false }),
+              ],
+              {
+                foreignKeys: [
+                  {
+                    name: "fk_child_parent_code",
+                    columns: ["parent_code"],
+                    referencedSchema: "public",
+                    referencedTable: "parent",
+                    referencedColumns: ["code"],
+                    onDelete: "NO ACTION",
+                    onUpdate: "NO ACTION",
+                  },
+                ],
+              },
+            ),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pgFkDiff = diffSchemas(pgFkSrc, pgFkTgt);
+    const pgFkRes = generateMigrationFromDiff(pgFkDiff, pgFkSrc, pgFkTgt, {
+      version: "20261129000006",
+    });
+    const upIdxPos = pgFkRes.upSql!.indexOf('CREATE UNIQUE INDEX "idx_parent_code"');
+    const upFkPos = pgFkRes.upSql!.indexOf('ADD CONSTRAINT "fk_child_parent_code"');
+    expect(upIdxPos).toBeGreaterThanOrEqual(0);
+    expect(upFkPos).toBeGreaterThan(upIdxPos);
+    const downDropFkPos = pgFkRes.downSql!.indexOf(
+      'DROP CONSTRAINT IF EXISTS "fk_child_parent_code"',
+    );
+    const downDropIdxPos = pgFkRes.downSql!.indexOf(
+      'DROP INDEX IF EXISTS "public"."idx_parent_code"',
+    );
+    expect(downDropFkPos).toBeGreaterThanOrEqual(0);
+    expect(downDropIdxPos).toBeGreaterThan(downDropFkPos);
+
+    // SQLite: supporting unique INDEX_ADDED on existing parent runs before CREATE TABLE child
+    const sqFkSrc: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl("parent", [
+              col("id", "integer", { nullable: false, isPrimaryKey: true }),
+              col("code", "text", { nullable: false }),
+            ]),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqFkTgt: CanonicalSchemaAST = {
+      dialect: "sqlite",
+      schemas: [
+        {
+          name: "main",
+          tables: [
+            tbl(
+              "parent",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("code", "text", { nullable: false }),
+              ],
+              {
+                indexes: [{ name: "idx_parent_code", columns: ["code"], unique: true }],
+              },
+            ),
+            tbl(
+              "child",
+              [
+                col("id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("parent_code", "text", { nullable: false }),
+              ],
+              {
+                foreignKeys: [
+                  {
+                    name: "fk_child_parent_code",
+                    columns: ["parent_code"],
+                    referencedSchema: "main",
+                    referencedTable: "parent",
+                    referencedColumns: ["code"],
+                    onDelete: "NO ACTION",
+                    onUpdate: "NO ACTION",
+                  },
+                ],
+              },
+            ),
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const sqFkDiff = diffSchemas(sqFkSrc, sqFkTgt);
+    const sqFkRes = generateMigrationFromDiff(sqFkDiff, sqFkSrc, sqFkTgt, {
+      version: "20261129000007",
+    });
+    const sqUpIdxPos = sqFkRes.upSql!.indexOf('CREATE UNIQUE INDEX "idx_parent_code"');
+    const sqUpTblPos = sqFkRes.upSql!.indexOf('CREATE TABLE "child"');
+    expect(sqUpIdxPos).toBeGreaterThanOrEqual(0);
+    expect(sqUpTblPos).toBeGreaterThan(sqUpIdxPos);
+    const sqDownDropTblPos = sqFkRes.downSql!.indexOf('DROP TABLE IF EXISTS "child";');
+    const sqDownDropIdxPos = sqFkRes.downSql!.indexOf('DROP INDEX IF EXISTS "idx_parent_code";');
+    expect(sqDownDropTblPos).toBeGreaterThanOrEqual(0);
+    expect(sqDownDropIdxPos).toBeGreaterThan(sqDownDropTblPos);
+
+    // V3 Inline 17: TABLE_MODIFIED with primaryKeyColumns or diffSchemas PK reorder throws UnsupportedMigrationError
+    const pkDiff = {
+      hasChanges: true,
+      sourceLabel: "src",
+      targetLabel: "tgt",
+      dialect: "postgresql" as const,
+      summary: { total: 1, safe: 0, warning: 1, destructive: 0 },
+      items: [
+        {
+          id: "TABLE_MODIFIED:public:memberships",
+          type: "TABLE_MODIFIED" as const,
+          severity: "warning" as const,
+          schema: "public",
+          tableOrCollection: "memberships",
+          before: { primaryKeyColumns: ["tenant_id", "user_id"] },
+          after: { primaryKeyColumns: ["user_id", "tenant_id"] },
+          details: "Primary key order changed",
+        },
+      ],
+    };
+    expect(() =>
+      generateMigrationFromDiff(pkDiff, pgEmptyTgt, pgEmptyTgt, { version: "20261129000008" }),
+    ).toThrow(UnsupportedMigrationError);
+
+    const pkReorderSrc: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              ...tbl("memberships", [
+                col("tenant_id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("user_id", "integer", { nullable: false, isPrimaryKey: true }),
+              ]),
+              primaryKeyColumns: ["tenant_id", "user_id"],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pkReorderTgt: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              ...tbl("memberships", [
+                col("tenant_id", "integer", { nullable: false, isPrimaryKey: true }),
+                col("user_id", "integer", { nullable: false, isPrimaryKey: true }),
+              ]),
+              primaryKeyColumns: ["user_id", "tenant_id"],
+            } as CanonicalTable,
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    };
+    const pkReorderDiff = diffSchemas(pkReorderSrc, pkReorderTgt);
+    expect(() =>
+      generateMigrationFromDiff(pkReorderDiff, pkReorderSrc, pkReorderTgt, {
+        version: "20261129000011",
+      }),
+    ).toThrow(UnsupportedMigrationError);
+
+    // V3 Inline 20 bridge: generateIndexMigration dropIndexes predicate and isPartial handling
+    const withPred = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261129000009",
+      dropIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "users",
+          indexName: "idx_active_email",
+          columns: ["email"],
+          unique: true,
+          isPartial: true,
+          predicate: "active = true",
+        },
+      ],
+    });
+    expect(withPred.downSql).toContain(
+      'CREATE UNIQUE INDEX "idx_active_email" ON "public"."users" ("email") WHERE active = true;',
+    );
+
+    const missingPred = generateIndexMigration({
+      dialect: "postgresql",
+      version: "20261129000010",
+      dropIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "users",
+          indexName: "idx_active_email",
+          columns: ["email"],
+          unique: true,
+          isPartial: true,
+        },
+      ],
+    });
+    expect(missingPred.downSql).toContain("MANUAL ROLLBACK REQUIRED");
+    expect(missingPred.warnings.some((w) => w.includes("partial predicate unavailable"))).toBe(
+      true,
+    );
   });
 });

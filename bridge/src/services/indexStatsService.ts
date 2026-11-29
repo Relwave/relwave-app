@@ -221,6 +221,9 @@ async function collectPostgresIndexHealth(
         i.indisunique AS is_unique,
         i.indisprimary AS is_primary,
         i.indisvalid AS is_valid,
+        pg_get_indexdef(i.indexrelid) AS sql_definition,
+        pg_get_expr(i.indpred, i.indrelid) AS predicate,
+        (i.indpred IS NOT NULL) AS is_partial,
         ARRAY(
           SELECT a.attname
           FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
@@ -243,6 +246,13 @@ async function collectPostgresIndexHealth(
       const isUnique = Boolean(r.is_unique);
       const isPrimary = Boolean(r.is_primary);
       const isValid = r.is_valid !== false;
+      const sqlDefinition =
+        typeof r.sql_definition === "string" && r.sql_definition.trim()
+          ? r.sql_definition
+          : undefined;
+      const predicate =
+        r.predicate !== null && r.predicate !== undefined ? String(r.predicate) : null;
+      const isPartial = r.is_partial !== undefined ? Boolean(r.is_partial) : predicate !== null;
       const columns = Array.isArray(r.columns) ? r.columns.map(String) : [];
       const status = scans === 0 && !isPrimary && !isUnique ? "unused" : "healthy";
 
@@ -253,11 +263,14 @@ async function collectPostgresIndexHealth(
         columns,
         isUnique,
         isPrimary,
+        ...(sqlDefinition !== undefined ? { sqlDefinition } : {}),
+        predicate,
+        isPartial,
         scans,
         sizeBytes,
         status,
       };
-      if (!isValid) {
+      if (!isValid || isPartial) {
         metaByEntry.set(entry, { canReplace: false });
       }
       return entry;
@@ -409,15 +422,28 @@ async function collectSqliteIndexHealth(
       }>;
 
       for (const idx of idxList) {
-        const cols = (
-          db.pragma(`index_info(${quoteSqliteIdent(idx.name)})`) as Array<{
+        const keyRows = (
+          db.pragma(`index_xinfo(${quoteSqliteIdent(idx.name)})`) as Array<{
             seqno: number;
+            cid: number;
             name: string | null;
+            coll?: string;
+            key?: number;
           }>
         )
-          .sort((a, b) => a.seqno - b.seqno)
-          .map((c) => c.name)
-          .filter((c): c is string => Boolean(c));
+          .filter((c) => c.key === undefined || c.key === 1)
+          .sort((a, b) => a.seqno - b.seqno);
+
+        const hasExpressionKey = keyRows.some((c) => c.cid < 0 || !c.name);
+        const cols = keyRows
+          .filter((c): c is typeof c & { name: string } => c.cid >= 0 && Boolean(c.name))
+          .map((c) => c.name);
+        const comparisonKeys = hasExpressionKey
+          ? []
+          : keyRows
+              .filter((c): c is typeof c & { name: string } => c.cid >= 0 && Boolean(c.name))
+              .map((c) => `${c.name}:${(c.coll || "BINARY").toUpperCase()}`);
+        const isPartial = idx.partial === 1;
 
         const entry: IndexHealthEntry = {
           schema: "main",
@@ -426,13 +452,15 @@ async function collectSqliteIndexHealth(
           columns: cols,
           isUnique: idx.unique === 1,
           isPrimary: idx.origin === "pk",
+          isPartial,
           scans: null,
           sizeBytes: null,
           status: "healthy",
         };
-        if (idx.partial === 1) {
-          metaByEntry.set(entry, { canReplace: false });
-        }
+        metaByEntry.set(entry, {
+          comparisonKeys,
+          ...(isPartial || hasExpressionKey ? { canReplace: false } : {}),
+        });
         entries.push(entry);
       }
     }

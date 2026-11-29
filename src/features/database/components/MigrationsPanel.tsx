@@ -54,7 +54,7 @@ export default function MigrationsPanel({
     handleDelete,
     handleViewSQL,
     setShowSQLDialog,
-  } = useMigrationsPanel({ migrations, baselined, dbId });
+  } = useMigrationsPanel({ migrations, baselined, dbId, projectId: effectiveProjectId });
 
   if (isRefreshing) {
     return <MigrationsPanelLoadingState />;

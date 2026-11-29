@@ -10,6 +10,7 @@ import {
 } from "../src/services/schemaSnapshotNormalizer";
 import {
   extractViewBody,
+  extractViewMetadata,
   introspectLiveCanonicalAST,
 } from "../src/services/liveSchemaIntrospector";
 import * as connectorRegistry from "../src/services/connectorRegistry";
@@ -487,11 +488,15 @@ describe("schemaSnapshotNormalizer", () => {
         if (schema === "s_fail") {
           throw new Error("boom in s_fail");
         }
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        secondFinished = true;
         return [];
       },
-      getSchemaMetadataBatch: async () => ({ tables: new Map() }),
+      getSchemaMetadataBatch: async (_conn: unknown, schema: string) => {
+        if (schema === "s_slow") {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          secondFinished = true;
+        }
+        return { tables: new Map() };
+      },
     };
 
     const getConnSpy = jest
@@ -558,6 +563,191 @@ describe("schemaSnapshotNormalizer", () => {
     try {
       await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-ch")).rejects.toThrow(
         /Incomplete ClickHouse metadata/,
+      );
+    } finally {
+      getConnSpy.mockRestore();
+    }
+  });
+
+  test("preserves newline terminators after SQL line comments in normalizeExpression", () => {
+    expect(normalizeExpression("SELECT  1  -- note\n  UNION ALL  SELECT  2")).toBe(
+      "SELECT 1 -- note\nUNION ALL SELECT 2",
+    );
+    expect(normalizeExpression("SELECT 1 -- note\r\n  UNION ALL SELECT 2")).toBe(
+      "SELECT 1 -- note\nUNION ALL SELECT 2",
+    );
+    expect(normalizeExpression("( SELECT 1 -- note\n  )")).toBe("(SELECT 1 -- note\n)");
+    expect(normalizeExpression('SELECT 1 -- "age"\nUNION ALL SELECT "age" FROM t')).toBe(
+      'SELECT 1 -- "age"\nUNION ALL SELECT "age" FROM t',
+    );
+    expect(
+      normalizeExpressionForComparison(
+        'SELECT 1 -- "age"\nUNION ALL SELECT "age" FROM t',
+        "postgresql",
+      ),
+    ).toBe('SELECT 1 -- "age"\nUNION ALL SELECT age FROM t');
+  });
+
+  test("keeps quoted non-unquotable dialect keywords distinct while equating ordinary identifiers", () => {
+    for (const kw of [
+      "localtimestamp",
+      "localtime",
+      "current_timestamp",
+      "current_date",
+      "current_time",
+      "current_user",
+      "session_user",
+      "user",
+      "current_catalog",
+      "current_role",
+      "current_schema",
+      "system_user",
+    ]) {
+      expect(normalizeExpressionForComparison(`SELECT "${kw}" FROM t`, "postgresql")).toBe(
+        `SELECT "${kw}" FROM t`,
+      );
+      expect(normalizeExpressionForComparison(`SELECT ${kw} FROM t`, "postgresql")).toBe(
+        `SELECT ${kw} FROM t`,
+      );
+    }
+    expect(normalizeExpressionForComparison('SELECT "age" FROM t', "postgresql")).toBe(
+      "SELECT age FROM t",
+    );
+    expect(normalizeExpressionForComparison('SELECT "pragma" FROM t', "sqlite")).toBe(
+      'SELECT "pragma" FROM t',
+    );
+    expect(normalizeExpressionForComparison("SELECT `utc_timestamp` FROM t", "mysql")).toBe(
+      "SELECT `utc_timestamp` FROM t",
+    );
+  });
+
+  test("extractViewMetadata captures explicit view columns and handles SQLite backslash view names", () => {
+    expect(extractViewMetadata('CREATE VIEW "v\\"' + " AS SELECT 1", DBType.SQLITE)).toEqual({
+      body: "SELECT 1",
+    });
+    expect(extractViewBody('CREATE VIEW "v\\"' + " AS SELECT 1", DBType.SQLITE)).toBe("SELECT 1");
+    expect(
+      extractViewMetadata('CREATE VIEW "v""q" ("x", "y""z") AS SELECT 1, 2;', DBType.SQLITE),
+    ).toEqual({
+      body: "SELECT 1, 2",
+      columns: ["x", 'y"z'],
+    });
+    expect(extractViewMetadata("CREATE VIEW v(x) AS SELECT 1", DBType.SQLITE)).toEqual({
+      body: "SELECT 1",
+      columns: ["x"],
+    });
+    expect(extractViewMetadata("CREATE VIEW v AS SELECT 1", DBType.DUCKDB)).toEqual({
+      body: "SELECT 1",
+    });
+
+    const ast = normalizeLiveSqlSchemas(
+      {
+        schemas: [
+          {
+            name: "main",
+            tables: [],
+            views: [
+              { name: "v_cols", definition: "SELECT 1, 2", columns: ["a", "b"] },
+              { name: "v_plain", definition: "SELECT 1" },
+            ],
+          },
+        ],
+      },
+      "sqlite",
+    );
+    expect(ast.schemas[0].views).toEqual([
+      { name: "v_cols", definition: "SELECT 1, 2", columns: ["a", "b"] },
+      { name: "v_plain", definition: "SELECT 1" },
+    ]);
+  });
+
+  test("ClickHouse uses reportedPrimaryKeys instead of fallback and rejects batch metadata errors", async () => {
+    const fakeConnector = {
+      listSchemas: async () => [{ name: "analytics" }],
+      listTables: async () => [{ name: "events", type: "BASE TABLE" }],
+      getSchemaMetadataBatch: async () => ({
+        tables: new Map([
+          [
+            "events",
+            {
+              columns: [{ name: "id", type: "UInt64", not_nullable: true, is_primary_key: false }],
+              primaryKeys: [{ column_name: "id" }],
+              reportedPrimaryKeys: [],
+              foreignKeys: [],
+              indexes: [],
+              uniqueConstraints: [],
+              checkConstraints: [],
+            },
+          ],
+        ]),
+      }),
+    };
+
+    const getConnSpy = jest
+      .spyOn(connectorRegistry, "getConnector")
+      .mockReturnValue(fakeConnector as any);
+
+    const mockDbService = {
+      withConnection: async (
+        _id: string,
+        fn: (conn: any, db: any, dbType: DBType) => Promise<any>,
+      ) => fn({}, {}, DBType.CLICKHOUSE),
+    } as any;
+
+    try {
+      const ast = await introspectLiveCanonicalAST(mockDbService, {} as any, "db-ch");
+      expect(ast.schemas[0].tables[0].primaryKeyColumns).toBeUndefined();
+
+      fakeConnector.getSchemaMetadataBatch = async () =>
+        ({
+          tables: new Map(),
+          indexMetadataError: new Error("system.data_skipping_indices failed"),
+        }) as any;
+      await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-ch")).rejects.toThrow(
+        /Incomplete ClickHouse index metadata/,
+      );
+
+      fakeConnector.getSchemaMetadataBatch = async () =>
+        ({
+          tables: new Map(),
+          columnMetadataErrors: new Map([["events", new Error("DESCRIBE failed")]]),
+        }) as any;
+      await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-ch")).rejects.toThrow(
+        /Incomplete ClickHouse column metadata/,
+      );
+    } finally {
+      getConnSpy.mockRestore();
+    }
+  });
+
+  test("prefers throwing fatal connection rejection over earlier non-fatal schema rejection", async () => {
+    const nonFatal = new Error("permission denied on schema s1");
+    const fatal = new Error("ECONNRESET");
+
+    const fakeConnector = {
+      listSchemas: async () => [{ name: "s1" }, { name: "s2" }],
+      listTables: async (_conn: unknown, schema: string) => {
+        if (schema === "s1") throw nonFatal;
+        throw fatal;
+      },
+      getSchemaMetadataBatch: async () => ({ tables: new Map() }),
+    };
+
+    const getConnSpy = jest
+      .spyOn(connectorRegistry, "getConnector")
+      .mockReturnValue(fakeConnector as any);
+
+    const mockDbService = {
+      isFatalConnectionError: (err: unknown) => err === fatal,
+      withConnection: async (
+        _id: string,
+        fn: (conn: any, db: any, dbType: DBType) => Promise<any>,
+      ) => fn({}, {}, DBType.POSTGRES),
+    } as any;
+
+    try {
+      await expect(introspectLiveCanonicalAST(mockDbService, {} as any, "db-pg")).rejects.toBe(
+        fatal,
       );
     } finally {
       getConnSpy.mockRestore();

@@ -1281,15 +1281,97 @@ export async function connectToDatabase(
 }
 
 /**
- * Executes a SQLite migration or rollback inside a transaction with foreign-key
- * enforcement disabled prior to opening the transaction, validates referential
- * integrity via `PRAGMA foreign_key_check` before commit, and restores the prior
- * `foreign_keys` pragma state afterwards.
+ * Detects an explicit `-- @relwave-sqlite-rebuild` line-comment directive at the start
+ * of a line outside string literals, quoted identifiers, and block comments.
+ */
+export function hasSqliteRebuildDirective(sql: string): boolean {
+  let i = 0;
+  let atLineStart = true;
+
+  while (i < sql.length) {
+    const ch = sql[i];
+
+    if (ch === "\n") {
+      atLineStart = true;
+      i++;
+      continue;
+    }
+    if (ch === "\r" || ch === " " || ch === "\t") {
+      i++;
+      continue;
+    }
+
+    // Line comment
+    if (ch === "-" && sql[i + 1] === "-") {
+      const lineEnd = sql.indexOf("\n", i + 2);
+      const commentLine = lineEnd === -1 ? sql.slice(i) : sql.slice(i, lineEnd);
+      if (atLineStart && /^--\s*@relwave-sqlite-rebuild(?:\s|$)/.test(commentLine)) {
+        return true;
+      }
+      if (lineEnd === -1) break;
+      i = lineEnd + 1;
+      atLineStart = true;
+      continue;
+    }
+
+    // Block comment
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 2;
+      atLineStart = false;
+      continue;
+    }
+
+    // Single-quoted string literal, double-quoted or backtick-quoted identifier
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < sql.length) {
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      atLineStart = false;
+      continue;
+    }
+
+    // Bracketed identifier [...]
+    if (ch === "[") {
+      const end = sql.indexOf("]", i + 1);
+      if (end === -1) break;
+      i = end + 1;
+      atLineStart = false;
+      continue;
+    }
+
+    atLineStart = false;
+    i++;
+  }
+
+  return false;
+}
+
+/**
+ * Executes a SQLite migration or rollback inside a transaction. Foreign-key
+ * enforcement remains active for ordinary migrations and is disabled only when
+ * the executed SQL contains the explicit `-- @relwave-sqlite-rebuild` directive,
+ * validating referential integrity via `PRAGMA foreign_key_check` before commit
+ * and restoring the prior `foreign_keys` pragma state afterwards.
  */
 async function executeMigrationInTransaction(
   cfg: SQLiteConfig,
   migrationFilePath: string,
   operationLabel: "applying" | "rolling back",
+  getStepSql: (
+    migration: Awaited<ReturnType<typeof import("../utils/migrationFileReader").readMigrationFile>>,
+  ) => string,
   runStep: (
     db: Database.Database,
     migration: Awaited<ReturnType<typeof import("../utils/migrationFileReader").readMigrationFile>>,
@@ -1301,10 +1383,13 @@ async function executeMigrationInTransaction(
   try {
     const { readMigrationFile } = await import("../utils/migrationFileReader");
     const migration = readMigrationFile(migrationFilePath);
+    const stepSql = getStepSql(migration);
 
-    prevForeignKeys = Number(db.pragma("foreign_keys", { simple: true }) ?? 0);
-    db.pragma("foreign_keys = OFF");
-    foreignKeysModified = true;
+    if (hasSqliteRebuildDirective(stepSql)) {
+      prevForeignKeys = Number(db.pragma("foreign_keys", { simple: true }) ?? 0);
+      db.pragma("foreign_keys = OFF");
+      foreignKeysModified = true;
+    }
 
     const transaction = db.transaction(() => {
       runStep(db, migration);
@@ -1339,10 +1424,20 @@ export async function applyMigration(
   cfg: SQLiteConfig,
   migrationFilePath: string,
 ): Promise<boolean> {
-  return executeMigrationInTransaction(cfg, migrationFilePath, "applying", (db, migration) => {
-    db.exec(migration.upSQL);
-    db.prepare(SQLITE_INSERT_MIGRATION).run(migration.version, migration.name, migration.checksum);
-  });
+  return executeMigrationInTransaction(
+    cfg,
+    migrationFilePath,
+    "applying",
+    (migration) => migration.upSQL,
+    (db, migration) => {
+      db.exec(migration.upSQL);
+      db.prepare(SQLITE_INSERT_MIGRATION).run(
+        migration.version,
+        migration.name,
+        migration.checksum,
+      );
+    },
+  );
 }
 
 /** Rollback an applied migration */
@@ -1351,10 +1446,16 @@ export async function rollbackMigration(
   version: string,
   migrationFilePath: string,
 ): Promise<boolean> {
-  return executeMigrationInTransaction(cfg, migrationFilePath, "rolling back", (db, migration) => {
-    db.exec(migration.downSQL);
-    db.prepare(SQLITE_DELETE_MIGRATION).run(version);
-  });
+  return executeMigrationInTransaction(
+    cfg,
+    migrationFilePath,
+    "rolling back",
+    (migration) => migration.downSQL,
+    (db, migration) => {
+      db.exec(migration.downSQL);
+      db.prepare(SQLITE_DELETE_MIGRATION).run(version);
+    },
+  );
 }
 
 /** Insert a row into a table */

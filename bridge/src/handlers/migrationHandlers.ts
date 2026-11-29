@@ -40,11 +40,15 @@ function incrementMigrationVersion(version: string): string {
   return `${version}_1`;
 }
 
+type SchemaDiffResultWithCoverage = SchemaDiffResult & {
+  coverageWarnings?: string[];
+};
+
 function filterIncompleteViewDiffs(
   diff: SchemaDiffResult,
   rawSourceSchemas?: Array<{ name?: string; views?: unknown }>,
   rawTargetSchemas?: Array<{ name?: string; views?: unknown }>,
-): SchemaDiffResult {
+): SchemaDiffResultWithCoverage {
   const sourceMissingViews = new Set<string>();
   for (const s of rawSourceSchemas || []) {
     if (s && typeof s.name === "string" && !Array.isArray(s.views)) {
@@ -61,6 +65,18 @@ function filterIncompleteViewDiffs(
     return diff;
   }
 
+  const coverageWarnings: string[] = [];
+  if (sourceMissingViews.size > 0) {
+    coverageWarnings.push(
+      `Source schema snapshot omitted view definitions for schema(s): ${[...sourceMissingViews].sort().join(", ")}; unverified view additions could not be compared.`,
+    );
+  }
+  if (targetMissingViews.size > 0) {
+    coverageWarnings.push(
+      `Target schema snapshot omitted view definitions for schema(s): ${[...targetMissingViews].sort().join(", ")}; unverified view drops could not be compared.`,
+    );
+  }
+
   const items = diff.items.filter((item) => {
     const schemaName = item.schema || "";
     if (item.type === "VIEW_ADDED" && sourceMissingViews.has(schemaName)) {
@@ -73,7 +89,10 @@ function filterIncompleteViewDiffs(
   });
 
   if (items.length === diff.items.length) {
-    return diff;
+    return {
+      ...diff,
+      coverageWarnings,
+    };
   }
 
   const summary = { total: items.length, safe: 0, warning: 0, destructive: 0 };
@@ -85,6 +104,7 @@ function filterIncompleteViewDiffs(
     hasChanges: items.length > 0,
     summary,
     items,
+    coverageWarnings,
   };
 }
 
@@ -127,6 +147,16 @@ export class MigrationHandlers {
     return path.join(CONFIG_FOLDER, "projects", dbId);
   }
 
+  private async resolveSqlMigrationsDir(dbId?: string, projectId?: string): Promise<string> {
+    if (projectId) {
+      return projectStoreInstance.resolveProjectMigrationsDir(projectId);
+    }
+    if (dbId) {
+      return projectStoreInstance.resolveMigrationsDir(dbId);
+    }
+    throw new RpcInputError("BAD_REQUEST", "Missing dbId or projectId");
+  }
+
   private async refreshProjectSchemaSnapshot(
     projectId: string,
     dbId: string,
@@ -144,12 +174,23 @@ export class MigrationHandlers {
         const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
         liveSchemas = dbSchema?.schemas || [];
       }
-      schemaHash = crypto.createHash("sha256").update(JSON.stringify(liveSchemas)).digest("hex");
-      await projectStoreInstance.saveSchema(projectId, liveSchemas, schemaHash, dbType);
-      this.rpc?.sendNotification?.("project.schema_changed", {
-        projectId,
-        newHash: schemaHash,
-      });
+      const computedHash = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(liveSchemas))
+        .digest("hex");
+      await projectStoreInstance.saveSchema(projectId, liveSchemas, computedHash, dbType);
+      schemaHash = computedHash;
+      try {
+        this.rpc?.sendNotification?.("project.schema_changed", {
+          projectId,
+          newHash: schemaHash,
+        });
+      } catch (notifyErr) {
+        this.logger?.warn(
+          { err: notifyErr },
+          `Failed to send project.schema_changed notification after ${contextLabel}`,
+        );
+      }
     } catch (schemaErr) {
       this.logger?.warn(
         { err: schemaErr },
@@ -199,7 +240,18 @@ export class MigrationHandlers {
 
   async handleListMigrations(params: any, id: number | string) {
     try {
-      const { dbId, projectRoot: customRoot } = params || {};
+      const { projectId, projectRoot: customRoot } = params || {};
+      let { dbId } = params || {};
+      if (!dbId && projectId) {
+        const project = await projectStoreInstance.getProject(projectId);
+        if (!project?.databaseId) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Project has no linked database",
+          });
+        }
+        dbId = project.databaseId;
+      }
       if (!dbId) {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
@@ -216,7 +268,7 @@ export class MigrationHandlers {
       }
 
       // SQL fallback
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
       const { loadLocalMigrations } = await import("../utils/baselineMigration");
       const localMigrations = await loadLocalMigrations(migrationsDir);
       const connector = getConnector(dbType) as any;
@@ -286,7 +338,7 @@ export class MigrationHandlers {
 
   async handleGenerateCreateMigration(params: any, id: number | string) {
     try {
-      const { dbId, schemaName, tableName, columns, foreignKeys = [] } = params || {};
+      const { dbId, projectId, schemaName, tableName, columns, foreignKeys = [] } = params || {};
 
       if (!dbId || !schemaName || !tableName || !columns) {
         return this.rpc.sendError(id, {
@@ -302,7 +354,7 @@ export class MigrationHandlers {
           message: "Migrations are not supported for MongoDB databases",
         });
       }
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Generate migration file
       const { generateCreateTableMigration, writeMigrationFile } =
@@ -333,7 +385,7 @@ export class MigrationHandlers {
 
   async handleGenerateAlterMigration(params: any, id: number | string) {
     try {
-      const { dbId, schemaName, tableName, operations } = params || {};
+      const { dbId, projectId, schemaName, tableName, operations } = params || {};
 
       if (!dbId || !schemaName || !tableName || !operations) {
         return this.rpc.sendError(id, {
@@ -349,7 +401,7 @@ export class MigrationHandlers {
           message: "Migrations are not supported for MongoDB databases",
         });
       }
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Generate migration file
       const { generateAlterTableMigration, writeMigrationFile } =
@@ -381,6 +433,7 @@ export class MigrationHandlers {
     try {
       const {
         dbId,
+        projectId,
         schemaName,
         tableName,
         mode = "RESTRICT",
@@ -402,7 +455,7 @@ export class MigrationHandlers {
           message: "Migrations are not supported for MongoDB databases",
         });
       }
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       let columns = passedColumns;
       let foreignKeys = passedForeignKeys;
@@ -440,7 +493,9 @@ export class MigrationHandlers {
       // 2. If table was already dropped or live inspection failed, fall back to project schema snapshot
       if (!columns || columns.length === 0) {
         try {
-          const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
+          const project = projectId
+            ? await projectStoreInstance.getProject(projectId)
+            : await projectStoreInstance.getProjectByDatabaseId(dbId);
           if (project) {
             const schemaFile = await projectStoreInstance.getSchema(project.id);
             const schemaGroup = schemaFile?.schemas?.find((s: any) => s.name === schemaName);
@@ -493,7 +548,19 @@ export class MigrationHandlers {
 
   async handleApplyMigration(params: any, id: number | string) {
     try {
-      const { dbId, version, dryRun, projectRoot: customRoot, ownerId } = params || {};
+      const { projectId, version, dryRun, projectRoot: customRoot, ownerId } = params || {};
+      let { dbId } = params || {};
+
+      if (!dbId && projectId) {
+        const project = await projectStoreInstance.getProject(projectId);
+        if (!project?.databaseId) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Project has no linked database",
+          });
+        }
+        dbId = project.databaseId;
+      }
 
       if (!dbId) {
         return this.rpc.sendError(id, {
@@ -535,7 +602,7 @@ export class MigrationHandlers {
       }
 
       const { conn, dbType } = dbConn;
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Find migration file
       const { listMigrationFiles } = await import("../utils/migrationFileReader");
@@ -560,7 +627,9 @@ export class MigrationHandlers {
         const { gitServiceInstance } = await import("../services/gitService");
         const { writeMigrationLock } = await import("../services/migrationLock");
 
-        const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
+        const project = projectId
+          ? await projectStoreInstance.getProject(projectId)
+          : await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
           // Refresh schema from DB so project schema.json stays up-to-date with newly created tables/columns/views
           let schemaHash = await this.refreshProjectSchemaSnapshot(
@@ -629,7 +698,7 @@ export class MigrationHandlers {
         });
 
       const { conn, dbType } = await this.dbService.getDatabaseConnection(dbId);
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       const { loadLocalMigrations } = await import("../utils/baselineMigration");
       const localMigrations = await loadLocalMigrations(migrationsDir);
@@ -656,7 +725,9 @@ export class MigrationHandlers {
       try {
         const { projectStoreInstance } = await import("../services/projectStore");
         const { writeMigrationLock } = await import("../services/migrationLock");
-        const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
+        const project = projectId
+          ? await projectStoreInstance.getProject(projectId)
+          : await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
           let schemaHash = await this.refreshProjectSchemaSnapshot(
             project.id,
@@ -722,7 +793,9 @@ export class MigrationHandlers {
 
       const { conn, dbType } = await this.dbService.getDatabaseConnection(dbId);
 
-      const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
+      const project = projectId
+        ? await projectStoreInstance.getProject(projectId)
+        : await projectStoreInstance.getProjectByDatabaseId(dbId);
       if (!project) throw new Error("Project not found for database");
       const snapshot = await projectStoreInstance.getSchema(project.id);
       if (!snapshot) throw new Error("Schema snapshot not found");
@@ -736,7 +809,7 @@ export class MigrationHandlers {
       // A full implementation would drop tables here.
       // For now, we write the SQL and apply it.
 
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
       const versionStr = Date.now().toString();
       const baselinePath = path.join(migrationsDir, `${versionStr}_apply_snapshot.sql`);
       fs.writeFileSync(baselinePath, baselineSQL, "utf8");
@@ -767,7 +840,19 @@ export class MigrationHandlers {
 
   async handleRollbackMigration(params: any, id: number | string) {
     try {
-      const { dbId, version, force, projectRoot: customRoot, ownerId } = params || {};
+      const { projectId, version, force, projectRoot: customRoot, ownerId } = params || {};
+      let { dbId } = params || {};
+
+      if (!dbId && projectId) {
+        const project = await projectStoreInstance.getProject(projectId);
+        if (!project?.databaseId) {
+          return this.rpc.sendError(id, {
+            code: "BAD_REQUEST",
+            message: "Project has no linked database",
+          });
+        }
+        dbId = project.databaseId;
+      }
 
       if (!dbId || !version) {
         return this.rpc.sendError(id, {
@@ -802,7 +887,7 @@ export class MigrationHandlers {
       }
 
       const { conn, dbType } = dbConn;
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Find migration file
       const { listMigrationFiles } = await import("../utils/migrationFileReader");
@@ -827,7 +912,9 @@ export class MigrationHandlers {
         const { gitServiceInstance } = await import("../services/gitService");
         const { writeMigrationLock } = await import("../services/migrationLock");
 
-        const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
+        const project = projectId
+          ? await projectStoreInstance.getProject(projectId)
+          : await projectStoreInstance.getProjectByDatabaseId(dbId);
         if (project) {
           let schemaHash = await this.refreshProjectSchemaSnapshot(
             project.id,
@@ -874,16 +961,16 @@ export class MigrationHandlers {
 
   async handleDeleteMigration(params: any, id: number | string) {
     try {
-      const { dbId, version } = params || {};
+      const { dbId, projectId, version } = params || {};
 
-      if (!dbId || !version) {
+      if ((!dbId && !projectId) || !version) {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
-          message: "Missing dbId or version",
+          message: "Missing dbId/projectId or version",
         });
       }
 
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Find and delete migration file
       const { listMigrationFiles } = await import("../utils/migrationFileReader");
@@ -909,16 +996,16 @@ export class MigrationHandlers {
 
   async handleGetMigrationSQL(params: any, id: number | string) {
     try {
-      const { dbId, version } = params || {};
+      const { dbId, projectId, version } = params || {};
 
-      if (!dbId || !version) {
+      if ((!dbId && !projectId) || !version) {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
-          message: "Missing dbId or version",
+          message: "Missing dbId/projectId or version",
         });
       }
 
-      const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
+      const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
 
       // Find and read migration file
       const { listMigrationFiles, readMigrationFile } =
@@ -1004,10 +1091,10 @@ export class MigrationHandlers {
       let sourceAST: CanonicalSchemaAST;
       if (isStaleDialect) {
         try {
-          await projectStoreInstance.saveSchema(
+          await projectStoreInstance.repairSchemaDialect(
             projectId,
-            savedSchema.schemas,
             savedSchema.schemaHash,
+            savedSchema.cachedAt,
             targetAST.dialect,
           );
         } catch {
@@ -1144,6 +1231,7 @@ export class MigrationHandlers {
         concurrentIndexes,
       });
 
+      const coverageWarnings = diff.coverageWarnings ?? [];
       if (!save) {
         return this.rpc.sendResponse(id, {
           ok: true,
@@ -1155,7 +1243,7 @@ export class MigrationHandlers {
             upSql: generated.upSql,
             downSql: generated.downSql,
             manifest: generated.manifest,
-            warnings: generated.warnings,
+            warnings: [...coverageWarnings, ...generated.warnings],
             hasDestructive: generated.hasDestructive,
             diff,
           },
@@ -1187,7 +1275,7 @@ export class MigrationHandlers {
       const migrationsDir =
         diff.dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : await projectStoreInstance.resolveProjectMigrationsDir(projectId);
+          : await this.resolveSqlMigrationsDir(undefined, projectId);
 
       const { filepath, generated: saved } = this.writeMigrationFileExclusive(
         migrationsDir,
@@ -1212,7 +1300,7 @@ export class MigrationHandlers {
           upSql: saved.upSql,
           downSql: saved.downSql,
           manifest: saved.manifest,
-          warnings: saved.warnings,
+          warnings: [...coverageWarnings, ...saved.warnings],
           hasDestructive: saved.hasDestructive,
           diff,
         },
@@ -1307,7 +1395,7 @@ export class MigrationHandlers {
       const migrationsDir =
         dialect === "mongodb"
           ? resolveMongoMigrationsDir(await projectStoreInstance.resolveProjectDir(projectId))
-          : await projectStoreInstance.resolveProjectMigrationsDir(projectId);
+          : await this.resolveSqlMigrationsDir(undefined, projectId);
 
       const { filepath, generated: saved } = this.writeMigrationFileExclusive(
         migrationsDir,
