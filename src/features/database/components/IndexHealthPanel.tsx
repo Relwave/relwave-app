@@ -1,4 +1,4 @@
-import { useMemo, useState, useCallback, useRef } from "react";
+import { useMemo, useState, useCallback, useRef, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -214,6 +214,7 @@ export function IndexHealthPanel({
   const [confirmDestructive, setConfirmDestructive] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const dropPreviewRequestIdRef = useRef(0);
+  const [previewProjectId, setPreviewProjectId] = useState<string | null>(null);
 
   const handleSort = (key: IndexSortKey) => {
     if (sortKey === key) {
@@ -300,6 +301,7 @@ export function IndexHealthPanel({
     setPreviewedEntries([]);
     setDropError(null);
     setConfirmDestructive(false);
+    setPreviewProjectId(null);
   }, []);
 
   const handleOpenDropScaffold = useCallback(async () => {
@@ -312,6 +314,7 @@ export function IndexHealthPanel({
     }
     const requestId = ++dropPreviewRequestIdRef.current;
     const snapshot = [...selectedEntries];
+    setPreviewProjectId(effectiveProjectId);
     setPreviewedEntries(snapshot);
     setDropPreview(null);
     setDropDialogOpen(true);
@@ -338,9 +341,17 @@ export function IndexHealthPanel({
     }
   }, [effectiveProjectId, selectedEntries]);
 
+  useEffect(() => {
+    if (dropPreview && previewProjectId && previewProjectId !== effectiveProjectId) {
+      closeDropDialog();
+    }
+  }, [effectiveProjectId, previewProjectId, dropPreview, closeDropDialog]);
+
   const handleConfirmSaveDrop = useCallback(async () => {
     if (
       !effectiveProjectId ||
+      !previewProjectId ||
+      effectiveProjectId !== previewProjectId ||
       previewedEntries.length === 0 ||
       !dropPreview ||
       !confirmDestructive
@@ -375,6 +386,7 @@ export function IndexHealthPanel({
     }
   }, [
     effectiveProjectId,
+    previewProjectId,
     previewedEntries,
     dropPreview,
     confirmDestructive,

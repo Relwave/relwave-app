@@ -44,6 +44,7 @@ interface IndexComparisonMeta {
   signature?: string;
   canReplace?: boolean;
   allowPrefix?: boolean;
+  nullsNotDistinct?: boolean;
 }
 
 function indexGroupKey(schema: string | undefined, tableOrCollection: string): string {
@@ -121,10 +122,14 @@ export function detectDuplicateIndexes(
           // Only flag candidate if `other` outranks it in canonical order and preserves uniqueness
           const candidateIdx = sorted.indexOf(candidate);
           const otherIdx = sorted.indexOf(other);
+          const candidateNullsNotDistinct = candidateMeta?.nullsNotDistinct ?? false;
+          const otherNullsNotDistinct = otherMeta?.nullsNotDistinct ?? false;
+          const preservesNullRule =
+            !candidate.isUnique || candidateNullsNotDistinct === otherNullsNotDistinct;
           if (
             otherIdx < candidateIdx &&
             !candidate.isPrimary &&
-            (!candidate.isUnique || other.isUnique || other.isPrimary)
+            (!candidate.isUnique || ((other.isUnique || other.isPrimary) && preservesNullRule))
           ) {
             pairs.push({
               schema: candidate.schema,
@@ -225,6 +230,7 @@ async function collectPostgresIndexHealth(
         pg_get_indexdef(i.indexrelid) AS sql_definition,
         pg_get_expr(i.indpred, i.indrelid) AS predicate,
         (i.indpred IS NOT NULL) AS is_partial,
+        (to_jsonb(i)->>'indnullsnotdistinct') = 'true' AS nulls_not_distinct,
         EXISTS (
           SELECT 1
           FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
@@ -265,6 +271,7 @@ async function collectPostgresIndexHealth(
       const isUnique = Boolean(r.is_unique);
       const isPrimary = Boolean(r.is_primary);
       const isValid = r.is_valid !== false;
+      const nullsNotDistinct = Boolean(r.nulls_not_distinct);
       const hasExpression = Boolean(r.has_expression);
       const indexType =
         typeof r.index_type === "string" && r.index_type.trim()
@@ -310,6 +317,9 @@ async function collectPostgresIndexHealth(
         status,
       };
       const meta: IndexComparisonMeta = {};
+      if (isUnique) {
+        meta.nullsNotDistinct = nullsNotDistinct;
+      }
       if (comparisonKeys !== undefined) {
         meta.comparisonKeys = comparisonKeys;
       }
@@ -399,6 +409,7 @@ async function collectMysqlIndexHealth(
 
     const grouped = new Map<string, IndexHealthEntry>();
     const metaByEntry = new WeakMap<IndexHealthEntry, IndexComparisonMeta>();
+    const hasUnrepresentedKeyPart = new Set<string>();
     for (const row of statRows) {
       const schemaName = row.schema_name ? String(row.schema_name) : undefined;
       const tableName = String(row.table_name);
@@ -448,6 +459,19 @@ async function collectMysqlIndexHealth(
         const comparisonKey =
           subPart !== null && !Number.isNaN(subPart) ? `${colName}(${subPart})` : colName;
         metaByEntry.get(entry)?.comparisonKeys?.push(comparisonKey);
+      } else {
+        hasUnrepresentedKeyPart.add(key);
+      }
+    }
+
+    for (const key of hasUnrepresentedKeyPart) {
+      const entry = grouped.get(key);
+      if (entry) {
+        const meta = metaByEntry.get(entry);
+        if (meta) {
+          meta.comparisonKeys = [];
+          meta.canReplace = false;
+        }
       }
     }
 

@@ -797,4 +797,19 @@ describe("schemaSnapshotNormalizer", () => {
     });
     expect(mysqlAst.schemas[0].views[0].definition).toBe("SELECT 1--LENGTH('a\r\n  b')");
   });
+
+  test("extractViewMetadata handles non-ASCII unicode identifier prefix followed by 'as'", () => {
+    const result = extractViewMetadata("CREATE VIEW 🚀as(x) AS SELECT 1", DBType.SQLITE);
+    expect(result).toEqual({
+      body: "SELECT 1",
+      columns: ["x"],
+    });
+  });
+
+  test("normalizeExpression preserves trailing newline for MySQL '#' comment and adjacent PG strings", () => {
+    expect(normalizeExpression("SELECT 1 # comment\n+ 2", "mysql")).toBe("SELECT 1 # comment\n+ 2");
+    expect(normalizeExpression("SELECT 'hello'\n'world'", "postgresql")).toBe(
+      "SELECT 'hello'\n'world'",
+    );
+  });
 });

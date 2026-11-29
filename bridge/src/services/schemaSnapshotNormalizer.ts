@@ -123,15 +123,16 @@ function splitSqlQuoted(
       }
       parts.push({ text: token, quoted: true, quoteChar: quote });
     } else if (
-      ch === "-" &&
-      input[i + 1] === "-" &&
-      (!isMySqlLikeDashComment || isMySqlCommentStart(input, i))
+      (ch === "-" &&
+        input[i + 1] === "-" &&
+        (!isMySqlLikeDashComment || isMySqlCommentStart(input, i))) ||
+      (ch === "#" && (dialect === "mysql" || dialect === "mariadb"))
     ) {
       if (buf) {
         parts.push({ text: buf, quoted: false });
         buf = "";
       }
-      let end = i + 2;
+      let end = i + (ch === "#" ? 1 : 2);
       while (end < input.length && input[end] !== "\n" && input[end] !== "\r") {
         end++;
       }
@@ -782,12 +783,26 @@ export function normalizeExpression(
   if (!trimmed) return null;
 
   return splitSqlQuoted(trimmed, dialect)
-    .map((part) => {
+    .map((part, idx, parts) => {
       if (part.quoted) {
         return part.text;
       }
       if (part.comment) {
-        return part.text.startsWith("--") ? part.text.replace(/\r?\n\s*$/, "\n") : part.text;
+        return part.text.startsWith("--") || part.text.startsWith("#")
+          ? part.text.replace(/\r?\n\s*$/, "\n")
+          : part.text;
+      }
+      if (
+        dialect === "postgresql" &&
+        idx > 0 &&
+        idx < parts.length - 1 &&
+        parts[idx - 1].quoted &&
+        parts[idx - 1].quoteChar === "'" &&
+        parts[idx + 1].quoted &&
+        parts[idx + 1].quoteChar === "'" &&
+        /^\s*[\r\n]\s*$/.test(part.text)
+      ) {
+        return "\n";
       }
       return part.text.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
     })

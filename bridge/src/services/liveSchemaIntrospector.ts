@@ -254,8 +254,10 @@ export function extractViewMetadata(rawDefinition: string, dbType: DBType): Extr
       continue;
     }
 
-    if (/^[\p{L}_]/u.test(ch)) {
-      const m = raw.slice(i).match(/^[\p{L}_][\p{L}\p{N}_\p{M}$]*/u);
+    if (/^[a-zA-Z_]|[\u0080-\u{10FFFF}]/u.test(ch)) {
+      const m = raw
+        .slice(i)
+        .match(/^([a-zA-Z_]|[\u0080-\u{10FFFF}])([a-zA-Z0-9_$]|[\u0080-\u{10FFFF}])*/u);
       if (m) {
         const word = m[0].toUpperCase();
         i += m[0].length;

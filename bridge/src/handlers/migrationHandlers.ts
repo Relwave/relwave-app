@@ -191,6 +191,16 @@ export class MigrationHandlers {
         liveSchemas = liveAst.schemas as SchemaSnapshot[];
       } else {
         const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
+        if (
+          dbSchema?.hasIncompleteMetadata ||
+          dbSchema?.schemas?.some((s: any) => s?.isMetadataIncomplete)
+        ) {
+          this.logger?.warn(
+            { dbId, projectId },
+            "Skipping schema snapshot refresh due to incomplete metadata from failed getSchemaMetadataBatch",
+          );
+          return "";
+        }
         liveSchemas = dbSchema?.schemas || [];
       }
       const computedHash = crypto
@@ -1317,7 +1327,7 @@ export class MigrationHandlers {
         }
       }
 
-      if (generated.hasDestructive && !confirmDestructive) {
+      if (generated.hasDestructive && confirmDestructive !== true) {
         return this.rpc.sendError(id, {
           code: "DESTRUCTIVE_CONFIRMATION_REQUIRED",
           message:
@@ -1437,7 +1447,7 @@ export class MigrationHandlers {
         });
       }
 
-      if (generated.hasDestructive && !confirmDestructive) {
+      if (generated.hasDestructive && confirmDestructive !== true) {
         return this.rpc.sendError(id, {
           code: "DESTRUCTIVE_CONFIRMATION_REQUIRED",
           message:

@@ -763,5 +763,36 @@ describe("indexStatsService", () => {
       ]);
       expect(report.duplicateIndexes.some((d) => d.indexName === "idx_bloom")).toBe(false);
     });
+
+    it("does not flag unique index as duplicate if NULLS NOT DISTINCT rule differs", () => {
+      const u1: IndexHealthEntry = {
+        schema: "public",
+        tableOrCollection: "accounts",
+        indexName: "idx_acc_email_distinct",
+        columns: ["email"],
+        isUnique: true,
+        isPrimary: false,
+        scans: null,
+        sizeBytes: null,
+        status: "healthy",
+      };
+      const u2: IndexHealthEntry = {
+        schema: "public",
+        tableOrCollection: "accounts",
+        indexName: "idx_acc_email_not_distinct",
+        columns: ["email"],
+        isUnique: true,
+        isPrimary: false,
+        scans: null,
+        sizeBytes: null,
+        status: "healthy",
+      };
+      const meta = new WeakMap<IndexHealthEntry, any>();
+      meta.set(u1, { comparisonKeys: ["email"], nullsNotDistinct: false });
+      meta.set(u2, { comparisonKeys: ["email"], nullsNotDistinct: true });
+
+      const pairs = detectDuplicateIndexes([u1, u2], meta);
+      expect(pairs).toHaveLength(0);
+    });
   });
 });

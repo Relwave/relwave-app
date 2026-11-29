@@ -201,6 +201,16 @@ export class ProjectHandlers {
       // Get DB connection
       const { conn, dbType } = await this.dbService.getDatabaseConnection(project.databaseId);
       const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
+      if (
+        dbSchema?.hasIncompleteMetadata ||
+        dbSchema?.schemas?.some((s: any) => s?.isMetadataIncomplete)
+      ) {
+        return this.rpc.sendError(id, {
+          code: "INCOMPLETE_METADATA_ERROR",
+          message:
+            "Schema metadata collection failed for one or more schemas. Retaining existing saved schema baseline.",
+        });
+      }
       const liveSchemas = dbSchema.schemas;
 
       // Generate schema hash from live schemas

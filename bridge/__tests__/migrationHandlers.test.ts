@@ -863,4 +863,37 @@ describe("MigrationHandlers & ProjectStore fixes", () => {
     expect(fs.readdirSync(dirB)).toContain("migration.lock.json");
     expect(fs.readdirSync(dirA)).toContain("20261129110000_proj_a.sql");
   });
+
+  test("rejects destructive migration when confirmDestructive is 'false' or non-boolean true", async () => {
+    mockGetDB.mockResolvedValue({ id: "db-destructive", type: "postgresql" });
+    const project = await projectStoreInstance.createProject({
+      databaseId: "db-destructive",
+      name: "DestructiveTest",
+    });
+
+    const { rpc, errors } = createMockRpc();
+    const handlers = new MigrationHandlers(rpc, silentLogger, {} as any, {} as any);
+
+    await handlers.handleScaffoldIndexMigration(
+      {
+        projectId: project.id,
+        name: "drop_idx",
+        version: "20261129120000",
+        save: true,
+        confirmDestructive: "false" as any,
+        dropIndexes: [
+          {
+            schema: "public",
+            tableOrCollection: "users",
+            indexName: "idx_old",
+            columns: ["email"],
+          },
+        ],
+      },
+      1,
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].err.code).toBe("DESTRUCTIVE_CONFIRMATION_REQUIRED");
+  });
 });

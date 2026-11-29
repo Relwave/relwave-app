@@ -546,7 +546,7 @@ export type ClickHouseSchemaMetadataBatch = {
       checkConstraints: CheckConstraintInfo[];
     }
   >;
-  indexMetadataError?: string;
+  indexMetadataError?: unknown;
   primaryKeyMetadataError?: string;
   columnMetadataErrors?: Record<string, string>;
   columnMetadataError?: string;
@@ -822,7 +822,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 4. Batch fetch secondary indexes
-  let indexMetadataError: string | undefined;
+  let indexMetadataError: unknown;
   try {
     const idxRes = await client.query({
       query: CLICKHOUSE_BATCH_GET_INDEXES,
@@ -845,11 +845,9 @@ export async function getSchemaMetadataBatch(
       });
     }
   } catch (err: any) {
-    indexMetadataError = err instanceof Error ? err.message : String(err || "Unknown error");
-    logger.warn(
-      { err: indexMetadataError, schema },
-      "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES failed",
-    );
+    indexMetadataError = err ?? new Error("Unknown error");
+    const warnMsg = err instanceof Error ? err.message : String(err || "Unknown error");
+    logger.warn({ err: warnMsg, schema }, "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES failed");
   }
 
   // 5. Direct fallback: If tablesMap is still empty after batch queries, query system.tables directly
@@ -964,20 +962,9 @@ export async function getSchemaMetadataBatch(
         const fallbackPks = await listPrimaryKeys(cfg, schema, tableName);
         if (fallbackPks && fallbackPks.length > 0) {
           entry.primaryKeys = fallbackPks;
-          if (entry.reportedPrimaryKeys === undefined && fallbackPks.length === 1) {
-            entry.reportedPrimaryKeys = [fallbackPks[0].column_name];
-          }
         }
       } catch (err: any) {
         logger.debug({ err: err?.message, schema, tableName }, "Fallback listPrimaryKeys failed");
-      }
-    }
-    if (batchPrimaryKeysError && entry.reportedPrimaryKeys === undefined) {
-      const pksFromCols = entry.columns.filter((col) => col.is_primary_key);
-      if (pksFromCols.length === 1) {
-        entry.reportedPrimaryKeys = [pksFromCols[0].name];
-      } else if (entry.primaryKeys.length === 1) {
-        entry.reportedPrimaryKeys = [entry.primaryKeys[0].column_name];
       }
     }
   }

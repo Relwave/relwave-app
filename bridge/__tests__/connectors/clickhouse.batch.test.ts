@@ -194,12 +194,22 @@ describe("ClickHouse getSchemaMetadataBatch unit tests", () => {
       const q = String(query);
 
       // listTables query
-      if (q.includes("FROM system.tables")) {
+      if (q.includes("FROM system.tables") && !q.includes("primary_key")) {
         return {
           json: async () => [
             { schema: "testdb", name: "student", type: "BASE TABLE" },
             { schema: "testdb", name: "persons", type: "BASE TABLE" },
             { schema: "testdb", name: "TestTable", type: "BASE TABLE" },
+          ],
+        };
+      }
+
+      if (q.includes("primary_key, sorting_key FROM system.tables")) {
+        return {
+          json: async () => [
+            { name: "student", primary_key: "id", sorting_key: "id" },
+            { name: "persons", primary_key: "tuple()", sorting_key: "tuple()" },
+            { name: "TestTable", primary_key: "tuple()", sorting_key: "tuple()" },
           ],
         };
       }
@@ -408,7 +418,9 @@ describe("ClickHouse getSchemaMetadataBatch unit tests", () => {
     });
 
     const result = await clickhouseConnector.getSchemaMetadataBatch(mockConfig, "testdb");
-    expect(result.indexMetadataError).toContain("Permission denied");
+    expect(
+      (result.indexMetadataError as any)?.message ?? String(result.indexMetadataError),
+    ).toContain("Permission denied");
     expect(result.tables.get("events")!.indexes).toEqual([]);
   });
 
@@ -485,5 +497,35 @@ describe("ClickHouse getSchemaMetadataBatch unit tests", () => {
     await expect(clickhouseConnector.getSchemaMetadataBatch(mockConfig, "testdb")).rejects.toThrow(
       /Failed to retrieve ClickHouse column metadata/,
     );
+  });
+
+  it("does not promote fallback listPrimaryKeys to reportedPrimaryKeys", async () => {
+    mockQuery.mockImplementation(async ({ query }: any) => {
+      const q = String(query);
+      if (q.includes("FROM system.tables")) {
+        return { json: async () => [{ schema: "testdb", name: "events", type: "BASE TABLE" }] };
+      }
+      if (q.includes("is_in_primary_key = 1")) {
+        return { json: async () => [] };
+      }
+      if (q.includes("FROM system.columns")) {
+        return {
+          json: async () => [
+            { table: "events", name: "id", type: "UInt64", not_nullable: 1, is_in_primary_key: 0 },
+          ],
+        };
+      }
+      return { json: async () => [] };
+    });
+
+    const mockListPks = jest
+      .spyOn(clickhouseConnector, "listPrimaryKeys")
+      .mockResolvedValue([{ column_name: "id" }]);
+
+    const result = await clickhouseConnector.getSchemaMetadataBatch(mockConfig, "testdb");
+    const events = result.tables.get("events")!;
+    expect(events.primaryKeys).toEqual([{ column_name: "id" }]);
+    expect(events.reportedPrimaryKeys).toEqual([]);
+    mockListPks.mockRestore();
   });
 });

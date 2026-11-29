@@ -171,9 +171,11 @@ export class QueryExecutor {
       try {
         const tablesInSchema = await connector.listTables(conn, schema.name);
         let batchData: any;
+        let isMetadataIncomplete = false;
         try {
           batchData = await connector.getSchemaMetadataBatch(conn, schema.name);
         } catch (batchErr: any) {
+          isMetadataIncomplete = true;
           logger.warn(
             { err: batchErr.message, schema: schema.name },
             "getSchemaMetadataBatch failed; retaining discoverable tables with empty column metadata",
@@ -202,7 +204,12 @@ export class QueryExecutor {
         if (batchData.enumColumns !== undefined) extra.enumColumns = batchData.enumColumns;
         if (batchData.autoIncrements !== undefined) extra.autoIncrements = batchData.autoIncrements;
 
-        return { name: schema.name, tables: finalTables, ...extra };
+        return {
+          name: schema.name,
+          tables: finalTables,
+          ...extra,
+          ...(isMetadataIncomplete ? { isMetadataIncomplete: true } : {}),
+        };
       } catch (e: any) {
         logger.warn({ err: e.message, schema: schema.name }, "Skipping schema due to error");
         return null;
@@ -214,7 +221,12 @@ export class QueryExecutor {
         ? (conn as any).path || (conn as any).database
         : (conn as any).database;
 
-    return { name: dbName, schemas: finalSchemas.filter(Boolean) };
+    const hasIncompleteMetadata = finalSchemas.some((s: any) => s?.isMetadataIncomplete);
+    return {
+      name: dbName,
+      schemas: finalSchemas.filter(Boolean),
+      ...(hasIncompleteMetadata ? { hasIncompleteMetadata: true } : {}),
+    };
   }
 
   // ---- M2: MongoDB document engine (docs/MONGODB_M2_SPEC.md §13) ----
