@@ -259,9 +259,8 @@ export function extractViewMetadata(rawDefinition: string, dbType: DBType): Extr
         .slice(i)
         .match(/^([a-zA-Z_]|[\u0080-\u{10FFFF}])([a-zA-Z0-9_$]|[\u0080-\u{10FFFF}])*/u);
       if (m) {
-        const word = m[0].toUpperCase();
         i += m[0].length;
-        if (parenDepth === 0 && word === "AS") {
+        if (parenDepth === 0 && /^[aA][sS]$/.test(m[0])) {
           const body = raw.slice(i).trim().replace(/;\s*$/, "").trim();
           const columns =
             colListStart !== null && colListEnd !== null

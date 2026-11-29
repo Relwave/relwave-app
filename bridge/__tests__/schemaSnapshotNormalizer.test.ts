@@ -804,6 +804,12 @@ describe("schemaSnapshotNormalizer", () => {
       body: "SELECT 1",
       columns: ["x"],
     });
+
+    const result2 = extractViewMetadata("CREATE VIEW aſ(x) AS SELECT 1", DBType.SQLITE);
+    expect(result2).toEqual({
+      body: "SELECT 1",
+      columns: ["x"],
+    });
   });
 
   test("normalizeExpression preserves trailing newline for MySQL '#' comment and adjacent PG strings", () => {

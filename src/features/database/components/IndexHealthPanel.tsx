@@ -305,7 +305,7 @@ export function IndexHealthPanel({
   }, []);
 
   const handleOpenDropScaffold = useCallback(async () => {
-    if (selectedEntries.length === 0) return;
+    if (selectedEntries.length === 0 || isSavingDrop) return;
     if (!effectiveProjectId) {
       toast.error("No project linked", {
         description: "Link this database to a project to scaffold drop migrations.",
@@ -339,13 +339,18 @@ export function IndexHealthPanel({
         setIsPreviewingDrop(false);
       }
     }
-  }, [effectiveProjectId, selectedEntries]);
+  }, [effectiveProjectId, selectedEntries, isSavingDrop]);
 
   useEffect(() => {
-    if (dropPreview && previewProjectId && previewProjectId !== effectiveProjectId) {
+    if (
+      dropPreview &&
+      previewProjectId &&
+      previewProjectId !== effectiveProjectId &&
+      !isSavingDrop
+    ) {
       closeDropDialog();
     }
-  }, [effectiveProjectId, previewProjectId, dropPreview, closeDropDialog]);
+  }, [effectiveProjectId, previewProjectId, dropPreview, isSavingDrop, closeDropDialog]);
 
   const handleConfirmSaveDrop = useCallback(async () => {
     if (
@@ -354,15 +359,17 @@ export function IndexHealthPanel({
       effectiveProjectId !== previewProjectId ||
       previewedEntries.length === 0 ||
       !dropPreview ||
-      !confirmDestructive
+      !confirmDestructive ||
+      isSavingDrop
     ) {
       return;
     }
+    const saveSessionId = dropPreviewRequestIdRef.current;
     setIsSavingDrop(true);
     setDropError(null);
     try {
       const saved = await migrationService.scaffoldIndexMigration(
-        buildScaffoldDropPayload(effectiveProjectId, previewedEntries, {
+        buildScaffoldDropPayload(previewProjectId, previewedEntries, {
           save: true,
           confirmDestructive: true,
         }),
@@ -375,12 +382,16 @@ export function IndexHealthPanel({
         }),
       ]);
       toast.success("Drop migration saved", { description: saved.filename });
-      setSelectedKeys([]);
-      closeDropDialog();
+      if (dropPreviewRequestIdRef.current === saveSessionId) {
+        setSelectedKeys([]);
+        closeDropDialog();
+      }
     } catch (err: any) {
-      const msg = err?.message ?? "Failed to save drop migration";
-      setDropError(msg);
-      toast.error("Failed to save drop migration", { description: msg });
+      if (dropPreviewRequestIdRef.current === saveSessionId) {
+        const msg = err?.message ?? "Failed to save drop migration";
+        setDropError(msg);
+        toast.error("Failed to save drop migration", { description: msg });
+      }
     } finally {
       setIsSavingDrop(false);
     }
@@ -390,6 +401,7 @@ export function IndexHealthPanel({
     previewedEntries,
     dropPreview,
     confirmDestructive,
+    isSavingDrop,
     invalidateDatabase,
     dbId,
     queryClient,
@@ -468,7 +480,7 @@ export function IndexHealthPanel({
                 size="sm"
                 variant="destructive"
                 onClick={handleOpenDropScaffold}
-                disabled={!effectiveProjectId}
+                disabled={!effectiveProjectId || isSavingDrop}
                 title={
                   effectiveProjectId
                     ? "Preview and scaffold a migration to drop selected unused/duplicate indexes"
