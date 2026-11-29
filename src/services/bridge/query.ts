@@ -18,6 +18,51 @@ import {
 } from "@/features/mongodb/types";
 import { bridgeRequest } from "./bridgeClient";
 
+export type ExplainBottleneckType =
+  "FULL_SCAN" | "FILESORT" | "TEMP_TABLE" | "HIGH_COST" | "LOW_SELECTIVITY";
+
+export interface ExplainBottleneck {
+  type: ExplainBottleneckType;
+  target?: string;
+  details: string;
+  severity: "warning" | "critical";
+}
+
+export interface ExplainPlanNode {
+  nodeType: string;
+  relation?: string;
+  indexName?: string;
+  cost?: number;
+  rows?: number;
+  actualRows?: number;
+  actualTimeMs?: number;
+  filter?: string;
+  children: ExplainPlanNode[];
+}
+
+export interface NormalizedExplainPlan {
+  dialect: string;
+  query: string;
+  analyzed: boolean;
+  executionTimeMs?: number;
+  planningTimeMs?: number;
+  totalCost?: number;
+  rowsExamined?: number;
+  rowsReturned?: number;
+  bottlenecks: ExplainBottleneck[];
+  planTree: ExplainPlanNode;
+  rawPlan: unknown;
+}
+
+export interface ExplainPlanParams {
+  dbId: string;
+  sql?: string;
+  collection?: string;
+  filter?: unknown;
+  pipeline?: unknown[];
+  analyze?: boolean;
+}
+
 class QueryService {
   /**
    * Executes a streaming/long-running SQL query.
@@ -210,6 +255,25 @@ class QueryService {
     } catch (error: any) {
       console.error("Failed to run aggregation:", error);
       throw new Error(`Failed to run aggregation: ${error.message}`);
+    }
+  }
+
+  /**
+   * Computes a normalized execution plan and bottleneck analysis for a SQL or MQL query (query.explainPlan).
+   */
+  async explainPlan(params: ExplainPlanParams): Promise<NormalizedExplainPlan> {
+    try {
+      if (!params.dbId) {
+        throw new Error("Database ID is required.");
+      }
+      if (!params.sql?.trim() && !params.collection) {
+        throw new Error("Either SQL query or collection name is required.");
+      }
+      const result = await bridgeRequest("query.explainPlan", params);
+      return result?.data;
+    } catch (error: any) {
+      console.error("Failed to explain query plan:", error);
+      throw new Error(`Failed to explain query plan: ${error.message}`);
     }
   }
 

@@ -1,6 +1,7 @@
 import { Rpc } from "../types";
-import { DatabaseService } from "../services/databaseService";
+import { DatabaseService, isOfflineError } from "../services/databaseService";
 import { QueryExecutor } from "../services/queryExecutor";
+import { collectExplainPlan } from "../services/explainCollector";
 import { SessionManager } from "../sessionManager";
 import { getConnector } from "../services/connectorRegistry";
 import {
@@ -1330,6 +1331,43 @@ export class QueryHandlers {
         supervisor.safeReleaseLease();
       }
       this.sessions?.remove?.(sid);
+    }
+  }
+
+  /** Handle query.explainPlan — collect normalized EXPLAIN plan across SQL & MongoDB dialects. */
+  async handleExplainPlan(params: any, id: number | string) {
+    try {
+      const { dbId, sql, collection, filter, pipeline, analyze } = params || {};
+      if (!dbId) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing dbId",
+        });
+      }
+
+      const data = await this.dbService.withConnection(dbId, (conn, _db, dbType) =>
+        collectExplainPlan(conn, dbType, { sql, collection, filter, pipeline, analyze }),
+      );
+      this.rpc.sendResponse(id, { ok: true, data });
+    } catch (e: any) {
+      if (e?.code === "VALIDATION_ERROR") {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: e.message || "Invalid explain plan request",
+        });
+      }
+      if (isOfflineError(e)) {
+        this.logger?.warn(
+          { e, dbId: params?.dbId },
+          "query.explainPlan skipped: database is offline",
+        );
+        return this.rpc.sendResponse(id, { ok: true, data: null, isOffline: true });
+      }
+      this.logger?.error({ e }, "query.explainPlan failed");
+      this.rpc.sendError(id, {
+        code: e?.code || "IO_ERROR",
+        message: e?.message || String(e),
+      });
     }
   }
 }

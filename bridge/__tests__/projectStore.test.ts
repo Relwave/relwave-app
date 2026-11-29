@@ -14,9 +14,11 @@ jest.mock("../src/utils/config", () => {
   const original = jest.requireActual("../src/utils/config") as any;
   const _path = require("path");
   const _os = require("os");
-  const testProjects = _path.join(_os.tmpdir(), "projectstore-test-" + Date.now(), "projects");
+  const baseDir = _path.join(_os.tmpdir(), "projectstore-test-" + Date.now());
+  const testProjects = _path.join(baseDir, "projects");
   return {
     ...original,
+    CONFIG_FOLDER: baseDir,
     PROJECTS_FOLDER: testProjects,
     PROJECTS_INDEX_FILE: _path.join(testProjects, "index.json"),
     getProjectDir: (id: string) => _path.join(testProjects, id),
@@ -40,7 +42,13 @@ jest.mock("../src/services/dbStore", () => ({
 }));
 
 // After mocking, get the actual folder being used
-import { PROJECTS_FOLDER, PROJECTS_INDEX_FILE, getProjectDir } from "../src/utils/config";
+import {
+  CONFIG_FOLDER,
+  PROJECTS_FOLDER,
+  PROJECTS_INDEX_FILE,
+  getProjectDir,
+} from "../src/utils/config";
+import { dbStoreInstance } from "../src/services/dbStore";
 
 describe("ProjectStore", () => {
   let store: ProjectStore;
@@ -676,6 +684,200 @@ describe("ProjectStore", () => {
 
       const content = await fs.readFile(readmePath, "utf-8");
       expect(content).toBe("# Custom README\n");
+    });
+  });
+
+  // ==========================================
+  // V3 Hardening Fixes
+  // ==========================================
+
+  describe("V3 Hardening Fixes", () => {
+    const getDBMock = dbStoreInstance.getDB as jest.MockedFunction<typeof dbStoreInstance.getDB>;
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      getDBMock.mockResolvedValue({
+        id: "test-db-id",
+        name: "TestDB",
+        type: "POSTGRES",
+        host: "localhost",
+        port: 5432,
+      } as any);
+      if (fsSync.existsSync(CONFIG_FOLDER)) {
+        await fs.rm(CONFIG_FOLDER, { recursive: true, force: true });
+      }
+    });
+
+    test("V3 Inline 13: linkDatabase preserves non-empty schema dialect on cross-dialect relink and updates empty schema dialect", async () => {
+      getDBMock.mockResolvedValueOnce({ id: "db-pg", name: "PG", type: "postgresql" } as any);
+      const project = await store.createProject({ databaseId: "db-pg", name: "CrossDialect" });
+
+      // Empty schema -> relinking to sqlite updates dialect to sqlite
+      getDBMock.mockResolvedValueOnce({ id: "db-sq", name: "SQ", type: "sqlite" } as any);
+      await store.linkDatabase(project.id, "db-sq");
+      let schemaFile = await store.getSchema(project.id);
+      expect(schemaFile?.dialect).toBe("sqlite");
+
+      // Non-empty schema saved as postgresql -> relinking to sqlite must NOT relabel dialect
+      await store.saveSchema(
+        project.id,
+        [
+          {
+            name: "public",
+            tables: [
+              {
+                name: "users",
+                type: "BASE TABLE",
+                columns: [],
+                indexes: [],
+                foreignKeys: [],
+                checks: [],
+              },
+            ],
+          },
+        ],
+        "pg-hash",
+        "postgresql",
+      );
+      getDBMock.mockResolvedValueOnce({ id: "db-sq-2", name: "SQ2", type: "sqlite" } as any);
+      await store.linkDatabase(project.id, "db-sq-2");
+      schemaFile = await store.getSchema(project.id);
+      expect(schemaFile?.databaseId).toBe("db-sq-2");
+      expect(schemaFile?.dialect).toBe("postgresql");
+    });
+
+    test("V3 Minor (L936): saveSchema falls through unknown meta.engine to linked database engine", async () => {
+      getDBMock.mockResolvedValue({ id: "db-duck", name: "Duck", type: "duckdb" } as any);
+      const project = await store.createProject({ databaseId: "db-duck", name: "UnknownEngine" });
+
+      // Force project relwave.json engine to "unknown"
+      const metaPath = path.join(getProjectDir(project.id), "relwave.json");
+      const meta = JSON.parse(fsSync.readFileSync(metaPath, "utf8"));
+      meta.engine = "unknown";
+      fsSync.writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
+
+      const saved = await store.saveSchema(
+        project.id,
+        [{ name: "main", tables: [], enums: [], views: [] }],
+        "h-duck",
+      );
+      expect(saved.dialect).toBe("duckdb");
+    });
+
+    test("V3 Inline 4: repairSchemaDialect updates dialect only when schemaHash and cachedAt match", async () => {
+      getDBMock.mockResolvedValue({ id: "db-duck-rep", name: "Duck", type: "duckdb" } as any);
+      const project = await store.createProject({ databaseId: "db-duck-rep", name: "RepairTest" });
+      const saved = await store.saveSchema(project.id, [], "h1", "sqlite");
+      expect(saved.dialect).toBe("sqlite");
+
+      // Mismatched hash or cachedAt skips cleanly
+      await expect(
+        store.repairSchemaDialect(project.id, "wrong-hash", saved.cachedAt, "duckdb"),
+      ).resolves.toBe(false);
+      await expect(
+        store.repairSchemaDialect(project.id, "h1", "2000-01-01T00:00:00.000Z", "duckdb"),
+      ).resolves.toBe(false);
+      expect((await store.getSchema(project.id))?.dialect).toBe("sqlite");
+
+      // Matching hash and cachedAt repairs only dialect
+      await expect(
+        store.repairSchemaDialect(project.id, "h1", saved.cachedAt, "duckdb"),
+      ).resolves.toBe(true);
+      const repaired = await store.getSchema(project.id);
+      expect(repaired?.dialect).toBe("duckdb");
+      expect(repaired?.cachedAt).toBe(saved.cachedAt);
+    });
+
+    test("V3 Inline 14 & 15: resolveProjectMigrationsDir handles EXDEV cross-FS copy, preserves fallback on failure, and serializes sole-link check against importProject", async () => {
+      // 1. EXDEV copy path succeeds and removes fallbackDir
+      const p1 = await store.createProject({ databaseId: "db-exdev", name: "ExdevProj" });
+      const fallbackExdev = path.join(CONFIG_FOLDER, "migrations", "db-exdev");
+      await fs.mkdir(fallbackExdev, { recursive: true });
+      await fs.writeFile(path.join(fallbackExdev, "001_init.sql"), "-- +up\nSELECT 1;\n", "utf8");
+
+      const origRename = fs.rename.bind(fs);
+      const renameSpy = jest.spyOn(fs, "rename").mockImplementation(async (oldP, newP) => {
+        if (String(oldP) === fallbackExdev) {
+          const err: any = new Error("EXDEV: cross-device link not permitted");
+          err.code = "EXDEV";
+          throw err;
+        }
+        return origRename(oldP, newP);
+      });
+
+      const resolvedExdev = await store.resolveProjectMigrationsDir(p1.id);
+      renameSpy.mockRestore();
+      expect(fsSync.existsSync(path.join(resolvedExdev, "001_init.sql"))).toBe(true);
+      expect(fsSync.existsSync(fallbackExdev)).toBe(false);
+
+      // 2. Move failure leaves fallbackDir intact and does NOT create an empty targetDir
+      const p2 = await store.createProject({ databaseId: "db-fail", name: "FailProj" });
+      const fallbackFail = path.join(CONFIG_FOLDER, "migrations", "db-fail");
+      await fs.mkdir(fallbackFail, { recursive: true });
+      await fs.writeFile(path.join(fallbackFail, "001_keep.sql"), "-- +up\nSELECT 1;\n", "utf8");
+
+      const failSpy = jest.spyOn(fs, "rename").mockImplementation(async (oldP, newP) => {
+        if (String(oldP) === fallbackFail) {
+          const err: any = new Error("EACCES: permission denied");
+          err.code = "EACCES";
+          throw err;
+        }
+        return origRename(oldP, newP);
+      });
+      await expect(store.resolveProjectMigrationsDir(p2.id)).rejects.toThrow(/EACCES/);
+      failSpy.mockRestore();
+      expect(fsSync.existsSync(path.join(fallbackFail, "001_keep.sql"))).toBe(true);
+      expect(fsSync.existsSync(path.join(getProjectDir(p2.id), "migrations"))).toBe(false);
+
+      // 3. Concurrent importProject holding lock prevents resolveProjectMigrationsDir from moving shared legacy dir
+      const pShared1 = await store.createProject({ databaseId: "db-shared-race", name: "Shared1" });
+      const fallbackShared = path.join(CONFIG_FOLDER, "migrations", "db-shared-race");
+      await fs.mkdir(fallbackShared, { recursive: true });
+      await fs.writeFile(
+        path.join(fallbackShared, "001_shared.sql"),
+        "-- +up\nSELECT 1;\n",
+        "utf8",
+      );
+
+      const repo2 = path.join(CONFIG_FOLDER, "imported-repo-2");
+      await fs.mkdir(repo2, { recursive: true });
+      await fs.writeFile(
+        path.join(repo2, "relwave.json"),
+        JSON.stringify({
+          version: 1,
+          id: "imported-shared-2",
+          databaseId: null,
+          name: "Shared2",
+          engine: "postgresql",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }),
+        "utf8",
+      );
+
+      let releaseImportDbLookup!: () => void;
+      const importDbLookupStarted = new Promise<void>((res) => {
+        getDBMock.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              res();
+              releaseImportDbLookup = () =>
+                resolve({ id: "db-shared-race", name: "SharedDB", type: "postgresql" } as any);
+            }),
+        );
+      });
+
+      const importPromise = store.importProject({
+        sourcePath: repo2,
+        databaseId: "db-shared-race",
+      });
+      await importDbLookupStarted;
+      const resolvePromise = store.resolveProjectMigrationsDir(pShared1.id);
+      releaseImportDbLookup();
+
+      const [, resolvedSharedDir] = await Promise.all([importPromise, resolvePromise]);
+      expect(fsSync.existsSync(path.join(fallbackShared, "001_shared.sql"))).toBe(true);
+      expect(fsSync.existsSync(path.join(resolvedSharedDir, "001_shared.sql"))).toBe(false);
     });
   });
 });

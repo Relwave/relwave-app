@@ -8,9 +8,15 @@ interface MigrationsPanelProps {
   migrations: MigrationsData;
   baselined: boolean;
   dbId: string;
+  projectId?: string;
 }
 
-export function useMigrationsPanel({ migrations, baselined, dbId }: MigrationsPanelProps) {
+export function useMigrationsPanel({
+  migrations,
+  baselined,
+  dbId,
+  projectId,
+}: MigrationsPanelProps) {
   const { local, applied } = migrations;
   const { invalidateDatabase } = useInvalidateCache();
   const [selectedMigration, setSelectedMigration] = useState<{
@@ -53,7 +59,7 @@ export function useMigrationsPanel({ migrations, baselined, dbId }: MigrationsPa
 
   const handleApply = async (version: string, name: string) => {
     try {
-      await migrationService.applyMigration(dbId, version);
+      await migrationService.applyMigration(dbId, version, projectId);
       toast.success("Migration applied successfully", {
         description: `Applied migration: ${name}`,
       });
@@ -67,7 +73,7 @@ export function useMigrationsPanel({ migrations, baselined, dbId }: MigrationsPa
 
   const handleRollback = async (version: string, name: string) => {
     try {
-      await migrationService.rollbackMigration(dbId, version);
+      await migrationService.rollbackMigration(dbId, version, projectId);
       toast.success("Migration rolled back successfully", {
         description: `Rolled back migration: ${name}`,
       });
@@ -81,7 +87,7 @@ export function useMigrationsPanel({ migrations, baselined, dbId }: MigrationsPa
 
   const handleDelete = async (version: string, name: string) => {
     try {
-      await migrationService.deleteMigration(dbId, version);
+      await migrationService.deleteMigration(dbId, version, projectId);
       toast.success("Migration deleted successfully", {
         description: `Deleted migration: ${name}`,
       });
@@ -95,7 +101,7 @@ export function useMigrationsPanel({ migrations, baselined, dbId }: MigrationsPa
 
   const handleViewSQL = async (version: string, name: string) => {
     try {
-      const sql = await migrationService.getMigrationSQL(dbId, version);
+      const sql = await migrationService.getMigrationSQL(dbId, version, projectId);
       setSqlContent(sql);
       setSelectedMigration({ version, name });
       setShowSQLDialog(true);

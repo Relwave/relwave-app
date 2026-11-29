@@ -19,6 +19,7 @@ export const useDatabaseDetailPage = () => {
 
   const [migrationsOpen, setMigrationsOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(false);
+  const [indexHealthOpen, setIndexHealthOpen] = useState(false);
   const [insertDialogOpen, setInsertDialogOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -31,6 +32,8 @@ export const useDatabaseDetailPage = () => {
     setMigrationsOpen,
     chartOpen,
     setChartOpen,
+    indexHealthOpen,
+    setIndexHealthOpen,
     insertDialogOpen,
     setInsertDialogOpen,
     sidebarOpen,

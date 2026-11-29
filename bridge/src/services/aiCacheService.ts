@@ -14,13 +14,18 @@ import {
   SchemaAnalysisInput,
   QueryExplanationInput,
   ChartRecommendationInput,
+  AIPerformanceAnalysisInput,
   SchemaColumn,
 } from "../types/ai";
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
 export type AIFeature =
-  "schema-analysis" | "query-explanation" | "chart-recommendation" | "nl_to_sql";
+  | "schema-analysis"
+  | "query-explanation"
+  | "chart-recommendation"
+  | "nl_to_sql"
+  | "performance-copilot";
 
 export interface CachedResult {
   response: string;
@@ -120,6 +125,35 @@ export function hashChartRecommendation(
     })),
   };
   return generateContentHash("chart-recommendation", normalized);
+}
+
+/** Hash for performance copilot analysis: uses datasource + dialect + query + plan + indexHealth. */
+export function hashPerformanceAnalysis(
+  input: AIPerformanceAnalysisInput,
+  datasourceName?: string,
+): string {
+  const normalized = {
+    datasource: datasourceName ?? null,
+    dialect: input.dialect,
+    query: (input.query ?? "").trim(),
+    plan: {
+      totalCost: input.plan?.totalCost ?? null,
+      rowsExamined: input.plan?.rowsExamined ?? null,
+      rowsReturned: input.plan?.rowsReturned ?? null,
+      executionTimeMs: input.plan?.executionTimeMs ?? null,
+      planningTimeMs: input.plan?.planningTimeMs ?? null,
+      bottlenecks: input.plan?.bottlenecks ?? [],
+      planTree: input.plan?.planTree ?? null,
+    },
+    indexHealth: input.indexHealth
+      ? {
+          summary: input.indexHealth.summary,
+          unusedIndexes: input.indexHealth.unusedIndexes,
+          duplicateIndexes: input.indexHealth.duplicateIndexes,
+        }
+      : null,
+  };
+  return generateContentHash("performance-copilot", normalized);
 }
 
 // ── Cache-first orchestration ─────────────────────────────────────────────

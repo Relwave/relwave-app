@@ -80,12 +80,39 @@ export type SchemaFile = {
   version: number; // bumped to 2
   projectId: string;
   databaseId: string;
-  dialect: "postgresql" | "mysql" | "sqlite" | "duckdb" | "clickhouse" | "unknown";
+  dialect:
+    "postgresql" | "mysql" | "mariadb" | "sqlite" | "duckdb" | "clickhouse" | "mongodb" | "unknown";
   schemas: SchemaSnapshot[];
   cachedAt: string;
   relwaveVersion: string;
   schemaHash: string; // SHA-256 of entire schema content
 };
+
+function deriveSchemaDialect(rawEngineOrDialect?: string | null): SchemaFile["dialect"] {
+  const value = (rawEngineOrDialect || "").trim().toLowerCase();
+  switch (value) {
+    case "postgres":
+    case "postgresql":
+    case "pg":
+      return "postgresql";
+    case "mysql":
+      return "mysql";
+    case "mariadb":
+      return "mariadb";
+    case "sqlite":
+    case "sqlite3":
+      return "sqlite";
+    case "duckdb":
+      return "duckdb";
+    case "clickhouse":
+      return "clickhouse";
+    case "mongo":
+    case "mongodb":
+      return "mongodb";
+    default:
+      return "unknown";
+  }
+}
 
 export type SchemaSnapshot = {
   name: string;
@@ -227,10 +254,67 @@ export class ProjectStore {
   private cacheLoaded = false;
   /** In-flight cache load promise — prevents redundant concurrent reads */
   private cacheLoadPromise: Promise<void> | null = null;
+  /** In-process mutex serializing index mutations and legacy migration directory moves */
+  private indexLock: Promise<void> = Promise.resolve();
+  /** Per-project mutex serializing schema.json read-modify-write operations */
+  private schemaLocks = new Map<string, Promise<void>>();
 
   constructor(projectsFolder: string = PROJECTS_FOLDER, indexFile: string = PROJECTS_INDEX_FILE) {
     this.projectsFolder = projectsFolder;
     this.indexFile = indexFile;
+  }
+
+  private withIndexLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.indexLock.then(fn, fn);
+    this.indexLock = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private withSchemaLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.schemaLocks.get(projectId) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.schemaLocks.set(projectId, tail);
+    tail.finally(() => {
+      if (this.schemaLocks.get(projectId) === tail) {
+        this.schemaLocks.delete(projectId);
+      }
+    });
+    return run;
+  }
+
+  private async moveDirectorySafely(fallbackDir: string, targetDir: string): Promise<void> {
+    const targetParent = path.dirname(targetDir);
+    await fs.mkdir(targetParent, { recursive: true });
+    try {
+      await fs.rename(fallbackDir, targetDir);
+      return;
+    } catch (err: any) {
+      if (err?.code !== "EXDEV") {
+        throw err;
+      }
+    }
+
+    const stagingDir = path.join(targetParent, `.migrations-tmp-${process.pid}-${uuidv4()}`);
+    try {
+      await fs.cp(fallbackDir, stagingDir, { recursive: true, errorOnExist: true, force: false });
+      await fs.rename(stagingDir, targetDir);
+    } catch (exdevErr) {
+      await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      throw exdevErr;
+    }
+
+    try {
+      await fs.rm(fallbackDir, { recursive: true, force: true });
+    } catch (rmErr) {
+      console.error("Failed to remove legacy migrations dir after copy:", rmErr);
+    }
   }
 
   /**
@@ -430,7 +514,7 @@ export class ProjectStore {
       version: 2,
       projectId: id,
       databaseId: params.databaseId,
-      dialect: engine === "postgresql" ? "postgresql" : engine === "mysql" ? "mysql" : "sqlite", // Provide fallback or infer
+      dialect: deriveSchemaDialect(engine),
       schemas: [],
       cachedAt: now,
       relwaveVersion: "1.0.0", // Hardcoded for now
@@ -468,18 +552,20 @@ export class ProjectStore {
     });
 
     // Update global index
-    const index = await this.loadIndex();
-    index.projects.push({
-      id,
-      name: meta.name,
-      description: meta.description,
-      engine,
-      databaseId: meta.databaseId,
-      status: "active",
-      createdAt: now,
-      updatedAt: now,
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      index.projects.push({
+        id,
+        name: meta.name,
+        description: meta.description,
+        engine,
+        databaseId: meta.databaseId,
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+      });
+      await this.saveIndex(index);
     });
-    await this.saveIndex(index);
 
     return meta;
   }
@@ -532,14 +618,16 @@ export class ProjectStore {
     }
 
     // Sync the index entry (always — index is internal)
-    const index = await this.loadIndex();
-    const entry = index.projects.find((p) => p.id === projectId);
-    if (entry) {
-      if (updates.name !== undefined) entry.name = updates.name;
-      if (updates.description !== undefined) entry.description = updates.description;
-      entry.updatedAt = now;
-      await this.saveIndex(index);
-    }
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      const entry = index.projects.find((p) => p.id === projectId);
+      if (entry) {
+        if (updates.name !== undefined) entry.name = updates.name;
+        if (updates.description !== undefined) entry.description = updates.description;
+        entry.updatedAt = now;
+        await this.saveIndex(index);
+      }
+    });
 
     return {
       ...meta,
@@ -591,23 +679,34 @@ export class ProjectStore {
       };
       await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.metadata), updated);
 
-      // Sync schema file's databaseId reference
-      const schemaFile = await this.getSchema(projectId);
-      if (schemaFile) {
-        schemaFile.databaseId = databaseId;
-        await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), schemaFile);
-      }
+      // Sync schema file's databaseId and dialect reference (only relabel empty snapshots)
+      await this.withSchemaLock(projectId, async () => {
+        const schemaFile = await this.getSchema(projectId);
+        if (schemaFile) {
+          schemaFile.databaseId = databaseId;
+          const derivedDialect = deriveSchemaDialect(engine);
+          if (
+            derivedDialect !== "unknown" &&
+            (!Array.isArray(schemaFile.schemas) || schemaFile.schemas.length === 0)
+          ) {
+            schemaFile.dialect = derivedDialect;
+          }
+          await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), schemaFile);
+        }
+      });
     }
 
     // Sync the index entry (always — index is internal)
-    const index = await this.loadIndex();
-    const entry = index.projects.find((p) => p.id === projectId);
-    if (entry) {
-      entry.databaseId = databaseId;
-      if (engine) entry.engine = engine;
-      entry.updatedAt = now;
-      await this.saveIndex(index);
-    }
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      const entry = index.projects.find((p) => p.id === projectId);
+      if (entry) {
+        entry.databaseId = databaseId;
+        if (engine) entry.engine = engine;
+        entry.updatedAt = now;
+        await this.saveIndex(index);
+      }
+    });
 
     // Return the effective metadata (with merged databaseId)
     return {
@@ -647,14 +746,16 @@ export class ProjectStore {
     }
 
     // Sync the index entry
-    const index = await this.loadIndex();
-    const entry = index.projects.find((p) => p.id === meta.id);
-    if (entry) {
-      entry.databaseId = null;
-      entry.status = "unlinked";
-      entry.updatedAt = now;
-      await this.saveIndex(index);
-    }
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      const entry = index.projects.find((p) => p.id === meta.id);
+      if (entry) {
+        entry.databaseId = null;
+        entry.status = "unlinked";
+        entry.updatedAt = now;
+        await this.saveIndex(index);
+      }
+    });
   }
 
   /**
@@ -692,13 +793,15 @@ export class ProjectStore {
     }
 
     // Sync the index entry
-    const index = await this.loadIndex();
-    const entry = index.projects.find((p) => p.id === projectId);
-    if (entry) {
-      entry.status = "active";
-      entry.updatedAt = now;
-      await this.saveIndex(index);
-    }
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      const entry = index.projects.find((p) => p.id === projectId);
+      if (entry) {
+        entry.status = "active";
+        entry.updatedAt = now;
+        await this.saveIndex(index);
+      }
+    });
 
     return { ...updated, status: "active", updatedAt: now };
   }
@@ -710,36 +813,67 @@ export class ProjectStore {
    * (the user owns it) — only the index entry is removed.
    */
   /**
+   * Resolve the migrations directory for a specific project.
+   * Moves legacy AppData migrations only when this is the sole project linked to its database.
+   */
+  async resolveProjectMigrationsDir(projectId: string): Promise<string> {
+    const projectDir = await this.resolveProjectDir(projectId);
+    const targetDir = path.join(projectDir, "migrations");
+
+    await this.withIndexLock(async () => {
+      if (!fsSync.existsSync(targetDir)) {
+        const project = await this.getProject(projectId);
+        if (project?.databaseId) {
+          const { CONFIG_FOLDER } = await import("../utils/config");
+          const fallbackDir = path.join(CONFIG_FOLDER, "migrations", project.databaseId);
+          if (fsSync.existsSync(fallbackDir)) {
+            const index = await this.loadIndex();
+            const linkedProjects = index.projects.filter(
+              (p) => p.databaseId === project.databaseId,
+            );
+            if (linkedProjects.length <= 1) {
+              await this.moveDirectorySafely(fallbackDir, targetDir);
+            }
+          }
+        }
+      }
+
+      if (!fsSync.existsSync(targetDir)) {
+        await fs.mkdir(targetDir, { recursive: true }).catch(() => {});
+      }
+    });
+
+    return targetDir;
+  }
+
+  /**
    * Resolve the migrations directory for a database.
    * Moves legacy migrations from AppData to the project directory if they exist.
    */
   async resolveMigrationsDir(dbId: string): Promise<string> {
     const { CONFIG_FOLDER } = await import("../utils/config");
     const fallbackDir = path.join(CONFIG_FOLDER, "migrations", dbId);
-    let targetDir = fallbackDir;
 
-    const project = await this.getProjectByDatabaseId(dbId);
-    if (project) {
-      targetDir = path.join(this.projectDir(project.id), "migrations");
-    }
+    return this.withIndexLock(async () => {
+      let targetDir = fallbackDir;
+      const project = await this.getProjectByDatabaseId(dbId);
+      if (project) {
+        targetDir = path.join(this.projectDir(project.id), "migrations");
+      }
 
-    // Migrate existing directory
-    if (targetDir !== fallbackDir && fsSync.existsSync(fallbackDir)) {
-      if (!fsSync.existsSync(targetDir)) {
-        await fs.mkdir(path.dirname(targetDir), { recursive: true }).catch(() => {});
-        try {
-          await fs.rename(fallbackDir, targetDir);
-        } catch (e) {
-          console.error("Failed to migrate existing migrations dir:", e);
+      // Migrate existing directory
+      if (targetDir !== fallbackDir && fsSync.existsSync(fallbackDir)) {
+        if (!fsSync.existsSync(targetDir)) {
+          await this.moveDirectorySafely(fallbackDir, targetDir);
         }
       }
-    }
 
-    if (!fsSync.existsSync(targetDir)) {
-      await fs.mkdir(targetDir, { recursive: true }).catch(() => {});
-    }
+      if (!fsSync.existsSync(targetDir)) {
+        await fs.mkdir(targetDir, { recursive: true }).catch(() => {});
+      }
 
-    return targetDir;
+      return targetDir;
+    });
   }
 
   async analyzeImportedProject(
@@ -785,9 +919,11 @@ export class ProjectStore {
 
     // Remove from index + cache
     this.sourcePathCache.delete(projectId);
-    const index = await this.loadIndex();
-    index.projects = index.projects.filter((p) => p.id !== projectId);
-    await this.saveIndex(index);
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      index.projects = index.projects.filter((p) => p.id !== projectId);
+      await this.saveIndex(index);
+    });
   }
 
   /**
@@ -811,9 +947,11 @@ export class ProjectStore {
 
     // Remove from index + cache
     this.sourcePathCache.delete(project.id);
-    const index = await this.loadIndex();
-    index.projects = index.projects.filter((p) => p.id !== project.id);
-    await this.saveIndex(index);
+    await this.withIndexLock(async () => {
+      const index = await this.loadIndex();
+      index.projects = index.projects.filter((p) => p.id !== project.id);
+      await this.saveIndex(index);
+    });
   }
 
   async getSchema(projectId: string): Promise<SchemaFile | null> {
@@ -852,10 +990,42 @@ export class ProjectStore {
           foreignKeys: [],
           checks: [],
         })),
-        enums: [],
-        views: [],
+        enums: Array.isArray(s.enums) ? s.enums : [],
+        ...(Array.isArray(s.views) ? { views: s.views } : {}),
       })),
     };
+  }
+
+  /**
+   * Conditionally repairs only the `dialect` field on `schema.json` when the
+   * on-disk snapshot's `schemaHash` and `cachedAt` still match the snapshot
+   * read by the caller, avoiding overwriting a newer snapshot written concurrently.
+   */
+  async repairSchemaDialect(
+    projectId: string,
+    expectedSchemaHash: string,
+    expectedCachedAt: string,
+    targetDialect: string,
+  ): Promise<boolean> {
+    const normalizedDialect = deriveSchemaDialect(targetDialect);
+    if (normalizedDialect === "unknown") return false;
+
+    return this.withSchemaLock(projectId, async () => {
+      const current = await this.getSchema(projectId);
+      if (!current) return false;
+      if (current.schemaHash !== expectedSchemaHash || current.cachedAt !== expectedCachedAt) {
+        return false;
+      }
+      if (current.dialect === normalizedDialect) {
+        return false;
+      }
+      const repaired: SchemaFile = {
+        ...current,
+        dialect: normalizedDialect,
+      };
+      await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), repaired);
+      return true;
+    });
   }
 
   async saveSchema(
@@ -867,38 +1037,62 @@ export class ProjectStore {
     const meta = await this.getProject(projectId);
     if (!meta) throw new Error(`Project ${projectId} not found`);
 
-    // Read existing file and skip write if schema data is identical
-    // (avoids cachedAt churn that creates phantom git changes)
-    const existing = await this.getSchema(projectId);
-    if (existing && existing.version === 2) {
-      const oldData = JSON.stringify(existing.schemas);
-      const newData = JSON.stringify(schemas);
-      // If schemaHash is provided, also check if it matches
-      if (oldData === newData && (!schemaHash || existing.schemaHash === schemaHash)) {
-        return existing; // nothing changed — keep old cachedAt
+    let targetDialect = deriveSchemaDialect(dialect);
+    if (targetDialect === "unknown") {
+      targetDialect = deriveSchemaDialect(meta.engine);
+    }
+    if (targetDialect === "unknown" && meta.databaseId) {
+      try {
+        const db: DBMeta | undefined = await dbStoreInstance.getDB(meta.databaseId);
+        targetDialect = deriveSchemaDialect(db?.type);
+      } catch {
+        // db may not exist yet
       }
     }
 
-    const now = new Date().toISOString();
-    const file: SchemaFile = {
-      version: 2,
-      projectId,
-      databaseId: meta.databaseId || "",
-      dialect: (dialect ||
-        (meta.engine === "postgresql"
-          ? "postgresql"
-          : meta.engine === "mysql" || meta.engine === "mariadb"
-            ? "mysql"
-            : "sqlite")) as any,
-      schemas,
-      cachedAt: now,
-      relwaveVersion: "1.0.0",
-      schemaHash: schemaHash || "",
-    };
+    return this.withSchemaLock(projectId, async () => {
+      // Read existing file and skip write if schema data is identical
+      // (avoids cachedAt churn that creates phantom git changes)
+      const existing = await this.getSchema(projectId);
+      if (existing && existing.version === 2) {
+        const oldData = JSON.stringify(existing.schemas);
+        const newData = JSON.stringify(schemas);
+        // If schemaHash is provided, also check if it matches
+        if (oldData === newData && (!schemaHash || existing.schemaHash === schemaHash)) {
+          if (targetDialect !== "unknown" && existing.dialect !== targetDialect) {
+            const repaired: SchemaFile = {
+              ...existing,
+              dialect: targetDialect,
+            };
+            await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), repaired);
+            return repaired;
+          }
+          return existing; // nothing changed — keep old cachedAt
+        }
+      }
 
-    await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), file);
+      const now = new Date().toISOString();
+      const resolvedDialect: SchemaFile["dialect"] =
+        targetDialect !== "unknown"
+          ? targetDialect
+          : existing?.dialect && existing.dialect !== "unknown"
+            ? existing.dialect
+            : "unknown";
+      const file: SchemaFile = {
+        version: 2,
+        projectId,
+        databaseId: meta.databaseId || "",
+        dialect: resolvedDialect,
+        schemas,
+        cachedAt: now,
+        relwaveVersion: "1.0.0",
+        schemaHash: schemaHash || "",
+      };
 
-    return file;
+      await this.writeJSON(this.projectFile(projectId, PROJECT_FILES.schema), file);
+
+      return file;
+    });
   }
 
   async getERDiagram(projectId: string): Promise<ERDiagramFile | null> {
@@ -1557,67 +1751,69 @@ export class ProjectStore {
       throw new Error(`Invalid ${PROJECT_FILES.metadata}: missing required fields`);
     }
 
-    // ---- 2. Check for duplicate project ID ----
     const id = sourceMeta.id;
-    const index = await this.loadIndex();
-    if (index.projects.some((p) => p.id === id)) {
-      throw new Error(`Project "${sourceMeta.name}" is already imported (id: ${id})`);
-    }
+    return this.withIndexLock(async () => {
+      // ---- 2. Check for duplicate project ID ----
+      const index = await this.loadIndex();
+      if (index.projects.some((p) => p.id === id)) {
+        throw new Error(`Project "${sourceMeta.name}" is already imported (id: ${id})`);
+      }
 
-    // ---- 3. Resolve engine from the linked database ----
-    let engine: string | undefined;
-    try {
-      const db: DBMeta | undefined = await dbStoreInstance.getDB(databaseId);
-      engine = db?.type;
-    } catch {
-      // db may not exist yet
-    }
+      // ---- 3. Resolve engine from the linked database ----
+      let engine: string | undefined;
+      try {
+        const db: DBMeta | undefined = await dbStoreInstance.getDB(databaseId);
+        engine = db?.type;
+      } catch {
+        // db may not exist yet
+      }
 
-    // ---- 4. Register the sourcePath so projectDir() resolves correctly ----
-    this.sourcePathCache.set(id, sourcePath);
+      // ---- 4. Register the sourcePath so projectDir() resolves correctly ----
+      this.sourcePathCache.set(id, sourcePath);
 
-    // Ensure subdirectories exist in the source dir (they should,
-    // but be defensive)
-    for (const sub of ["schema", "diagrams", "queries"]) {
-      ensureDir(path.join(sourcePath, sub));
-    }
+      // Ensure subdirectories exist in the source dir (they should,
+      // but be defensive)
+      for (const sub of ["schema", "diagrams", "queries"]) {
+        ensureDir(path.join(sourcePath, sub));
+      }
 
-    // ---- 5. DO NOT modify relwave.json or sub-resource files ----
-    //      relwave.json keeps the original projectId & databaseId
-    //      so forks/clones never produce unnecessary diffs.
+      // ---- 5. DO NOT modify relwave.json or sub-resource files ----
+      //      relwave.json keeps the original projectId & databaseId
+      //      so forks/clones never produce unnecessary diffs.
 
-    // ---- 6. Ensure .gitignore exists in source dir ----
-    await this.ensureGitignore(id);
+      // ---- 6. Ensure .gitignore exists in source dir ----
+      await this.ensureGitignore(id);
 
-    // ---- 7. Write databaseId to local config (git-ignored) ----
-    const localConfig: LocalConfig = { databaseId };
-    const localPath = path.join(sourcePath, PROJECT_FILES.localConfig);
-    const existingLocal = fsSync.existsSync(localPath)
-      ? await this.readJSON<LocalConfig>(localPath)
-      : null;
-    await this.writeJSON(localPath, { ...existingLocal, ...localConfig });
+      // ---- 7. Write databaseId to local config (git-ignored) ----
+      const localConfig: LocalConfig = { databaseId };
+      const localPath = path.join(sourcePath, PROJECT_FILES.localConfig);
+      const existingLocal = fsSync.existsSync(localPath)
+        ? await this.readJSON<LocalConfig>(localPath)
+        : null;
+      await this.writeJSON(localPath, { ...existingLocal, ...localConfig });
 
-    // ---- 8. Add to the global index ----
-    const now = new Date().toISOString();
-    index.projects.push({
-      id,
-      name: sourceMeta.name,
-      description: sourceMeta.description,
-      engine: engine ?? sourceMeta.engine,
-      databaseId,
-      sourcePath,
-      createdAt: sourceMeta.createdAt ?? now,
-      updatedAt: now,
+      // ---- 8. Add to the global index ----
+      const now = new Date().toISOString();
+      index.projects.push({
+        id,
+        name: sourceMeta.name,
+        description: sourceMeta.description,
+        engine: engine ?? sourceMeta.engine,
+        databaseId,
+        sourcePath,
+        createdAt: sourceMeta.createdAt ?? now,
+        updatedAt: now,
+      });
+      await this.saveIndex(index);
+
+      // ---- 9. Return effective metadata (with local databaseId) ----
+      return {
+        ...sourceMeta,
+        engine: engine ?? sourceMeta.engine,
+        databaseId,
+        sourcePath,
+      };
     });
-    await this.saveIndex(index);
-
-    // ---- 9. Return effective metadata (with local databaseId) ----
-    return {
-      ...sourceMeta,
-      engine: engine ?? sourceMeta.engine,
-      databaseId,
-      sourcePath,
-    };
   }
 }
 

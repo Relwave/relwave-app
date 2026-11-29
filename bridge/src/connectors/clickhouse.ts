@@ -1,6 +1,6 @@
 import { createClient, type ClickHouseClient } from "@clickhouse/client";
-import { ClickHouseConfig, ClickHouseSchemaMetadataBatch } from "../types/clickhouse";
-export type { ClickHouseConfig, ClickHouseSchemaMetadataBatch };
+import { ClickHouseConfig } from "../types/clickhouse";
+export type { ClickHouseConfig };
 import {
   TableInfo,
   PrimaryKeyInfo,
@@ -533,6 +533,149 @@ export async function getTableDetails(
   return columns;
 }
 
+export type ClickHouseSchemaMetadataBatch = {
+  tables: Map<
+    string,
+    {
+      columns: ColumnDetail[];
+      primaryKeys: PrimaryKeyInfo[];
+      reportedPrimaryKeys?: string[];
+      foreignKeys: ForeignKeyInfo[];
+      indexes: IndexInfo[];
+      uniqueConstraints: UniqueConstraintInfo[];
+      checkConstraints: CheckConstraintInfo[];
+    }
+  >;
+  indexMetadataError?: unknown;
+  primaryKeyMetadataError?: string;
+  columnMetadataErrors?: Record<string, string>;
+  columnMetadataError?: string;
+};
+
+function parseClickHouseKeyColumns(sortingKey: unknown, primaryKey: unknown): string[] | null {
+  if (typeof sortingKey !== "string" && typeof primaryKey !== "string") {
+    return null;
+  }
+  const rawSorting = typeof sortingKey === "string" ? sortingKey.trim() : "";
+  const rawPrimary = typeof primaryKey === "string" ? primaryKey.trim() : "";
+  const raw = rawSorting || rawPrimary;
+  if (!raw || /^tuple\s*\(\s*\)$/i.test(raw)) {
+    return [];
+  }
+
+  let expr = raw;
+  while (expr.startsWith("(") && expr.endsWith(")")) {
+    let depth = 0;
+    let quote: string | null = null;
+    let wrapsAll = true;
+    for (let i = 0; i < expr.length; i++) {
+      const ch = expr[i];
+      if (quote) {
+        if (ch === "\\" && i + 1 < expr.length) {
+          i++;
+        } else if (ch === quote) {
+          if (expr[i + 1] === quote) {
+            i++;
+          } else {
+            quote = null;
+          }
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === "`") {
+        quote = ch;
+      } else if (ch === "(") {
+        depth++;
+      } else if (ch === ")") {
+        depth--;
+        if (depth === 0 && i < expr.length - 1) {
+          wrapsAll = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsAll || depth !== 0) break;
+    expr = expr.slice(1, -1).trim();
+  }
+  if (!expr || /^tuple\s*\(\s*\)$/i.test(expr)) {
+    return [];
+  }
+
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < expr.length) {
+        i++;
+      } else if (ch === quote) {
+        if (expr[i + 1] === quote) {
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    } else if (ch === "(") {
+      depth++;
+    } else if (ch === ")") {
+      if (depth > 0) depth--;
+    } else if (ch === "," && depth === 0) {
+      parts.push(expr.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(expr.slice(start).trim());
+
+  const cols: string[] = [];
+  for (const rawPart of parts) {
+    if (!rawPart) return null;
+    const part = rawPart.replace(/\s+(?:ASC|DESC)$/i, "").trim();
+    let colName: string | null = null;
+    if (
+      part.length >= 2 &&
+      ((part.startsWith("`") && part.endsWith("`")) || (part.startsWith('"') && part.endsWith('"')))
+    ) {
+      const q = part[0];
+      const inner = part.slice(1, -1);
+      let valid = true;
+      let unescaped = "";
+      for (let i = 0; i < inner.length; i++) {
+        const ch = inner[i];
+        if (ch === "\\" && i + 1 < inner.length) {
+          unescaped += inner[i + 1];
+          i++;
+        } else if (ch === q) {
+          if (inner[i + 1] === q) {
+            unescaped += q;
+            i++;
+          } else {
+            valid = false;
+            break;
+          }
+        } else {
+          unescaped += ch;
+        }
+      }
+      if (valid && unescaped) {
+        colName = unescaped;
+      }
+    } else if (/^[\p{L}_][\p{L}\p{N}_$]*$/u.test(part)) {
+      colName = part;
+    }
+    if (!colName) return null;
+    if (!cols.includes(colName)) {
+      cols.push(colName);
+    }
+  }
+  return cols;
+}
+
 export async function getSchemaMetadataBatch(
   cfg: ClickHouseConfig,
   schemaNameOrTables?: string | string[],
@@ -555,6 +698,7 @@ export async function getSchemaMetadataBatch(
     {
       columns: ColumnDetail[];
       primaryKeys: PrimaryKeyInfo[];
+      reportedPrimaryKeys?: string[];
       foreignKeys: ForeignKeyInfo[];
       indexes: IndexInfo[];
       uniqueConstraints: UniqueConstraintInfo[];
@@ -568,6 +712,7 @@ export async function getSchemaMetadataBatch(
       entry = {
         columns: [],
         primaryKeys: [],
+        reportedPrimaryKeys: undefined,
         foreignKeys: [],
         indexes: [],
         uniqueConstraints: [],
@@ -618,6 +763,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 2. Batch fetch columns
+  let batchColumnsError: unknown = null;
   try {
     const colRes = await client.query({
       query: CLICKHOUSE_BATCH_LIST_COLUMNS,
@@ -641,10 +787,12 @@ export async function getSchemaMetadataBatch(
       });
     }
   } catch (err: any) {
+    batchColumnsError = err;
     logger.warn({ err: err?.message, schema }, "ClickHouse CLICKHOUSE_BATCH_LIST_COLUMNS failed");
   }
 
   // 3. Batch fetch primary keys
+  let batchPrimaryKeysError: unknown = null;
   try {
     const pkRes = await client.query({
       query: CLICKHOUSE_BATCH_GET_PRIMARY_KEYS,
@@ -658,8 +806,15 @@ export async function getSchemaMetadataBatch(
       if (!tbl || (filterTables && !filterTables.has(tbl))) continue;
       const entry = getOrCreateTable(tbl);
       entry.primaryKeys.push({ column_name: r.column_name });
+      if (!entry.reportedPrimaryKeys) {
+        entry.reportedPrimaryKeys = [];
+      }
+      if (r.column_name && !entry.reportedPrimaryKeys.includes(r.column_name)) {
+        entry.reportedPrimaryKeys.push(r.column_name);
+      }
     }
   } catch (err: any) {
+    batchPrimaryKeysError = err;
     logger.warn(
       { err: err?.message, schema },
       "ClickHouse CLICKHOUSE_BATCH_GET_PRIMARY_KEYS failed",
@@ -667,6 +822,7 @@ export async function getSchemaMetadataBatch(
   }
 
   // 4. Batch fetch secondary indexes
+  let indexMetadataError: unknown;
   try {
     const idxRes = await client.query({
       query: CLICKHOUSE_BATCH_GET_INDEXES,
@@ -689,10 +845,9 @@ export async function getSchemaMetadataBatch(
       });
     }
   } catch (err: any) {
-    logger.debug(
-      { err: err?.message, schema },
-      "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES skipped/failed",
-    );
+    indexMetadataError = err ?? new Error("Unknown error");
+    const warnMsg = err instanceof Error ? err.message : String(err || "Unknown error");
+    logger.warn({ err: warnMsg, schema }, "ClickHouse CLICKHOUSE_BATCH_GET_INDEXES failed");
   }
 
   // 5. Direct fallback: If tablesMap is still empty after batch queries, query system.tables directly
@@ -714,17 +869,93 @@ export async function getSchemaMetadataBatch(
     }
   }
 
+  // 5b. Recover authoritative key order from system.tables when batch primary keys query failed
+  let primaryKeyMetadataError: string | undefined;
+  if (batchPrimaryKeysError) {
+    if (tablesMap.size > 0) {
+      try {
+        const pkOrderRes = await client.query({
+          query: `SELECT name, primary_key, sorting_key FROM system.tables WHERE database = {target_schema: String} ORDER BY name`,
+          query_params: { target_schema: schema, schema },
+          format: "JSONEachRow",
+        });
+        const pkOrderRows = (await pkOrderRes.json()) as any[];
+        const byTable = new Map<string, any>();
+        for (const row of pkOrderRows) {
+          if (row?.name) {
+            byTable.set(String(row.name), row);
+          }
+        }
+        for (const [tableName, entry] of tablesMap.entries()) {
+          const row = byTable.get(tableName);
+          if (
+            !row ||
+            (typeof row.sorting_key !== "string" && typeof row.primary_key !== "string")
+          ) {
+            primaryKeyMetadataError =
+              primaryKeyMetadataError ??
+              (batchPrimaryKeysError instanceof Error
+                ? batchPrimaryKeysError.message
+                : String(batchPrimaryKeysError || "Missing ClickHouse key metadata"));
+            continue;
+          }
+          const parsedKeys = parseClickHouseKeyColumns(row.sorting_key, row.primary_key);
+          if (parsedKeys === null) {
+            primaryKeyMetadataError =
+              primaryKeyMetadataError ??
+              `Unable to determine authoritative ClickHouse key order for '${schema}.${tableName}'`;
+            continue;
+          }
+          entry.reportedPrimaryKeys = parsedKeys;
+          if (entry.primaryKeys.length === 0 && parsedKeys.length > 0) {
+            entry.primaryKeys = parsedKeys.map((column_name) => ({ column_name }));
+          }
+        }
+      } catch (err: any) {
+        primaryKeyMetadataError =
+          err instanceof Error ? err.message : String(err || "Unknown error");
+        logger.warn(
+          { err: primaryKeyMetadataError, schema },
+          "ClickHouse fallback system.tables primary/sorting key query failed",
+        );
+      }
+    } else {
+      primaryKeyMetadataError =
+        batchPrimaryKeysError instanceof Error
+          ? batchPrimaryKeysError.message
+          : String(batchPrimaryKeysError || "Unknown error");
+    }
+  }
+
   // 6. Guaranteed population: Ensure every table in tablesMap has columns and primary keys populated
+  const columnMetadataErrors: Record<string, string> = {};
+  let columnFallbackError: unknown = null;
+  let hasLoadedColumns = false;
   for (const [tableName, entry] of tablesMap.entries()) {
     if (entry.columns.length === 0) {
       try {
         const fallbackCols = await getTableDetails(cfg, schema, tableName);
         if (fallbackCols && fallbackCols.length > 0) {
           entry.columns = fallbackCols;
+        } else if (batchColumnsError) {
+          const msg =
+            batchColumnsError instanceof Error
+              ? batchColumnsError.message
+              : String(batchColumnsError || "unknown error");
+          columnMetadataErrors[tableName] = msg;
         }
       } catch (err: any) {
-        logger.warn({ err: err?.message, schema, tableName }, "Fallback getTableDetails failed");
+        columnFallbackError = err;
+        const msg = err instanceof Error ? err.message : String(err || "unknown error");
+        logger.warn({ err: msg, schema, tableName }, "Fallback getTableDetails failed");
+        columnMetadataErrors[tableName] = msg;
       }
+    }
+    if (entry.columns.length > 0) {
+      hasLoadedColumns = true;
+    }
+    if (!batchPrimaryKeysError && entry.reportedPrimaryKeys === undefined) {
+      entry.reportedPrimaryKeys = [];
     }
     if (entry.primaryKeys.length === 0) {
       try {
@@ -738,7 +969,53 @@ export async function getSchemaMetadataBatch(
     }
   }
 
-  return { tables: tablesMap };
+  if (batchPrimaryKeysError) {
+    let unrecoveredKeyTable: string | null = null;
+    for (const [tableName, entry] of tablesMap.entries()) {
+      if (entry.reportedPrimaryKeys === undefined) {
+        unrecoveredKeyTable = tableName;
+        break;
+      }
+    }
+    if (unrecoveredKeyTable) {
+      primaryKeyMetadataError =
+        primaryKeyMetadataError ??
+        `Unable to determine authoritative ClickHouse key order for '${schema}.${unrecoveredKeyTable}'`;
+    } else {
+      primaryKeyMetadataError = undefined;
+    }
+  }
+
+  const failedColumnTables = Object.keys(columnMetadataErrors);
+  if (batchColumnsError && (tablesMap.size === 0 || !hasLoadedColumns)) {
+    const rootCause = columnFallbackError ?? batchColumnsError;
+    const causeMsg =
+      rootCause instanceof Error
+        ? rootCause.message
+        : rootCause
+          ? String(rootCause)
+          : "unknown error";
+    const tableSuffix =
+      failedColumnTables.length > 0 ? ` (tables: ${failedColumnTables.join(", ")})` : "";
+    throw Object.assign(
+      new Error(
+        `Failed to retrieve ClickHouse column metadata for schema '${schema}'${tableSuffix}: ${causeMsg}`,
+      ),
+      { cause: rootCause },
+    );
+  }
+
+  const columnMetadataError =
+    failedColumnTables.length > 0
+      ? `Failed to retrieve ClickHouse column metadata for table(s) in schema '${schema}' (${failedColumnTables.join(", ")}): ${failedColumnTables.map((t) => `${t}: ${columnMetadataErrors[t]}`).join("; ")}`
+      : undefined;
+
+  return {
+    tables: tablesMap,
+    ...(indexMetadataError !== undefined ? { indexMetadataError } : {}),
+    ...(primaryKeyMetadataError !== undefined ? { primaryKeyMetadataError } : {}),
+    ...(failedColumnTables.length > 0 ? { columnMetadataErrors, columnMetadataError } : {}),
+  };
 }
 
 export function streamQueryCancelable(

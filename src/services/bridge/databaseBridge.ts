@@ -203,9 +203,25 @@ export class DatabaseBridge {
   // MongoDB Migration Engine RPC Methods
   // ==========================================
 
-  async listMongoMigrations(dbId: string, projectRoot?: string): Promise<MongoMigrationListResult> {
-    const res = await bridgeRequest("migration.list", { dbId, projectRoot });
+  async listMigrations(
+    dbId: string,
+    projectRoot?: string,
+    projectId?: string,
+  ): Promise<MongoMigrationListResult | { appliedMigrations: any[]; localMigrations: any[] }> {
+    const res = await this.bridgeFn("migration.list", {
+      dbId,
+      ...(projectRoot !== undefined ? { projectRoot } : {}),
+      ...(projectId !== undefined ? { projectId } : {}),
+    });
     return res?.data;
+  }
+
+  async listMongoMigrations(
+    dbId: string,
+    projectRoot?: string,
+    projectId?: string,
+  ): Promise<MongoMigrationListResult> {
+    return (await this.listMigrations(dbId, projectRoot, projectId)) as MongoMigrationListResult;
   }
 
   async validateMongoMigration(
@@ -218,18 +234,38 @@ export class DatabaseBridge {
 
   async applyMongoMigration(
     dbId: string,
-    options?: { version?: string; dryRun?: boolean; projectRoot?: string; ownerId?: string },
+    options?: {
+      version?: string;
+      dryRun?: boolean;
+      projectRoot?: string;
+      projectId?: string;
+      ownerId?: string;
+    },
   ): Promise<MongoMigrationApplyResult> {
-    const res = await bridgeRequest("migration.apply", { dbId, ...options });
+    const res = await this.bridgeFn("migration.apply", {
+      dbId,
+      ...(options?.version !== undefined ? { version: options.version } : {}),
+      ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
+      ...(options?.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
+      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+      ...(options?.ownerId !== undefined ? { ownerId: options.ownerId } : {}),
+    });
     return res?.data;
   }
 
   async rollbackMongoMigration(
     dbId: string,
     version: string,
-    options?: { force?: boolean; projectRoot?: string; ownerId?: string },
+    options?: { force?: boolean; projectRoot?: string; projectId?: string; ownerId?: string },
   ): Promise<MongoMigrationRollbackResult> {
-    const res = await bridgeRequest("migration.rollback", { dbId, version, ...options });
+    const res = await this.bridgeFn("migration.rollback", {
+      dbId,
+      version,
+      ...(options?.force !== undefined ? { force: options.force } : {}),
+      ...(options?.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
+      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+      ...(options?.ownerId !== undefined ? { ownerId: options.ownerId } : {}),
+    });
     return res?.data;
   }
 

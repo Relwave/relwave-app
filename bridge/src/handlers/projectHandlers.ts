@@ -5,6 +5,9 @@ import { DatabaseService } from "../services/databaseService";
 import { QueryExecutor } from "../services/queryExecutor";
 import { gitServiceInstance } from "../services/gitService";
 import { getConnector } from "../services/connectorRegistry";
+import { normalizeSchemaFile } from "../services/schemaSnapshotNormalizer";
+import { diffSchemas } from "../services/schemaDiffEngine";
+import { introspectLiveCanonicalAST } from "../services/liveSchemaIntrospector";
 import path from "path";
 
 /**
@@ -198,6 +201,16 @@ export class ProjectHandlers {
       // Get DB connection
       const { conn, dbType } = await this.dbService.getDatabaseConnection(project.databaseId);
       const dbSchema = (await this.queryExecutor.listSchemas(conn, dbType)) as any;
+      if (
+        dbSchema?.hasIncompleteMetadata ||
+        dbSchema?.schemas?.some((s: any) => s?.isMetadataIncomplete)
+      ) {
+        return this.rpc.sendError(id, {
+          code: "INCOMPLETE_METADATA_ERROR",
+          message:
+            "Schema metadata collection failed for one or more schemas. Retaining existing saved schema baseline.",
+        });
+      }
       const liveSchemas = dbSchema.schemas;
 
       // Generate schema hash from live schemas
@@ -579,8 +592,56 @@ export class ProjectHandlers {
       if (!projectId)
         return this.rpc.sendError(id, { code: "BAD_REQUEST", message: "Missing projectId" });
 
-      // Stub implementation for now
-      this.rpc.sendResponse(id, { ok: true, data: { driftDetected: false, differences: [] } });
+      const project = await projectStoreInstance.getProject(projectId);
+      if (!project) {
+        return this.rpc.sendError(id, { code: "NOT_FOUND", message: "Project not found" });
+      }
+
+      const savedSchema = await projectStoreInstance.getSchema(projectId);
+      if (
+        !savedSchema ||
+        (!savedSchema.schemaHash &&
+          (!savedSchema.schemas || savedSchema.schemas.length === 0) &&
+          !(savedSchema as any).collections?.length)
+      ) {
+        return this.rpc.sendResponse(id, {
+          ok: true,
+          data: {
+            driftDetected: false,
+            differences: [],
+            summary: { total: 0, safe: 0, warning: 0, destructive: 0 },
+          },
+        });
+      }
+
+      if (!project.databaseId) {
+        return this.rpc.sendError(id, {
+          code: "BAD_REQUEST",
+          message: "Project has no database ID",
+        });
+      }
+
+      const snapshotAST = normalizeSchemaFile(savedSchema);
+      const liveAST = await introspectLiveCanonicalAST(
+        this.dbService,
+        this.queryExecutor,
+        project.databaseId,
+      );
+      const result = diffSchemas(snapshotAST, liveAST, {
+        sourceLabel: "snapshot",
+        targetLabel: "live",
+      });
+
+      this.rpc.sendResponse(id, {
+        ok: true,
+        data: {
+          driftDetected: result.hasChanges,
+          differences: result.items,
+          summary: result.summary,
+          sourceLabel: result.sourceLabel,
+          targetLabel: result.targetLabel,
+        },
+      });
     } catch (e: any) {
       this.logger?.error({ e }, "project.getDrift failed");
       this.rpc.sendError(id, { code: "IO_ERROR", message: String(e) });

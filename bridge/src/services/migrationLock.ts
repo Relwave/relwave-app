@@ -10,13 +10,16 @@ export interface MigrationLock {
   updatedAt: string;
 }
 
-export async function getLockFilePath(dbId: string): Promise<string> {
-  const migrationsDir = await projectStoreInstance.resolveMigrationsDir(dbId);
-  return path.join(migrationsDir, "migration.lock.json");
+export async function getLockFilePath(dbId: string, migrationsDir?: string): Promise<string> {
+  const dir = migrationsDir ?? (await projectStoreInstance.resolveMigrationsDir(dbId));
+  return path.join(dir, "migration.lock.json");
 }
 
-export async function readMigrationLock(dbId: string): Promise<MigrationLock | null> {
-  const lockPath = await getLockFilePath(dbId);
+export async function readMigrationLock(
+  dbId: string,
+  migrationsDir?: string,
+): Promise<MigrationLock | null> {
+  const lockPath = await getLockFilePath(dbId, migrationsDir);
   if (!fsSync.existsSync(lockPath)) return null;
 
   try {
@@ -31,8 +34,9 @@ export async function writeMigrationLock(
   dbId: string,
   schemaHash: string,
   appliedMigrations: string[],
+  migrationsDir?: string,
 ): Promise<void> {
-  const lockPath = await getLockFilePath(dbId);
+  const lockPath = await getLockFilePath(dbId, migrationsDir);
   const lockData: MigrationLock = {
     version: "1",
     schemaHash,
@@ -44,8 +48,12 @@ export async function writeMigrationLock(
   await fs.writeFile(lockPath, JSON.stringify(lockData, null, 2), "utf8");
 }
 
-export async function verifyMigrationLock(dbId: string, targetHash: string): Promise<boolean> {
-  const lock = await readMigrationLock(dbId);
+export async function verifyMigrationLock(
+  dbId: string,
+  targetHash: string,
+  migrationsDir?: string,
+): Promise<boolean> {
+  const lock = await readMigrationLock(dbId, migrationsDir);
   if (!lock) return false;
   return lock.schemaHash === targetHash;
 }

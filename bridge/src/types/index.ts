@@ -20,6 +20,8 @@ export * from "./mongo";
 export * from "./mongoMigration";
 export * from "./mongoBulk";
 export * from "./ai";
+export * from "./schemaDiff";
+export * from "./performance";
 export { SSHConfig } from "./common";
 
 export enum DBType {

@@ -517,11 +517,48 @@ export class GitService {
   /**
    * Read a file's content at a given git ref (HEAD, branch, commit hash).
    * Returns null if the file doesn't exist at that ref.
+   * Validates ref and relative filePath against unsafe characters or path traversal.
    */
   async getFileAtRef(dir: string, filePath: string, ref = "HEAD"): Promise<string | null> {
+    const hasControlChars = (value: string): boolean => {
+      for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) return true;
+      }
+      return false;
+    };
+
+    if (!ref || typeof ref !== "string") {
+      throw new GitError("INVALID_REF", "Git ref must be a non-empty string");
+    }
+    if (ref.startsWith("-") || /\s/.test(ref) || ref.includes("..") || hasControlChars(ref)) {
+      throw new GitError("INVALID_REF", `Unsafe or invalid git ref: ${ref}`);
+    }
+
+    if (!filePath || typeof filePath !== "string") {
+      throw new GitError("INVALID_PATH", "Relative path must be a non-empty string");
+    }
+    if (
+      hasControlChars(filePath) ||
+      path.isAbsolute(filePath) ||
+      filePath.startsWith("/") ||
+      filePath.startsWith("\\") ||
+      /^[a-zA-Z]:/.test(filePath)
+    ) {
+      throw new GitError("INVALID_PATH", `Unsafe or non-relative path: ${filePath}`);
+    }
+
+    const posixPath = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!posixPath || posixPath.split("/").includes("..")) {
+      throw new GitError("INVALID_PATH", `Path traversal is not allowed: ${filePath}`);
+    }
+
     try {
-      return await this.git(dir, "show", `${ref}:${filePath}`);
-    } catch {
+      return await this.git(dir, "show", `${ref}:${posixPath}`);
+    } catch (err: any) {
+      if (err?.message === "Git is not installed or not on PATH") {
+        throw err;
+      }
       return null; // file doesn't exist at this ref
     }
   }

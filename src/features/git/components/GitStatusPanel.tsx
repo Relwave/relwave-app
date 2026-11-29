@@ -13,6 +13,7 @@ import {
   Eye,
   RotateCcw,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,8 @@ import { toast } from "sonner";
 import type { GitFileChange } from "@/features/git/types";
 import { gitService } from "@/services/bridge/git";
 import { projectService } from "@/services/bridge/project";
+import { useProject } from "@/features/project/hooks/useProjectQueries";
+import { SchemaDiffMigrationDialog } from "@/features/database/components/SchemaDiffMigrationDialog";
 import { GitHistoryGraph } from "./GitHistoryGraph";
 import { GitStatusPanelLoadingState } from "./GitStatusPanelLoadingState";
 
@@ -102,6 +105,8 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
   const [diffLoading, setDiffLoading] = useState(false);
 
   const [syncing, setSyncing] = useState(false);
+  const [schemaDiffDialogOpen, setSchemaDiffDialogOpen] = useState(false);
+  const { data: project } = useProject(projectId || undefined);
 
   if (!projectDir) {
     return (
@@ -213,6 +218,15 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
               <ArrowUp className="h-3.5 w-3.5" /> Migration Sync
             </span>
             <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setSchemaDiffDialogOpen(true)}
+                className="h-7 text-xs gap-1"
+              >
+                <Sparkles className="h-3 w-3" />
+                Generate Migration from Diff
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -424,6 +438,20 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
           </div>
         </DialogContent>
       </Dialog>
+
+      {projectId && (
+        <SchemaDiffMigrationDialog
+          open={schemaDiffDialogOpen}
+          onOpenChange={setSchemaDiffDialogOpen}
+          projectId={projectId}
+          dbId={project?.databaseId}
+          projectDir={projectDir}
+          onSaved={() => {
+            refetchStatus();
+            refetchChanges();
+          }}
+        />
+      )}
     </div>
   );
 }

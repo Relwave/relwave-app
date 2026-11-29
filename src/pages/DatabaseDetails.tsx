@@ -18,6 +18,7 @@ import ConfirmDialog from "@/components/shared/ConfirmDialog";
 import { DatabaseErrorView } from "@/features/database/components/DatabaseErrorView";
 import { DataViewPanel } from "@/features/database/components/DataViewPanel";
 import { MigrationsPanel } from "@/features/database/components";
+import { IndexHealthPanel } from "@/features/database/components/IndexHealthPanel";
 import InsertDataDialog from "@/features/database/components/InsertDataDialog";
 import EditRowDialog from "@/features/database/components/EditRowDialog";
 import { ChartVisualization } from "@/features/chart/components";
@@ -54,6 +55,8 @@ const DatabaseDetail = () => {
     setActivePanel,
     chartOpen,
     setChartOpen,
+    indexHealthOpen,
+    setIndexHealthOpen,
     insertDialogOpen,
     setInsertDialogOpen,
     sidebarOpen,
@@ -146,11 +149,6 @@ const DatabaseDetail = () => {
     });
   }, [isNosql, queryClient]);
 
-  // Migrations
-  const { data: migrationsResponse } = useMigrations(isNosql ? undefined : dbId);
-  const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };
-  const baselined = migrationsResponse?.baselined || false;
-
   // Project sync
   const { data: schemaData, refetch: refetchSchema } = useFullSchema(isNosql ? undefined : dbId);
   const { projectId, importAnalysis, importAnalysisLoading, refetchImportAnalysis } =
@@ -159,6 +157,14 @@ const DatabaseDetail = () => {
   const effectiveProjectId = isNosql ? (noSqlProject?.id ?? null) : projectId;
   const { data: projectDir } = useProjectDir(effectiveProjectId ?? undefined);
   const [migrationSyncDismissed, setMigrationSyncDismissed] = useState(false);
+
+  // Migrations
+  const { data: migrationsResponse } = useMigrations(
+    isNosql ? undefined : dbId,
+    projectId ?? undefined,
+  );
+  const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };
+  const baselined = migrationsResponse?.baselined || false;
 
   // Keyboard shortcut listener: Alt+1..9 switches active database panel
   useEffect(() => {
@@ -303,7 +309,12 @@ const DatabaseDetail = () => {
       case "migrations":
         return (
           <div className="p-6 h-full" key={`mig-${dbId}`}>
-            <MigrationsPanel dbId={dbId || ""} migrations={migrationsData} baselined={baselined} />
+            <MigrationsPanel
+              dbId={dbId || ""}
+              projectId={projectId ?? undefined}
+              migrations={migrationsData}
+              baselined={baselined}
+            />
           </div>
         );
       default:
@@ -328,6 +339,7 @@ const DatabaseDetail = () => {
             onToggleSidebar={toggleSidebar}
             onRefresh={fetchTables}
             onMigrationsOpen={() => setActivePanel("migrations")}
+            onIndexHealthOpen={() => setIndexHealthOpen(true)}
             onExport={exportAllTables}
             isExporting={isExporting}
             onChart={() => setChartOpen(true)}
@@ -401,6 +413,23 @@ const DatabaseDetail = () => {
         width="60%"
       >
         {selectedTable && <ChartVisualization selectedTable={selectedTable} dbId={dbId} />}
+      </SlideOutPanel>
+
+      {/* Index Health */}
+      <SlideOutPanel
+        isOpen={indexHealthOpen}
+        onClose={() => setIndexHealthOpen(false)}
+        title="Index Health"
+        width="65%"
+      >
+        {dbId && (
+          <IndexHealthPanel
+            key={dbId}
+            dbId={dbId}
+            projectId={effectiveProjectId ?? undefined}
+            enabled={indexHealthOpen}
+          />
+        )}
       </SlideOutPanel>
 
       {/* Insert */}

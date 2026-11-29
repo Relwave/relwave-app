@@ -4,6 +4,7 @@ import { AIService } from "../services/aiService";
 import { AIError } from "../ai/providers/types";
 import {
   AIAnalyzeSchemaParams,
+  AIAnalyzePerformanceParams,
   AIExplainQueryParams,
   AIRecommendChartParams,
   AITestConnectionParams,
@@ -14,12 +15,19 @@ import {
   hashSchemaAnalysis,
   hashQueryExplanation,
   hashChartRecommendation,
+  hashPerformanceAnalysis,
 } from "../services/aiCacheService";
 import { aiHistoryStore } from "../services/aiHistoryStore";
 import { buildSchemaAnalysisPrompt } from "../ai/prompts/schema-analysis";
 import { buildQueryExplanationPrompt } from "../ai/prompts/query-explanation";
 import { buildChartRecommendationPrompt } from "../ai/prompts/chart-recommendation";
 import { parseChartRecommendation } from "../ai/prompts/chart-recommendation";
+import {
+  buildPerformanceCopilotPrompt,
+  parsePerformanceCopilotResponse,
+  redactExplainPlanLiterals,
+  redactQueryLiterals,
+} from "../ai/prompts/performance-copilot";
 import fsSync from "fs";
 import { AI_SETTINGS_FILE, CONFIG_FOLDER, ensureDir } from "../utils/config";
 
@@ -198,6 +206,68 @@ export class AIHandlers {
       });
     } catch (err) {
       this.logger?.error({ err }, "ai.recommendChart failed");
+      const msg = err instanceof AIError ? err.originalMessage : String(err);
+      const code = err instanceof AIError ? err.code : "UNKNOWN";
+      this.rpc.sendError(id, { code, message: msg });
+    }
+  }
+
+  /**
+   * Analyze a query + normalized EXPLAIN plan (+ optional index health) via AI Performance Copilot.
+   */
+  async handleAnalyzePerformance(params: AIAnalyzePerformanceParams, id: number | string) {
+    try {
+      if (!params?.input?.query?.trim() || !params?.input?.plan) {
+        return this.rpc.sendError(id, {
+          code: "BAD_REQUEST",
+          message: "Missing query or explain plan.",
+        });
+      }
+
+      const redacted =
+        params.settings?.defaultProvider !== "ollama" && params.input.redactLiterals !== false;
+      const effectiveQuery = redacted
+        ? redactQueryLiterals(params.input.query)
+        : params.input.query;
+      const effectivePlan = redacted
+        ? redactExplainPlanLiterals(params.input.plan)
+        : params.input.plan;
+      const effectiveInput = {
+        ...params.input,
+        query: effectiveQuery,
+        plan: effectivePlan,
+      };
+
+      const hash = hashPerformanceAnalysis(effectiveInput, params.datasourceName);
+      const { system, user } = buildPerformanceCopilotPrompt(effectiveInput);
+      const prompt = `${system}\n\n${user}`;
+
+      const result = await getOrCall({
+        feature: "performance-copilot",
+        hash,
+        settings: params.settings,
+        prompt,
+        callFn: async () => {
+          const provider = this.aiService.resolveProvider(params.settings);
+          return provider.generateText(system, user);
+        },
+        meta: { datasource_id: params.datasourceName, table_name: params.tableName },
+        skipCache: params.skipCache,
+      });
+
+      const parsed = parsePerformanceCopilotResponse(result.response);
+
+      this.rpc.sendResponse(id, {
+        ok: true,
+        data: {
+          ...parsed,
+          redacted,
+          cached: result.cached,
+          createdAt: result.createdAt,
+        },
+      });
+    } catch (err) {
+      this.logger?.error({ err }, "ai.analyzePerformance failed");
       const msg = err instanceof AIError ? err.originalMessage : String(err);
       const code = err instanceof AIError ? err.code : "UNKNOWN";
       this.rpc.sendError(id, { code, message: msg });

@@ -1,7 +1,8 @@
 import { Logger } from "pino";
 import { Rpc } from "../types";
-import { DatabaseService } from "../services/databaseService";
+import { DatabaseService, isOfflineError } from "../services/databaseService";
 import { QueryExecutor } from "../services/queryExecutor";
+import { collectIndexHealth } from "../services/indexStatsService";
 import { MongoApiError, mapMongoError } from "../connectors/mongo";
 
 export class IndexHandlers {
@@ -135,6 +136,44 @@ export class IndexHandlers {
       this.rpc.sendResponse(id, { ok: true, data });
     } catch (e) {
       this.sendMongoError(id, e);
+    }
+  }
+
+  /** Handle index.getHealth — collect index usage, unused, and duplicate diagnostics. */
+  async handleGetIndexHealth(params: any, id: number | string): Promise<void> {
+    try {
+      const { dbId, tableOrCollection } = params || {};
+      if (!dbId) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing dbId",
+        });
+      }
+
+      const data = await this.dbService.withConnection(dbId, (conn, _db, dbType) =>
+        collectIndexHealth(conn, dbType, { tableOrCollection }),
+      );
+      this.rpc.sendResponse(id, { ok: true, data });
+    } catch (e: any) {
+      if (isOfflineError(e)) {
+        this.logger.warn({ e, dbId: params?.dbId }, "index.getHealth skipped: database is offline");
+        return this.rpc.sendResponse(id, {
+          ok: true,
+          data: {
+            dialect: "unknown",
+            indexes: [],
+            unusedIndexes: [],
+            duplicateIndexes: [],
+            summary: { total: 0, unusedCount: 0, duplicateCount: 0, totalSizeBytes: 0 },
+          },
+          isOffline: true,
+        });
+      }
+      this.logger.error({ err: e }, "index.getHealth failed");
+      this.rpc.sendError(id, {
+        code: e?.code || "IO_ERROR",
+        message: e?.message || String(e),
+      });
     }
   }
 }
