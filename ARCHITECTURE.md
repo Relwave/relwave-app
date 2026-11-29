@@ -2,7 +2,7 @@
 
 RelWave is a local-first, cross-platform desktop database management and schema visualization client. It bridges the performance of low-level native database drivers with a modern desktop user experience, offering first-class Git-native schema versioning, visual ER modeling, and engine-aware query workspaces.
 
-This document describes the system architecture, component boundaries, process interactions, data flows, and subsystem implementations across the codebase as of the official v1.3.0 release.
+This document describes the system architecture, component boundaries, process interactions, data flows, and subsystem implementations across the codebase as of the official v1.4.0 release.
 
 ---
 
@@ -50,15 +50,18 @@ This document describes the system architecture, component boundaries, process i
     - [5.8.9 Streaming Bulk Operations Engine](#589-streaming-bulk-operations-engine)
     - [5.8.10 Declarative Migration Engine & Distributed Mutex](#5810-declarative-migration-engine--distributed-mutex)
     - [5.8.11 Index Management & Performance Analysis](#5811-index-management--performance-analysis)
-- [6. Git-Native Schema Versioning](#6-git-native-schema-versioning)
+- [6. Git-Native Schema Versioning & Auto-Migrations](#6-git-native-schema-versioning--auto-migrations)
   - [6.1 Repository Scaffolding & Storage](#61-repository-scaffolding--storage)
   - [6.2 Schema Snapshotting & Comparison](#62-schema-snapshotting--comparison)
-  - [6.3 Drift Detection & Reversibility](#63-drift-detection--reversibility)
-  - [6.4 Migration Tracking & Verification](#64-migration-tracking--verification)
+  - [6.3 Canonical Schema AST & Deterministic Normalization](#63-canonical-schema-ast--deterministic-normalization)
+  - [6.4 Deterministic Drift Diff Engine & Safety Classification](#64-deterministic-drift-diff-engine--safety-classification)
+  - [6.5 Dialect-Aware Automated Migration Generation](#65-dialect-aware-automated-migration-generation)
+  - [6.6 Migration Tracking, Reversibility & Guardrails](#66-migration-tracking-reversibility--guardrails)
 - [7. AI Architecture](#7-ai-architecture)
   - [7.1 Provider Strategy](#71-provider-strategy)
   - [7.2 Engine-Aware Prompt Context](#72-engine-aware-prompt-context)
   - [7.3 Response Caching & Execution History](#73-response-caching--execution-history)
+  - [7.4 AI Performance Copilot & Query Literal Privacy Redaction](#74-ai-performance-copilot--query-literal-privacy-redaction)
 - [8. Security & Operational Reliability](#8-security--operational-reliability)
   - [8.1 Credential Storage & Encryption Implementation](#81-credential-storage--encryption-implementation)
   - [8.2 SSH Tunneling Architecture](#82-ssh-tunneling-architecture)
@@ -68,6 +71,9 @@ This document describes the system architecture, component boundaries, process i
   - [9.1 Multi-Stage Build Pipeline](#91-multi-stage-build-pipeline)
   - [9.2 Native Addon Handling & Sidecar Bundling](#92-native-addon-handling--sidecar-bundling)
   - [9.3 Target Platform Matrix](#93-target-platform-matrix)
+- [10. Execution Telemetry & Cross-Engine Index Health Subsystem](#10-execution-telemetry--cross-engine-index-health-subsystem)
+  - [10.1 Query Execution Plan Profiling (EXPLAIN / EXPLAIN ANALYZE) & Safety Rules](#101-query-execution-plan-profiling-explain--explain-analyze--safety-rules)
+  - [10.2 Cross-Engine Index Telemetry & Redundant Index Detection](#102-cross-engine-index-telemetry--redundant-index-detection)
 
 ---
 
@@ -247,10 +253,11 @@ The frontend communicates with the bridge via singleton services under `src/serv
 
 - `bridgeClient.ts`: Core protocol implementation. Handles request ID generation, JSON string framing, pending Promise registries, and event routing.
 - `databaseBridge.ts`: Connection CRUD, schema introspection, stats retrieval.
-- `query.ts`: Cancelable query execution, batch listeners.
+- `query.ts`: Cancelable query execution, batch listeners, and execution plan profiling (`query.explainPlan`).
 - `git.ts`: Branch management, commits, staging, diff generation.
-- `migration.ts`: SQL migration generation, apply, rollback, baselining.
-- `ai.ts`: Natural language query generation, provider configuration.
+- `migration.ts`: SQL migration generation, apply, rollback, baselining, schema diffing (`migration.diffSchema`, `migration.generateFromDiff`), and index scaffolding.
+- `indexHealth.ts`: Cross-engine index health telemetry (`index.getHealth`) and drop migration scaffolding.
+- `ai.ts`: Natural language query generation, provider configuration, and AI Performance Copilot (`ai.analyzePerformance`).
 
 ---
 
@@ -315,11 +322,12 @@ The entry point of the bridge is `bridge/src/index.ts`. It initializes:
 Method routing is modularized:
 
 - `db.*`: Handled by `databaseHandlers.ts` (connection management, stats, schema introspection).
-- `query.*`: Handled by `queryHandlers.ts` (cancelable execution, explain plans, batch streaming).
+- `query.*`: Handled by `queryHandlers.ts` (cancelable execution, explain plans via `query.explainPlan`, batch streaming).
 - `git.*`: Handled by `gitHandlers.ts` and `gitAdvancedHandlers.ts` (versioning, commits, diffs).
-- `migration.*`: Handled by `migrationHandlers.ts` (SQL migrations and MongoDB migrations).
+- `migration.*`: Handled by `migrationHandlers.ts` (SQL/MongoDB migrations, schema diffing via `migration.diffSchema`, migration generation via `migration.generateFromDiff`, index migration scaffolding via `migration.scaffoldIndexMigration`).
+- `index.*`: Handled by `indexHandlers.ts` (cross-engine index health diagnostics via `index.getHealth`).
 - `mongo.*`: Handled by `mongoBulkHandlers.ts` and `mongoRelationshipHandlers.ts`.
-- `ai.*`: Handled by `aiHandlers.ts` (natural language query generation, provider health).
+- `ai.*`: Handled by `aiHandlers.ts` (natural language query generation, provider health, performance copilot via `ai.analyzePerformance`).
 - `monitoring.*`: Handled by `monitoringHandlers.ts`.
 
 ### 4.2 Session Management & Query Streaming
@@ -607,20 +615,45 @@ When a user snapshots a database:
 - **SQL Engines:** Introspects tables, columns, indexes, foreign keys, and constraints; formats them into clean, deterministic SQL DDL scripts.
 - **MongoDB:** Extracts collection configurations, validator schemas, index specifications, and inferred field types into canonical JSON snapshots.
 
-### 6.3 Drift Detection & Reversibility
+### 6.3 Canonical Schema AST & Deterministic Normalization
 
-RelWave compares the live database catalog against the schema committed in the active Git branch:
+To allow deterministic cross-dialect and cross-revision comparisons, RelWave compiles schemas into an intermediate representation defined in `bridge/src/types/schemaDiff.ts`:
 
-1. **Added Entities:** Tables/collections that exist in the live database but not in the Git snapshot.
-2. **Modified Entities:** Column type mismatches, missing indexes, altered constraints, or modified MongoDB validators.
-3. **Dropped Entities:** Tables/collections committed in Git that no longer exist in the database.
+- **AST Representation (`CanonicalSchemaAST`):** Captures tables, columns (with canonical data types, nullability, defaults, primary key flags), indexes (unique flags, column order, partial filter expressions), foreign keys (reference tables, column mappings, ON DELETE/UPDATE actions), and check constraints.
+- **Normalization (`schemaSnapshotNormalizer.ts`):** Strips non-semantic differences such as formatting whitespace, identifier quoting, and comments (including SQL `--`, `/* ... */`, and MySQL `#` comments). Normalizes dialect type aliases (e.g. `INT`, `INTEGER`, `INT4` -> `integer`) and sorts all AST nodes deterministically.
+- **Live Introspection (`liveSchemaIntrospector.ts`):** Queries live database catalogs and compiles them directly into `CanonicalSchemaAST`, filtering out internal migration bookkeeping tables (`schema_migrations`, `_relwave_migrations`).
 
-The UI displays a visual diff allowing developers to inspect drift before applying migrations or committing changes.
+### 6.4 Deterministic Drift Diff Engine & Safety Classification
 
-### 6.4 Migration Tracking & Verification
+`bridge/src/services/schemaDiffEngine.ts` computes pure semantic diffs between two `CanonicalSchemaAST` instances:
 
-- **SQL Databases:** Tracks migrations in the standard `schema_migrations` table with version hashes and execution timestamps.
-- **MongoDB:** Tracks migrations in `_relwave_migrations` with step execution summaries, duration metrics, and rollback manifests.
+1. **Comparison Targets:** Supports `live-vs-snapshot`, `live-vs-ref` (comparing live database against any Git revision/branch), and `ref-vs-ref` (comparing two Git revisions).
+2. **Safety Level Classification:**
+   - `safe`: Additions that cannot cause data loss or break existing queries (e.g. new nullable column, new index, new table).
+   - `warning`: Alterations that might require validation (e.g. new non-null column with default value, modified index).
+   - `destructive`: Operations with risk of data loss (e.g. dropped tables, dropped columns, narrowing data types).
+3. **Rename Candidate Heuristics:** Detects probable column or table renames by pairing dropped and created entities with identical data types, constraints, and ordinal positions.
+
+### 6.5 Dialect-Aware Automated Migration Generation
+
+`bridge/src/services/migrationGenerator.ts` translates `SchemaDiffResult` into reversible migration files:
+
+- **PostgreSQL:** Emits `ALTER TABLE` statements and creates/drops indexes using `CONCURRENTLY` to avoid production locking.
+- **SQLite (12-Step Rebuild):** Because SQLite does not support arbitrary `ALTER TABLE` operations (e.g. dropping columns or altering constraints), the generator synthesizes a transactional 12-step rebuild procedure:
+  1. Creates a temporary table with the new schema.
+  2. Copies data from the old table to the temporary table.
+  3. Drops the original table.
+  4. Renames the temporary table to the target name.
+  5. Rebuilds indexes and triggers.
+  6. Executes `PRAGMA foreign_key_check` before committing to enforce referential integrity.
+- **MySQL / MariaDB / DuckDB / ClickHouse:** Emits engine-appropriate DDL statements (`ALTER TABLE ... ADD COLUMN`, `MODIFY COLUMN`, `DROP COLUMN`).
+- **MongoDB:** Emits declarative `.mql.json` manifests containing forward execution steps (`createCollection`, `createIndex`, `dropIndex`) and inverse rollback compensation steps.
+
+### 6.6 Migration Tracking, Reversibility & Guardrails
+
+- **Tracking:** SQL databases track applied migrations in `schema_migrations`; MongoDB tracks migrations in `_relwave_migrations` with execution duration and monotonic lock tokens.
+- **Destructive Confirmation Guardrail:** When generating and saving migrations via `migration.generateFromDiff`, the bridge verifies the diff's safety level. If any change is classified as `destructive`, the save request is rejected with `DESTRUCTIVE_CONFIRMATION_REQUIRED` unless the user has explicitly confirmed (`confirmDestructive: true`).
+- **UI Diff Inspector:** `src/features/database/components/SchemaDiffMigrationDialog.tsx` displays a side-by-side visual diff, safety badges, and an interactive migration preview before writing to disk.
 
 ---
 
@@ -644,6 +677,16 @@ The AI engine (`bridge/src/services/nlSqlService.ts`) injects dialect-specific s
 
 - **Persistent Cache Storage:** `bridge/src/services/aiCacheService.ts` orchestrates cache-first AI invocations using local SQLite history storage (`aiHistoryStore.ts`). Its `getOrCall` workflow checks for cached entries via `aiHistoryStore.findByHash(hash, datasourceId)` using a deterministic SHA-256 hash of the feature and normalized input payload (schema structure, query details, or table metadata). On a cache miss, it calls the provider and stores the prompt, response, and token count via `aiHistoryStore.insert`.
 - **Execution History & Privacy:** Past natural language queries and generated outputs persist locally in SQLite on disk; stored prompts and outputs reflect user inputs and may contain sensitive values if included in the query text. Note that valid write, destructive, and schema queries return early for user confirmation without being written to `aiHistoryStore`. When query interpretation is requested, `nlSqlService` sends non-empty query result sets to the configured cloud AI provider, but does not bypass provider calls via cached lookups.
+
+### 7.4 AI Performance Copilot & Query Literal Privacy Redaction
+
+Integrated into `ExplainPlanDialog.tsx` via `bridge/src/ai/prompts/performance-copilot.ts` and `aiHandlers.ts` (`ai.analyzePerformance`):
+
+- **Real Telemetry Feeding:** The copilot analyzes actual database execution plans (`EXPLAIN` / `EXPLAIN ANALYZE`) alongside query text to identify root-cause bottlenecks (e.g. nested loop joins over sequential scans, sorting without index backing).
+- **Client-Side Query Literal Redaction:** To protect confidential data (PII, financial numbers, passwords, auth tokens), `redactQueryLiterals` replaces sensitive query literals (single/double-quoted strings, numeric values, hex literals, and UUIDs) with placeholders (`?`) before prompts leave the desktop environment.
+- **Structured Performance Insights:** Produces root-cause explanations, estimated speedup multipliers, and concrete index definitions.
+- **Automated Migration Scaffolding:** `migration.scaffoldIndexMigration` generates reversible `-- +up` / `-- +down` migration files directly from the recommended index definitions.
+- **Response Caching:** Invocations are cached under `"performance-copilot"` in `aiCacheService.ts` using SHA-256 plan hashes.
 
 ---
 
@@ -736,3 +779,34 @@ Native C++ modules cannot be bundled inside Node bytecode:
 | :---------- | :------------------------- | :------------------ | :---------------------------------- | :------------------------------------------------ |
 | **Windows** | `x86_64-pc-windows-msvc`   | NSIS (`.exe`)       | `bridge-x86_64-pc-windows-msvc.exe` | Job Object supervision, `duckdb.dll` bundled      |
 | **Linux**   | `x86_64-unknown-linux-gnu` | `.deb`, `.AppImage` | `bridge-x86_64-unknown-linux-gnu`   | Unix signal handling, Linux native `.so` bindings |
+
+---
+
+## 10. Execution Telemetry & Cross-Engine Index Health Subsystem
+
+### 10.1 Query Execution Plan Profiling (EXPLAIN / EXPLAIN ANALYZE) & Safety Rules
+
+Query performance analysis in RelWave is powered by `bridge/src/services/explainCollector.ts` (`query.explainPlan`):
+
+- **Engine-Specific Plan Harvesting:**
+  - **PostgreSQL:** Uses `EXPLAIN (ANALYZE, COSTS, VERBOSE, BUFFERS, FORMAT JSON)`. Normalizes execution timings, shared buffer hits/reads, and cost models.
+  - **MySQL / MariaDB:** Uses `EXPLAIN FORMAT=JSON` or `EXPLAIN ANALYZE` (MySQL 8.0.18+). Captures table read costs, temporary table usage, and filesorts.
+  - **SQLite:** Executes `EXPLAIN QUERY PLAN` with opcode hierarchy extraction.
+  - **DuckDB:** Uses `EXPLAIN (FORMAT JSON)` or `EXPLAIN ANALYZE` with physical operator tree profiling.
+  - **ClickHouse:** Uses `EXPLAIN PLAN` and `EXPLAIN ESTIMATE`.
+  - **MongoDB:** Invokes `.explain("executionStats")` on the underlying collection cursor.
+- **Strict Read-Only Enforcement:** Because running `EXPLAIN ANALYZE` physically executes the query against the database engine, `isReadOnlySelectSql()` strictly inspects the query syntax before execution. It validates that the SQL starts with `SELECT` or `WITH`, rejects multi-statement batches (preventing semicolon injection like `SELECT 1; DROP TABLE users;`), and blocks any write or DDL keywords. Profiling requests with `analyze: true` that fail this check are aborted immediately with a descriptive error.
+- **Interactive UI Hierarchy:** `ExplainPlanDialog.tsx` transforms raw plan JSON/text into an interactive collapsible tree view with color-coded badges for high-cost nodes, full table scans (`ALL` / `Seq Scan` / `COLLSCAN`), and index seeks.
+
+### 10.2 Cross-Engine Index Telemetry & Redundant Index Detection
+
+Index utilization and health diagnostics are coordinated by `bridge/src/services/indexStatsService.ts` (`index.getHealth`):
+
+- **Data Sources:**
+  - **PostgreSQL:** Queries `pg_stat_user_indexes` joined with `pg_class` and `pg_index` to aggregate scan counts (`idx_scan`), disk size (`pg_relation_size`), index definitions, and `NULLS NOT DISTINCT` attributes.
+  - **MySQL / MariaDB:** Queries `performance_schema.table_io_waits_summary_by_index_usage` to retrieve index read/write counts with a fallback to `information_schema.STATISTICS` for index column structures.
+  - **MongoDB:** Executes the `$indexStats` aggregation stage to retrieve index access operations and timestamps.
+- **Diagnostic Heuristics:**
+  - **Unused Indexes:** Flagged when `scans === 0` (or below a configurable activity threshold) on tables with non-trivial scan activity.
+  - **Duplicate & Prefix-Redundant Indexes:** Detected by evaluating column sequences. An index $A$ is redundant with index $B$ if $A$'s indexed columns form an exact left-prefix of $B$'s columns, provided uniqueness rules, partial `WHERE` filters, null distinction rules (`indnullsnotdistinct`), and functional expression keys are preserved.
+- **Automated Drop Scaffolding:** `IndexHealthPanel.tsx` allows developers to select multiple unneeded indexes and click "Scaffold Drop Migration". This invokes `migration.scaffoldIndexMigration` with `operation: "drop"`, creating a timestamped, reversible project migration file (`-- +up DROP INDEX ... -- +down CREATE INDEX ...`) ready to be reviewed, committed, and safely executed.

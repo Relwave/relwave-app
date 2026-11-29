@@ -1,6 +1,6 @@
 # RelWave — Architectural Decision Records (ADR)
 
-This document records the foundational architectural decisions in the RelWave codebase. Each record explains the context, chosen approach, consequences, and current status, reflecting the codebase as of the official v1.3.0 release.
+This document records the foundational architectural decisions in the RelWave codebase. Each record explains the context, chosen approach, consequences, and current status, reflecting the codebase as of the official v1.4.0 release.
 
 ---
 
@@ -28,14 +28,18 @@ This document records the foundational architectural decisions in the RelWave co
   - [ADR-016: Probabilistic Schema Inference with Stratified Sampling for Document Stores](#adr-016-probabilistic-schema-inference-with-stratified-sampling-for-document-stores)
   - [ADR-017: Distinct Migration Paradigms: Relational SQL DDL vs. MongoDB Manifests](#adr-017-distinct-migration-paradigms-relational-sql-ddl-vs-mongodb-manifests)
   - [ADR-018: Distributed Mutex Locking with Monotonic Fencing for MongoDB Migrations](#adr-018-distributed-mutex-locking-with-monotonic-fencing-for-mongodb-migrations)
+  - [ADR-025: Canonical Schema AST and Deterministic Drift Diff Engine](#adr-025-canonical-schema-ast-and-deterministic-drift-diff-engine)
+  - [ADR-026: Dialect-Aware Automated Migration Generation with Destructive Guardrails](#adr-026-dialect-aware-automated-migration-generation-with-destructive-guardrails)
 - [5. Security & Operational Reliability](#5-security--operational-reliability)
   - [ADR-019: Two-Tier Credential Architecture: File AES-256-CBC vs. OS Keyring for SSH](#adr-019-two-tier-credential-architecture-file-aes-256-cbc-vs-os-keyring-for-ssh)
   - [ADR-020: Query Cancellation & Teardown Lifecycles](#adr-020-query-cancellation--teardown-lifecycles)
   - [ADR-021: Operator Safety Guards and Production Read-Only Enforcement](#adr-021-operator-safety-guards-and-production-read-only-enforcement)
   - [ADR-022: Isolated Background Bulk Operations Engine with Orphan Eviction](#adr-022-isolated-background-bulk-operations-engine-with-orphan-eviction)
+  - [ADR-027: Read-Only Execution Plan Telemetry and Unified Index Health Monitoring](#adr-027-read-only-execution-plan-telemetry-and-unified-index-health-monitoring)
 - [6. AI Integration](#6-ai-integration)
   - [ADR-023: Multi-Provider LLM Abstraction with Local-First Fallbacks](#adr-023-multi-provider-llm-abstraction-with-local-first-fallbacks)
   - [ADR-024: Engine-Aware Schema Prompt Context and Persistent History Storage](#adr-024-engine-aware-schema-prompt-context-and-persistent-history-storage)
+  - [ADR-028: Privacy-Preserving AI Performance Copilot with Query Literal Redaction](#adr-028-privacy-preserving-ai-performance-copilot-with-query-literal-redaction)
 
 ---
 
@@ -387,3 +391,70 @@ This document records the foundational architectural decisions in the RelWave co
   - _Pros:_ High query generation accuracy across diverse dialects; persistent history log on local disk across restarts for executed read queries.
   - _Cons:_ Natural-language to SQL calls invoke the provider on each request; write, destructive, and schema queries return early without persisting to history; schema prompt context must be trimmed for massive databases with hundreds of tables to avoid exceeding LLM context windows.
 - **Current Status:** Implemented in `bridge/src/services/nlSqlService.ts` and `bridge/src/services/aiCacheService.ts`.
+
+---
+
+### ADR-025: Canonical Schema AST and Deterministic Drift Diff Engine
+
+- **Decision:** Compile disparate relational SQL catalogs and MongoDB collection specifications into a unified Canonical Schema AST (`CanonicalSchemaAST`), and run a pure, deterministic diff engine to detect schema drift across live databases and Git revisions.
+- **Context / Problem:** RelWave previously compared raw SQL text or collection snapshots using crude line-based diffs. Text-based diffs fail on formatting differences (quotes, whitespace, comments, casing, type synonyms like `INTEGER` vs `INT`), cannot identify rename candidates, and cannot evaluate operational safety.
+- **Chosen Approach:**
+  - Introduce `CanonicalDialect` and `CanonicalSchemaAST` capturing tables, columns, data types, indexes, and constraints.
+  - Implement `schemaSnapshotNormalizer.ts` to strip comments (including SQL `--`, `/* */`, and MySQL `#`), collapse whitespace, and canonicalize dialect type aliases.
+  - Implement `liveSchemaIntrospector.ts` to introspect live databases directly into `CanonicalSchemaAST` while ignoring internal migration bookkeeping tables (`schema_migrations`, `_relwave_migrations`).
+  - Implement pure `diffSchemas()` in `schemaDiffEngine.ts` classifying drift into `safe`, `warning`, and `destructive`, while detecting rename candidates based on matching structure and constraints.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Semantic, whitespace-invariant comparisons; precise categorization of schema risk; support for `live-vs-snapshot`, `live-vs-ref`, and `ref-vs-ref`.
+  - _Cons:_ Requires maintaining dialect-specific AST parsers and normalizers for every supported database engine.
+- **Current Status:** Implemented in `bridge/src/types/schemaDiff.ts`, `schemaSnapshotNormalizer.ts`, `liveSchemaIntrospector.ts`, and `schemaDiffEngine.ts`.
+
+---
+
+### ADR-026: Dialect-Aware Automated Migration Generation with Destructive Guardrails
+
+- **Decision:** Automatically generate bidirectional (`-- +up` / `-- +down`) SQL migrations and MongoDB manifests from schema diffs, with mandatory user confirmation required before saving destructive changes.
+- **Context / Problem:** Writing migration DDL by hand is error-prone, especially when handling dialect quirks (e.g. SQLite's lack of `DROP COLUMN`, PostgreSQL index locks, ClickHouse mutation syntax). Furthermore, saving destructive changes automatically could lead to accidental data loss.
+- **Chosen Approach:**
+  - `migrationGenerator.ts` generates dialect-specific DDL:
+    - PostgreSQL: creates/drops indexes `CONCURRENTLY`.
+    - SQLite: performs a 12-step transactional table rebuild with `PRAGMA foreign_key_check` to safely restructure tables without data loss or integrity violations.
+    - MySQL, MariaDB, DuckDB, ClickHouse: generates tailored `ALTER TABLE` statements.
+    - MongoDB: creates `.mql.json` manifests with forward operations and compensation rollback logic.
+  - `migrationHandlers.ts` verifies diff safety on save: if `save: true` is requested on a diff containing destructive operations, the handler rejects the request with `DESTRUCTIVE_CONFIRMATION_REQUIRED` unless `confirmDestructive: true` is supplied.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Instant, reversible migration scripts; robust protection against accidental table/column drops; safe SQLite migrations with foreign-key integrity validation.
+  - _Cons:_ 12-step rebuilds on massive SQLite tables can be I/O heavy; destructive changes require explicit user friction in the UI.
+- **Current Status:** Implemented in `bridge/src/services/migrationGenerator.ts` and `bridge/src/handlers/migrationHandlers.ts`.
+
+---
+
+### ADR-027: Read-Only Execution Plan Telemetry and Unified Index Health Monitoring
+
+- **Decision:** Expose execution plan profiling (`EXPLAIN` / `EXPLAIN ANALYZE`) with strict read-only query guards alongside cross-engine index utilization telemetry and one-click drop migration scaffolding.
+- **Context / Problem:** Diagnosing slow queries traditionally required users to manually execute `EXPLAIN` commands in the terminal and decipher complex tabular or JSON plans. Furthermore, database instances accumulate unused or redundant indexes that silently degrade write throughput.
+- **Chosen Approach:**
+  - `explainCollector.ts` (`query.explainPlan`) queries engine-native explain facilities (Postgres, MySQL, SQLite, DuckDB, ClickHouse, Mongo).
+  - Safety guard: `isReadOnlySelectSql()` verifies that profiling requests with `analyze: true` strictly begin with `SELECT` or `WITH` and contain no write statements or semicolon-separated multi-queries, preventing accidental execution of data-modifying queries during profiling.
+  - `indexStatsService.ts` (`index.getHealth`) monitors index scans and disk sizes from engine system views (`pg_stat_user_indexes`, `performance_schema`, `$indexStats`), flagging unused indexes and identifying duplicate/prefix-redundant indexes.
+  - `IndexHealthPanel.tsx` enables multi-select index drop scaffolding via `migration.scaffoldIndexMigration`.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Direct visual diagnosis of bottlenecks (full scans, high cost nodes); identifies wasted disk space and write overhead; safe execution guaranteed by read-only AST check.
+  - _Cons:_ `EXPLAIN ANALYZE` actually executes the query, consuming database CPU/memory; MySQL `performance_schema` requires appropriate permissions.
+- **Current Status:** Implemented in `bridge/src/services/explainCollector.ts`, `bridge/src/services/indexStatsService.ts`, and `src/features/database/components/IndexHealthPanel.tsx`.
+
+---
+
+### ADR-028: Privacy-Preserving AI Performance Copilot with Query Literal Redaction
+
+- **Decision:** Provide an AI Performance Copilot that diagnoses query execution bottlenecks and scaffolds index migrations, while redacting sensitive query literals client-side before sending prompts to LLM providers.
+- **Context / Problem:** LLM-based query analyzers usually operate purely on query syntax, guessing at bottlenecks without runtime telemetry. Conversely, transmitting raw execution plans to cloud LLMs risks leaking customer PII, financial figures, or authentication tokens embedded in query literals.
+- **Chosen Approach:**
+  - `bridge/src/ai/prompts/performance-copilot.ts` pairs the execution plan tree (costs, actual times, row counts) with sanitized query SQL.
+  - Client-side redaction: `redactQueryLiterals` replaces strings, numbers, UUIDs, and hex values with placeholders (`?`) before building the prompt.
+  - The copilot outputs structured root causes, speedup estimates, and index definitions.
+  - The UI provides a "Scaffold Migration" button that calls `migration.scaffoldIndexMigration` to create a reversible migration file.
+  - Responses are cached using SHA-256 hashes of the plan structure under `"performance-copilot"` in `aiCacheService.ts`.
+- **Consequences and Trade-offs:**
+  - _Pros:_ High accuracy recommendations informed by real execution metrics; zero PII leakage to external AI clouds; immediate translation from diagnosis to Git-tracked code.
+  - _Cons:_ Literal redaction may obscure domain-specific cardinality hints from the LLM; requires active AI provider configuration.
+- **Current Status:** Implemented in `bridge/src/ai/prompts/performance-copilot.ts`, `bridge/src/handlers/aiHandlers.ts`, and `src/features/workspace/components/ExplainPlanDialog.tsx`.

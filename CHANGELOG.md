@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-29
+
+### Added
+
+- **Git-Native Auto-Migration Generator & Schema Diff Inspector:**
+  - Canonical Schema AST (`CanonicalSchemaAST`, `CanonicalDialect`) in `bridge/src/types/schemaDiff.ts` providing a dialect-agnostic intermediate representation across relational SQL tables and MongoDB collections.
+  - Schema normalization (`schemaSnapshotNormalizer.ts`) and live introspector (`liveSchemaIntrospector.ts`) normalizing DDL expressions, filtering internal migration tables (`schema_migrations`, `_relwave_migrations`), and sorting AST nodes deterministically.
+  - Pure, deterministic Schema Diff Engine (`schemaDiffEngine.ts`) classifying schema drift into `safe`, `warning`, and `destructive` changes with rename candidate detection heuristics.
+  - Dialect-aware migration generator (`migrationGenerator.ts`) creating reversible `-- +up` / `-- +down` SQL migrations across PostgreSQL (with `CONCURRENTLY` for index operations), MySQL, MariaDB, SQLite (12-step transactional table rebuild with foreign-key integrity validation), DuckDB, ClickHouse, and MongoDB `.mql.json` manifests.
+  - Interactive Schema Diff Migration Dialog (`SchemaDiffMigrationDialog.tsx`) comparing `live-vs-snapshot`, `live-vs-ref`, and `ref-vs-ref` with responsive split-pane layout and generated migration preview.
+  - Save safety guardrails enforcing `DESTRUCTIVE_CONFIRMATION_REQUIRED` when saving destructive migrations without explicit user confirmation.
+  - Project migration management handlers (`migration.diffSchema`, `migration.generateFromDiff`, `migration.getMigrationSql`, `migration.listProjectMigrations`) for project-specific directory workflows.
+- **Query Execution Telemetry & Explain Plan Visualizer:**
+  - Cross-engine execution plan collector (`explainCollector.ts`, `query.explainPlan`) capturing plans from PostgreSQL (`EXPLAIN (ANALYZE, COSTS, VERBOSE, BUFFERS, FORMAT JSON)`), MySQL/MariaDB (`EXPLAIN FORMAT=JSON` / `EXPLAIN ANALYZE`), SQLite (`EXPLAIN QUERY PLAN`), DuckDB (`EXPLAIN (FORMAT JSON)` / `EXPLAIN ANALYZE`), ClickHouse (`EXPLAIN PLAN` / `EXPLAIN ESTIMATE`), and MongoDB (`.explain("executionStats")`).
+  - Strict read-only SQL validation (`isReadOnlySelectSql`) blocking execution of mutating statements when `analyze: true` is requested.
+  - Interactive `ExplainPlanDialog.tsx` launched from Workspace Header, featuring visual tree hierarchy, node cost/time metrics, bottleneck alerts, and raw plan output.
+- **Cross-Engine Index Health Service & Scaffolding:**
+  - Unified index health collector (`indexStatsService.ts`, `index.getHealth`) aggregating metrics from `pg_stat_user_indexes`, MySQL `performance_schema` with `STATISTICS` fallback, and MongoDB `$indexStats`.
+  - Automated detection of unused indexes (zero/low scans relative to table size) and duplicate or prefix-redundant indexes (analyzing column ordering, unique constraints, WHERE clauses, NULLS NOT DISTINCT, and MySQL functional expressions).
+  - Dedicated `IndexHealthPanel.tsx` in Database Details with search, filtering, and multi-select **Scaffold Drop Migration** generating safe, reversible drop scripts.
+- **AI Performance Copilot:**
+  - Execution-plan-aware performance diagnosis (`performance-copilot.ts`) and `ai.analyzePerformance` RPC handler.
+  - Client-side privacy-preserving query literal redaction (`redactQueryLiterals`) stripping strings, numbers, UUIDs, and hex values before sending queries to AI providers.
+  - Actionable index recommendation with one-click **Scaffold Migration** turning AI suggestions into reversible project migration files.
+  - Fast cache-first retrieval using `"performance-copilot"` feature caching in `aiCacheService.ts`.
+
+### Fixed
+
+- **SQLite Migration Integrity:** Added `PRAGMA foreign_key_check` validation to SQLite table rebuild migrations prior to committing schema alterations.
+- **ClickHouse Metadata Precision:** Preserved authoritative primary key error details and prevented unverified fallback promotion of primary keys.
+- **Unicode & Lexer Robustness:** Fixed view metadata extraction in live introspection for Unicode identifiers and enforced ASCII-only token checks for `AS`.
+- **Git Reference Hardening:** Hardened `GitService.getFileAtRef()` against directory traversal and malformed ref syntax.
+- **Async Session Guards:** Added session-bound request tracking and completion guards in `IndexHealthPanel.tsx` to prevent cross-project state corruption during migration generation.
+
 ## [1.3.5] - 2026-11-19
 
 ### Added

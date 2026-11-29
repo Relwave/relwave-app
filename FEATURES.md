@@ -23,15 +23,15 @@ This document provides a comprehensive breakdown of all features and capabilitie
 
 ## Supported Databases
 
-| Database   | Connection Type | Schema Explorer | ER Diagram | Query Builder | Migrations | CRUD |
-| ---------- | --------------- | --------------- | ---------- | ------------- | ---------- | ---- |
-| PostgreSQL | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅   |
-| MySQL      | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅   |
-| MariaDB    | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅   |
-| SQLite     | Local file path | ✅              | ✅         | ✅            | ✅         | ✅   |
-| DuckDB     | Local file path | ✅              | ✅         | ✅            | ✅         | ✅   |
-| ClickHouse | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅   |
-| MongoDB    | URI / Host/port | ✅              | ✅         | ✅            | ✅         | ✅   |
+| Database   | Connection Type | Schema Explorer | ER Diagram | Query Builder | Migrations | Auto-Migrations  | Explain Plan   | Index Health     | CRUD |
+| ---------- | --------------- | --------------- | ---------- | ------------- | ---------- | ---------------- | -------------- | ---------------- | ---- |
+| PostgreSQL | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅ (Concurrent)  | ✅ (Analyze)   | ✅ (StatIO)      | ✅   |
+| MySQL      | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅ (Dialect DDL) | ✅ (Analyze)   | ✅ (PerfSchema)  | ✅   |
+| MariaDB    | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅ (Dialect DDL) | ✅ (JSON)      | ✅ (PerfSchema)  | ✅   |
+| SQLite     | Local file path | ✅              | ✅         | ✅            | ✅         | ✅ (12-step)     | ✅ (QueryPlan) | —                | ✅   |
+| DuckDB     | Local file path | ✅              | ✅         | ✅            | ✅         | ✅ (Dialect DDL) | ✅ (Analyze)   | —                | ✅   |
+| ClickHouse | Host/port + SSL | ✅              | ✅         | ✅            | ✅         | ✅ (DDL Engine)  | ✅ (Plan/Est)  | —                | ✅   |
+| MongoDB    | URI / Host/port | ✅              | ✅         | ✅            | ✅         | ✅ (.mql.json)   | ✅ (ExecStats) | ✅ ($indexStats) | ✅   |
 
 ### MongoDB-Specific Features
 
@@ -198,11 +198,21 @@ Detailed view for individual database operations with a split-panel layout.
 - View applied migrations with timestamps
 - Rollback functionality for applied migrations
 - Baseline support for migration management
+- **Compare & Generate Migration** — open the Schema Diff Migration Dialog to compare schemas against Git snapshots or revisions and generate dialect-aware migrations
+
+**Index Health Panel** (slide-out panel & database insights)
+
+- **Cross-Engine Index Metrics** — inspect index scan counts, total size on disk, index names, and associated tables across PostgreSQL (`pg_stat_user_indexes`), MySQL (`performance_schema` / `STATISTICS`), and MongoDB (`$indexStats`)
+- **Unused Index Discovery** — automatically flags indexes that have zero or low scan counts relative to table activity
+- **Duplicate & Redundant Index Detection** — identifies duplicate and prefix-redundant indexes analyzing column sequences, uniqueness, partial filter predicates, `NULLS NOT DISTINCT`, and functional expressions
+- **One-Click Scaffold Drop Migration** — multi-select unneeded indexes and scaffold safe, reversible `-- +up` / `-- +down` migration files directly into the project's migrations directory
+- Search and filter diagnostics by index name, table name, or status (active, unused, redundant)
 
 **Header Actions**
 
 - SQL Workspace quick access
 - Migrations panel toggle
+- Index Health panel toggle
 - Export All dropdown (CSV/JSON)
 - Refresh button
 
@@ -249,6 +259,16 @@ A full IDE-style SQL editor for writing and executing queries.
 - DataTable with row numbers and type-aware formatting
 - Row count and execution time display
 - Empty state when no results
+
+**Execution Plan & Telemetry (EXPLAIN / EXPLAIN ANALYZE)**
+
+- **Workspace Header Integration** — dedicated "Explain Plan" modal triggerable directly from the SQL workspace header
+- **Estimated & Actual Telemetry** — supports standard compile-time query plans (`EXPLAIN`) and live profiling (`EXPLAIN ANALYZE` / `executionStats`) with millisecond timings and row counts
+- **Cross-Engine Support** — parses native execution plans for PostgreSQL, MySQL, MariaDB, SQLite (`EXPLAIN QUERY PLAN`), DuckDB, ClickHouse, and MongoDB
+- **Visual Plan Hierarchy** — presents execution plan steps in an interactive hierarchical node tree with costs, durations, and examined document metrics
+- **Bottleneck Highlighting** — surfaces full table scans, high-cost nodes, and unindexed filter predicates
+- **Strict Read-Only Enforcement** — rejects execution of mutating or multi-statement SQL when `analyze: true` is enabled (`isReadOnlySelectSql`), preventing accidental data modifications during profiling
+- **Raw Plan Output** — toggle between visual tree representation and native raw JSON / text plan output
 
 ---
 
@@ -431,6 +451,27 @@ RelWave includes native Git integration powered by `simple-git`, providing a ful
 - Smart ignore rules for database credentials and application configuration
 - Full error forwarding with descriptive messages
 
+### Git-Native Schema Diff & Auto-Migration Generator
+
+RelWave includes an end-to-end schema lifecycle diff engine and migration generator directly integrated with Git repositories:
+
+- **Canonical Schema AST** — maps dialect-specific tables, columns, indexes, foreign keys, and MongoDB collections into a normalized, deterministic intermediate representation (`CanonicalSchemaAST`)
+- **Multi-Mode Drift Comparison** — compare:
+  - `live-vs-snapshot` — compare live database against the latest saved Git snapshot
+  - `live-vs-ref` — compare live database against any Git revision, branch, or tag (e.g. `main`, `HEAD~1`)
+  - `ref-vs-ref` — compare two Git revisions against each other
+- **Drift Safety Classification** — classifies every structural difference into:
+  - `safe` — non-breaking changes (new nullable columns, added indexes, new collections/tables)
+  - `warning` — changes requiring attention (new non-null columns with defaults, index alterations)
+  - `destructive` — potential data-loss operations (dropped tables, dropped columns, narrowed data types)
+- **Rename Candidate Heuristics** — detects probable renames when a drop and create occur on matching types and constraints
+- **Dialect-Aware Reversible DDL** — generates `-- +up` and `-- +down` migrations tailored to each engine:
+  - PostgreSQL: adds/drops indexes with `CONCURRENTLY`
+  - SQLite: automated 12-step transactional table rebuild (`temp_` table creation, data copying, table dropping, renaming, index recreation, and `PRAGMA foreign_key_check`)
+  - MySQL / MariaDB / DuckDB / ClickHouse: engine-specific `ALTER TABLE` statements
+  - MongoDB: declarative `.mql.json` manifests with forward steps and compensation rollback operations
+- **Destructive Confirmation Guardrails** — blocks saving destructive migrations unless `confirmDestructive: true` is explicitly passed
+
 ---
 
 ## AI Features and Providers
@@ -450,13 +491,25 @@ The application supports a flexible, multi-provider AI architecture:
 
 ### AI Capabilities
 
-| Feature                 | Description                                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Schema Analysis**     | Analyzes the structure of your database, identifying relationships, potential optimizations, and providing a human-readable summary of complex schemas. Uses a highly optimized, token-efficient dense schema representation. |
-| **Query Explanation**   | Breaks down complex SQL queries into plain English, explaining joins, filters, performance implications, and the overall intent of the query.                                                                                 |
-| **Local AI Support**    | Full privacy and zero-cost inference available through local Ollama integration, ensuring sensitive database schemas never leave your machine.                                                                                |
-| **Context Aware**       | The AI system automatically receives the dialect (PostgreSQL, MySQL, SQLite) and the relevant database schema context to provide accurate, dialect-specific responses.                                                        |
-| **High Token Capacity** | Configured with large output windows (up to 4096 tokens) to handle extensive schema analyses and complex query breakdowns without truncation.                                                                                 |
+| Feature                     | Description                                                                                                                                                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Schema Analysis**         | Analyzes the structure of your database, identifying relationships, potential optimizations, and providing a human-readable summary of complex schemas. Uses a highly optimized, token-efficient dense schema representation. |
+| **Query Explanation**       | Breaks down complex SQL queries into plain English, explaining joins, filters, performance implications, and the overall intent of the query.                                                                                 |
+| **AI Performance Copilot**  | Inspects real query execution plans (EXPLAIN / EXPLAIN ANALYZE), detects performance bottlenecks, estimates speedup impact, and provides one-click migration scaffolding for recommended indexes.                             |
+| **Query Literal Redaction** | Preserves privacy by stripping strings, numbers, UUIDs, and hex values client-side before sending queries to cloud LLMs for performance analysis.                                                                             |
+| **Local AI Support**        | Full privacy and zero-cost inference available through local Ollama integration, ensuring sensitive database schemas never leave your machine.                                                                                |
+| **Context Aware**           | The AI system automatically receives the dialect (PostgreSQL, MySQL, SQLite) and the relevant database schema context to provide accurate, dialect-specific responses.                                                        |
+| **High Token Capacity**     | Configured with large output windows (up to 4096 tokens) to handle extensive schema analyses and complex query breakdowns without truncation.                                                                                 |
+
+### AI Performance Copilot Deep Dive
+
+Integrated directly within the **Explain Plan Dialog**, the AI Performance Copilot bridges execution plan telemetry with generative AI assistance:
+
+- **Telemetry-Backed Diagnosis** — unlike naive SQL assistants that only analyze query syntax, the copilot consumes the actual execution plan tree (node costs, actual durations, scanned vs returned rows, filter predicates, and join algorithms)
+- **Privacy-Preserving Literal Redaction** — `redactQueryLiterals` automatically sanitizes queries by replacing sensitive literal values (e.g. `WHERE email = 'user@example.com' AND age > 25` becomes `WHERE email = ? AND age > ?`) before the prompt is dispatched
+- **Deterministic Response Structure** — generates actionable findings, root-cause bottleneck explanations, estimated speedup multipliers, and concrete index definitions
+- **One-Click Scaffold Migration** — turning AI advice into immediate code: click "Scaffold Migration" to generate a reversible `-- +up` / `-- +down` migration script in your project repository ready for review and application
+- **Cached Invocations** — deterministic hashing caches prompt responses under `"performance-copilot"`, preventing duplicate token usage on identical execution plans
 
 ---
 

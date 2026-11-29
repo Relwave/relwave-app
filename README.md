@@ -8,7 +8,7 @@
 
 _RelWave brings the power of native Git versioning, visual ER diagrams, and seamless schema management into one blazingly fast desktop application. Built for developers who demand more._
 
-[![Version](https://img.shields.io/badge/version-1.3.0-0066ff?style=for-the-badge&logo=semver)](https://github.com/Relwave/relwave-app/releases)
+[![Version](https://img.shields.io/badge/version-1.4.0-0066ff?style=for-the-badge&logo=semver)](https://github.com/Relwave/relwave-app/releases)
 [![License](https://img.shields.io/badge/license-MIT-00cc66?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1f2937?style=for-the-badge&logo=windows)](https://github.com/Relwave/relwave-app/releases)
 [![Tauri](https://img.shields.io/badge/built%20with-Tauri-FFC131?style=for-the-badge&logo=tauri)](https://tauri.app/)
@@ -50,7 +50,7 @@ _RelWave brings the power of native Git versioning, visual ER diagrams, and seam
       <b>Git Integrated</b>
       <br />
       <br />
-      First-class Git support. Branch, commit, and sync your schema changes naturally.
+      First-class Git support. Automated schema drift diffing, dialect-aware migration generation, commit, and branch workflows.
     </td>
     <td align="center" width="25%">
       <br />
@@ -60,7 +60,7 @@ _RelWave brings the power of native Git versioning, visual ER diagrams, and seam
       <b>Secure & Private</b>
       <br />
       <br />
-      Local-first design. Encrypted credentials stored securely with AES-256-CBC and OS keyring for SSH.
+      Local-first design. Encrypted credentials stored securely with AES-256-CBC and OS keyring for SSH. Privacy-preserving query literal redaction.
     </td>
     <td align="center" width="25%">
       <br />
@@ -70,7 +70,7 @@ _RelWave brings the power of native Git versioning, visual ER diagrams, and seam
       <b>Visual First</b>
       <br />
       <br />
-      Interactive ER Diagrams, Query Builders, and Data Visualization built right in.
+      Interactive ER Diagrams, Execution Plan (EXPLAIN) hierarchy, Index Health panel, and AI Performance Copilot built right in.
     </td>
   </tr>
 </table>

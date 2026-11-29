@@ -15,15 +15,15 @@ This document outlines the strategic vision, prioritized milestones, and archite
 
 ## 🎯 Current Status
 
-- **Latest Stable Version:** `v1.3.0` (Polyglot: Relational, Columnar, Embedded, and MongoDB Document Support)
-- **Upcoming Target:** `v1.3.1` / `v1.4.0`
-- **Active Focus:** Keyset pagination, JSON schema validator editor, and index utilization analytics.
+- **Latest Stable Version:** `v1.4.0` (Git-Native Auto-Migration Generator & AI Performance Copilot)
+- **Upcoming Target:** `v1.4.1` / `v1.5.0`
+- **Active Focus:** MongoDB keyset pagination, visual JSON schema validator editor, and advanced aggregation pipeline stages.
 
 ---
 
 ## 🗺️ Roadmap Phases
 
-### Phase 1: Near-Term Enhancements (v1.3.x)
+### Phase 1: Near-Term Enhancements (v1.3.x - v1.4.x)
 
 - [ ] **MongoDB Keyset (Cursor-Based) Pagination:**
   - Transition from offset-based windowing (`skip` / `limit`) to `_id > lastSeenId` keyset pagination in the document viewer.
@@ -31,21 +31,29 @@ This document outlines the strategic vision, prioritized milestones, and archite
 - [ ] **Visual Collection JSON Schema Validator Editor:**
   - Interactive visual composer for MongoDB collection `$jsonSchema` validation rules.
   - Schema rule linting, live document testing, and versioned migration generation.
-- [ ] **Index Access & Performance Analytics:**
+- [x] **Index Access & Performance Analytics:**
   - Query `$indexStats` aggregation in MongoDB to inspect index access frequencies and identify unused or redundant indexes.
-  - Visual heatmaps for index utilization.
+  - Cross-engine index health diagnostics in PostgreSQL (`pg_stat_user_indexes`), MySQL (`performance_schema`), and MongoDB.
+  - Automatic detection of unused and duplicate/prefix-redundant indexes with one-click drop scaffolding (`v1.4.0`).
 
 ---
 
-### Phase 2: Medium-Term Enhancements (v1.4.0)
+### Phase 2: Medium-Term Enhancements (v1.4.0 - v1.5.0)
 
+- [x] **Git-Native Auto-Migration Generator & Schema Diff Engine:**
+  - Canonical Schema AST (`CanonicalSchemaAST`) with deterministic normalization across SQL and NoSQL engines (`v1.4.0`).
+  - Multi-target diffing (`live-vs-snapshot`, `live-vs-ref`, `ref-vs-ref`) with safety classification (`safe`, `warning`, `destructive`) and rename heuristics (`v1.4.0`).
+  - Dialect-aware reversible `-- +up` / `-- +down` migration generation across Postgres (`CONCURRENTLY`), SQLite (12-step rebuild with `PRAGMA foreign_key_check`), MySQL, MariaDB, DuckDB, ClickHouse, and MongoDB (`v1.4.0`).
+  - Mandatory confirmation guardrails for destructive schema migrations (`v1.4.0`).
+- [x] **Execution Plan Profiling & AI Performance Copilot:**
+  - Cross-engine query execution plan extraction (`EXPLAIN` / `EXPLAIN ANALYZE`) with strict read-only query safety enforcement (`v1.4.0`).
+  - AI Performance Copilot analyzing real execution plan telemetry with client-side query literal privacy redaction (`v1.4.0`).
+  - One-click migration scaffolding from AI recommendations into reversible project migration files (`v1.4.0`).
 - [ ] **Advanced Visual Aggregation Stages:**
   - Expand the pipeline builder to support complex stages: `$facet`, `$bucketAuto`, `$graphLookup`, and correlated `$lookup` with nested pipelines.
   - Visual stage dependency graphs and sub-pipeline composers.
 - [ ] **Unified Multi-Engine ER Diagrams:**
   - Enable visual cross-engine relationship mapping in hybrid projects combining relational databases (e.g. PostgreSQL) and document collections (MongoDB).
-- [ ] **AI-Assisted Index & Query Recommendations:**
-  - Static query plan analysis using local or cloud LLMs to suggest optimal compound indexes and detect inefficient pipeline stages.
 - [ ] **Custom Theme & Layout Presets:**
   - User-configurable workspace layouts, custom syntax themes, and detachable query editor windows.
 
@@ -58,8 +66,8 @@ This document outlines the strategic vision, prioritized milestones, and archite
   - Dedicated key explorer, TTL monitor, and Pub/Sub debugger.
 - [ ] **WebAssembly (WASM) Embedded Connectors:**
   - Compile SQLite and DuckDB to WebAssembly to allow instant in-memory querying without spawning the sidecar bridge process.
-- [ ] **Bi-Directional Database Migrations Generator:**
-  - Automatic migration script generation by computing the diff between live database schemas and target branch Git snapshots.
+- [x] **Bi-Directional Database Migrations Generator:**
+  - Automatic migration script generation by computing the diff between live database schemas and target branch Git snapshots (delivered in `v1.4.0`).
 
 ---
 
