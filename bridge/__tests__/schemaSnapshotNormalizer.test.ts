@@ -359,7 +359,7 @@ describe("schemaSnapshotNormalizer", () => {
     expect(withEngine.schemas[0].tables[0].columns[0].type).toBe("numeric(10, 2)");
   });
 
-  test("preserves composite primary key column order rather than alphabetical column order", () => {
+  test("preserves explicit composite primary key order and leaves column-flag-only PK order undefined", () => {
     const live = {
       schemas: [
         {
@@ -418,7 +418,11 @@ describe("schemaSnapshotNormalizer", () => {
     expect(memberships.columns.map((c) => c.name)).toEqual(["tenant_id", "user_id"]);
     expect(memberships.primaryKeyColumns).toEqual(["user_id", "tenant_id"]);
     expect(audit.columns.map((c) => c.name)).toEqual(["a_col", "z_col"]);
-    expect(audit.primaryKeyColumns).toEqual(["z_col", "a_col"]);
+    expect(audit.columns.filter((c) => c.isPrimaryKey).map((c) => c.name)).toEqual([
+      "a_col",
+      "z_col",
+    ]);
+    expect(audit.primaryKeyColumns).toBeUndefined();
   });
 
   test("extractViewBody normalizes SQLite and DuckDB DDL while preserving PostgreSQL/MySQL bodies", () => {
@@ -752,5 +756,45 @@ describe("schemaSnapshotNormalizer", () => {
     } finally {
       getConnSpy.mockRestore();
     }
+  });
+
+  test("applies MySQL/MariaDB whitespace rule for -- comments while keeping -- comments in other dialects", () => {
+    const arithWithCrlf = "SELECT 1--LENGTH('a\r\n  b')";
+    expect(normalizeExpression(arithWithCrlf, "mysql")).toBe("SELECT 1--LENGTH('a\r\n  b')");
+    expect(normalizeExpression(arithWithCrlf, "mariadb")).toBe("SELECT 1--LENGTH('a\r\n  b')");
+    expect(normalizeExpression("SELECT  1--LENGTH(x)", "mysql")).toBe("SELECT 1--LENGTH(x)");
+    expect(normalizeExpression("SELECT  1--LENGTH(x)", "mariadb")).toBe("SELECT 1--LENGTH(x)");
+
+    // Actual MySQL/MariaDB line comments (space, tab, newline, control char, EOF)
+    expect(normalizeExpression("SELECT 1 -- comment\r\n  FROM t", "mysql")).toBe(
+      "SELECT 1 -- comment\nFROM t",
+    );
+    expect(normalizeExpression("SELECT 1 --\tcomment\r\n  FROM t", "mariadb")).toBe(
+      "SELECT 1 --\tcomment\nFROM t",
+    );
+    expect(normalizeExpression("SELECT 1 --\n  FROM t", "mysql")).toBe("SELECT 1 --\nFROM t");
+    expect(normalizeExpression("SELECT 1 --\x01ctrl\r\n  FROM t", "mysql")).toBe(
+      "SELECT 1 --\x01ctrl\nFROM t",
+    );
+    expect(normalizeExpression("SELECT 1 --", "mysql")).toBe("SELECT 1 --");
+
+    // Non-MySQL dialects still treat -- without space as a line comment
+    for (const d of ["postgresql", "sqlite", "duckdb", "clickhouse"] as const) {
+      expect(normalizeExpression("SELECT 1--note\r\n  FROM t", d)).toBe("SELECT 1--note\nFROM t");
+    }
+
+    // Full view/check/default normalization via normalizeSchemaFile passes dialect
+    const mysqlAst = normalizeSchemaFile({
+      dialect: "mysql",
+      schemas: [
+        {
+          name: "app",
+          tables: [],
+          enums: [],
+          views: [{ name: "v_arith", definition: arithWithCrlf }],
+        },
+      ],
+    });
+    expect(mysqlAst.schemas[0].views[0].definition).toBe("SELECT 1--LENGTH('a\r\n  b')");
   });
 });

@@ -186,15 +186,17 @@ describe("IndexHealthPanel pure helpers", () => {
       tableOrCollection: "orders",
       indexName: "idx_orders_active",
       columns: ["created_at"],
+      indexType: "gin",
       status: "unused",
       sqlDefinition:
-        "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+        "CREATE INDEX idx_orders_active ON public.orders USING gin (created_at) WHERE (active = true)",
       predicate: "(active = true)",
       isPartial: true,
     });
+    assert.equal(partial.indexType, "gin");
     assert.equal(
       partial.sqlDefinition,
-      "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+      "CREATE INDEX idx_orders_active ON public.orders USING gin (created_at) WHERE (active = true)",
     );
     assert.equal(partial.predicate, "(active = true)");
     assert.equal(partial.isPartial, true);
@@ -308,16 +310,18 @@ describe("IndexHealthPanel pure helpers", () => {
     ]);
   });
 
-  it("buildScaffoldDropPayload forwards partial-index metadata when defined", () => {
+  it("buildScaffoldDropPayload forwards partial-index metadata and indexType when defined", () => {
     const entries: IndexHealthEntry[] = [
       {
         name: "idx_orders_active",
         tableOrCollection: "orders",
         schema: "public",
         columns: ["created_at"],
+        unique: false,
+        indexType: "gin",
         status: "unused",
         sqlDefinition:
-          "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+          "CREATE INDEX idx_orders_active ON public.orders USING gin (created_at) WHERE (active = true)",
         predicate: "(active = true)",
         isPartial: true,
       },
@@ -326,6 +330,7 @@ describe("IndexHealthPanel pure helpers", () => {
         tableOrCollection: "orders",
         schema: "public",
         columns: ["updated_at"],
+        indexType: "hash",
         status: "unused",
         predicate: null,
         isPartial: true,
@@ -339,8 +344,10 @@ describe("IndexHealthPanel pure helpers", () => {
         tableOrCollection: "orders",
         indexName: "idx_orders_active",
         columns: ["created_at"],
+        unique: false,
+        indexType: "gin",
         sqlDefinition:
-          "CREATE INDEX idx_orders_active ON public.orders (created_at) WHERE (active = true)",
+          "CREATE INDEX idx_orders_active ON public.orders USING gin (created_at) WHERE (active = true)",
         predicate: "(active = true)",
         isPartial: true,
       },
@@ -349,6 +356,7 @@ describe("IndexHealthPanel pure helpers", () => {
         tableOrCollection: "orders",
         indexName: "idx_orders_partial_null_pred",
         columns: ["updated_at"],
+        indexType: "hash",
         predicate: null,
         isPartial: true,
       },

@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import React from "react";
+import ReactDOMServer from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   canSaveGeneratedMigration,
   computeMigrationContentHash,
@@ -11,8 +14,14 @@ import {
   normalizePreviewInputs,
   reducePendingStageFile,
   toggleRenameCandidateId,
+  useSchemaDiffMigration,
 } from "../features/database/hooks/useSchemaDiffMigration";
-import type { GeneratedMigrationResult, SchemaDiffItem } from "../services/bridge/migration";
+import { getNoChangesStatusCopy } from "../features/database/components/SchemaDiffMigrationDialog";
+import {
+  migrationService,
+  type GeneratedMigrationResult,
+  type SchemaDiffItem,
+} from "../services/bridge/migration";
 import { DatabaseBridge } from "../services/bridge/databaseBridge";
 
 const SAMPLE_ITEMS: SchemaDiffItem[] = [
@@ -357,5 +366,211 @@ describe("schemaDiffMigration pure helpers", () => {
       },
       { method: "migration.list", params: { dbId: "db-1" } },
     ]);
+  });
+
+  it("DatabaseBridge.applyMongoMigration and rollbackMongoMigration forward optional projectId", async () => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const mockBridge = new DatabaseBridge((async (
+      method: string,
+      params: Record<string, unknown>,
+    ) => {
+      calls.push({ method, params });
+      return { ok: true, data: { success: true } };
+    }) as any);
+
+    await mockBridge.applyMongoMigration("db-1", {
+      version: "20261129_01",
+      dryRun: true,
+      projectId: "proj-9",
+      ownerId: "owner-1",
+    });
+    await mockBridge.applyMongoMigration("db-1");
+    await mockBridge.rollbackMongoMigration("db-1", "20261129_01", {
+      force: true,
+      projectRoot: "/repo",
+      projectId: "proj-9",
+    });
+
+    assert.deepEqual(calls, [
+      {
+        method: "migration.apply",
+        params: {
+          dbId: "db-1",
+          version: "20261129_01",
+          dryRun: true,
+          projectId: "proj-9",
+          ownerId: "owner-1",
+        },
+      },
+      {
+        method: "migration.apply",
+        params: { dbId: "db-1" },
+      },
+      {
+        method: "migration.rollback",
+        params: {
+          dbId: "db-1",
+          version: "20261129_01",
+          force: true,
+          projectRoot: "/repo",
+          projectId: "proj-9",
+        },
+      },
+    ]);
+  });
+
+  it("getNoChangesStatusCopy distinguishes complete sync from incomplete schema coverage", () => {
+    const complete = getNoChangesStatusCopy({
+      sourceLabel: "snapshot",
+      targetLabel: "live",
+      coverageWarnings: [],
+    });
+    assert.equal(complete.hasCoverageWarnings, false);
+    assert.equal(complete.inspectorTitle, "Schemas are in sync");
+    assert.equal(
+      complete.inspectorDescription,
+      "No differences detected between snapshot and live.",
+    );
+    assert.equal(complete.previewMessage, "No migration needed.");
+
+    const incomplete = getNoChangesStatusCopy({
+      sourceLabel: "snapshot",
+      targetLabel: "live",
+      coverageWarnings: ["Snapshot does not include view definitions; views were skipped."],
+    });
+    assert.equal(incomplete.hasCoverageWarnings, true);
+    assert.equal(incomplete.inspectorTitle, "No differences confirmed in comparable objects");
+    assert.match(incomplete.inspectorDescription, /Coverage is incomplete/i);
+    assert.doesNotMatch(incomplete.inspectorTitle, /in sync/i);
+    assert.doesNotMatch(incomplete.previewMessage, /No migration needed/i);
+  });
+
+  it("useSchemaDiffMigration.generatePreview resets confirmDestructive for active preview and ignores stale responses", async () => {
+    const internals = (React as any)
+      .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    let origUseState: any;
+    let origUseRef: any;
+    const origGenerateFromDiff = migrationService.generateFromDiff;
+
+    const queryClient = new QueryClient();
+    const stateSlots: any[] = [];
+    const refSlots: Array<{ current: any }> = [];
+    let hookResult!: ReturnType<typeof useSchemaDiffMigration>;
+
+    function Harness() {
+      let stateIdx = 0;
+      let refIdx = 0;
+      if (!origUseState && internals?.H) {
+        origUseState = internals.H.useState;
+        origUseRef = internals.H.useRef;
+      }
+      internals.H.useState = (initial: any) => {
+        const slot = stateIdx++;
+        if (!(slot in stateSlots)) {
+          stateSlots[slot] = typeof initial === "function" ? initial() : initial;
+        }
+        const setState = (updater: any) => {
+          stateSlots[slot] = typeof updater === "function" ? updater(stateSlots[slot]) : updater;
+        };
+        return [stateSlots[slot], setState];
+      };
+      internals.H.useRef = (initial: any) => {
+        const slot = refIdx++;
+        if (!(slot in refSlots)) {
+          refSlots[slot] = { current: initial };
+        }
+        return refSlots[slot];
+      };
+      try {
+        hookResult = useSchemaDiffMigration({
+          projectId: "proj-1",
+          dbId: "db-1",
+          open: false,
+        });
+      } finally {
+        if (origUseState && internals?.H) {
+          internals.H.useState = origUseState;
+          internals.H.useRef = origUseRef;
+        }
+      }
+      return null;
+    }
+
+    const render = () => {
+      ReactDOMServer.renderToStaticMarkup(
+        React.createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          React.createElement(Harness),
+        ),
+      );
+    };
+
+    try {
+      const previewA = makeGenerated({ filename: "20261129_a.sql", hasDestructive: true });
+      const previewB = makeGenerated({ filename: "20261129_b.sql", hasDestructive: true });
+      const previewStale = makeGenerated({ filename: "20261129_stale.sql", hasDestructive: true });
+
+      let nextPreview = previewA;
+      migrationService.generateFromDiff = async () => nextPreview;
+
+      render();
+      await hookResult.generatePreview();
+      render();
+
+      assert.equal(hookResult.generated?.filename, "20261129_a.sql");
+      assert.equal(hookResult.confirmDestructive, false);
+
+      // User confirms destructive preview A
+      hookResult.setConfirmDestructive(true);
+      render();
+      assert.equal(hookResult.confirmDestructive, true);
+
+      // Regenerating preview B clears confirmDestructive when preview B is accepted
+      nextPreview = previewB;
+      await hookResult.generatePreview({ name: "updated_name" });
+      render();
+      assert.equal(hookResult.generated?.filename, "20261129_b.sql");
+      assert.equal(hookResult.confirmDestructive, false);
+
+      // Stale response arriving after a newer active request must NOT reset confirmation
+      let resolveStale!: (value: GeneratedMigrationResult) => void;
+      let resolveActive!: (value: GeneratedMigrationResult) => void;
+      let callCount = 0;
+      migrationService.generateFromDiff = () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<GeneratedMigrationResult>((res) => {
+            resolveStale = res;
+          });
+        }
+        return new Promise<GeneratedMigrationResult>((res) => {
+          resolveActive = res;
+        });
+      };
+
+      const stalePromise = hookResult.generatePreview({ name: "first" });
+      const activePromise = hookResult.generatePreview({ name: "second" });
+      resolveActive(previewB);
+      await activePromise;
+      render();
+
+      hookResult.setConfirmDestructive(true);
+      render();
+      assert.equal(hookResult.confirmDestructive, true);
+
+      resolveStale(previewStale);
+      await stalePromise;
+      render();
+
+      assert.equal(hookResult.generated?.filename, "20261129_b.sql");
+      assert.equal(hookResult.confirmDestructive, true);
+    } finally {
+      if (origUseState && internals?.H) {
+        internals.H.useState = origUseState;
+        internals.H.useRef = origUseRef;
+      }
+      migrationService.generateFromDiff = origGenerateFromDiff;
+    }
   });
 });

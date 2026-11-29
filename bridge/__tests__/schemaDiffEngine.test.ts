@@ -1,5 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
 import { diffSchemas, isTypeNarrowing } from "../src/services/schemaDiffEngine";
+import {
+  normalizeLiveSqlSchemas,
+  normalizeSchemaFile,
+} from "../src/services/schemaSnapshotNormalizer";
 import type { CanonicalSchemaAST } from "../src/types/schemaDiff";
 
 function makePgAst(tables: CanonicalSchemaAST["schemas"][0]["tables"]): CanonicalSchemaAST {
@@ -797,6 +801,205 @@ describe("schemaDiffEngine", () => {
       before: { name: "v", definition: "SELECT 1", columns: ["x"] },
       after: { name: "v", definition: "SELECT 1", columns: ["y"] },
     });
+  });
+
+  test("compares PK sets when either side lacks ordered primaryKeyColumns and detects genuine changes", () => {
+    const legacySnapshotCols = [
+      {
+        name: "a",
+        type: "integer",
+        nullable: false,
+        isPrimaryKey: true,
+        isForeignKey: false,
+        defaultValue: null,
+        isUnique: false,
+        isSerial: false,
+        ordinalPosition: 1,
+      },
+      {
+        name: "b",
+        type: "integer",
+        nullable: false,
+        isPrimaryKey: true,
+        isForeignKey: false,
+        defaultValue: null,
+        isUnique: false,
+        isSerial: false,
+        ordinalPosition: 2,
+      },
+    ];
+    const legacySource = makePgAst([
+      {
+        name: "pairs",
+        type: "BASE TABLE",
+        columns: legacySnapshotCols,
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const liveTarget = makePgAst([
+      {
+        name: "pairs",
+        type: "BASE TABLE",
+        columns: legacySnapshotCols,
+        primaryKeyColumns: ["b", "a"],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+
+    const noDiffForward = diffSchemas(legacySource, liveTarget);
+    expect(noDiffForward.hasChanges).toBe(false);
+    expect(noDiffForward.items).toEqual([]);
+
+    const noDiffReverse = diffSchemas(liveTarget, legacySource);
+    expect(noDiffReverse.hasChanges).toBe(false);
+    expect(noDiffReverse.items).toEqual([]);
+
+    // Genuine PK removal still detected when legacy snapshot lacks primaryKeyColumns
+    const removedPkTarget = makePgAst([
+      {
+        name: "pairs",
+        type: "BASE TABLE",
+        columns: [legacySnapshotCols[0], { ...legacySnapshotCols[1], isPrimaryKey: false }],
+        primaryKeyColumns: ["a"],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const removedRes = diffSchemas(legacySource, removedPkTarget);
+    expect(removedRes.hasChanges).toBe(true);
+    const removedPkItem = removedRes.items.find(
+      (i) => i.type === "TABLE_MODIFIED" && i.objectName === "primaryKey",
+    );
+    expect(removedPkItem).toMatchObject({
+      type: "TABLE_MODIFIED",
+      severity: "destructive",
+      objectName: "primaryKey",
+      before: ["a", "b"],
+      after: ["a"],
+    });
+
+    // Genuine PK column swap (different column set) still detected
+    const addedColTarget = makePgAst([
+      {
+        name: "pairs",
+        type: "BASE TABLE",
+        columns: [
+          ...legacySnapshotCols,
+          {
+            name: "c",
+            type: "integer",
+            nullable: false,
+            isPrimaryKey: true,
+            isForeignKey: false,
+            defaultValue: null,
+            isUnique: false,
+            isSerial: false,
+            ordinalPosition: 3,
+          },
+        ],
+        primaryKeyColumns: ["b", "a", "c"],
+        indexes: [],
+        foreignKeys: [],
+        checks: [],
+      },
+    ]);
+    const addedRes = diffSchemas(legacySource, addedColTarget);
+    const addedPkItem = addedRes.items.find(
+      (i) => i.type === "TABLE_MODIFIED" && i.objectName === "primaryKey",
+    );
+    expect(addedPkItem).toMatchObject({
+      type: "TABLE_MODIFIED",
+      severity: "destructive",
+      objectName: "primaryKey",
+      before: ["a", "b"],
+      after: ["b", "a", "c"],
+    });
+
+    // End-to-end: normalizeSchemaFile (column-flag-only snapshot) vs normalizeLiveSqlSchemas (explicit PK order)
+    const normalizedLegacy = normalizeSchemaFile({
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          tables: [
+            {
+              name: "pairs",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "a",
+                  type: "integer",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+                {
+                  name: "b",
+                  type: "integer",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: false,
+                  isSerial: false,
+                  ordinalPosition: 2,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+          enums: [],
+          views: [],
+        },
+      ],
+    });
+    const normalizedLive = normalizeLiveSqlSchemas(
+      {
+        schemas: [
+          {
+            name: "public",
+            tables: [
+              {
+                name: "pairs",
+                type: "BASE TABLE",
+                columns: [
+                  {
+                    name: "a",
+                    type: "int4",
+                    not_nullable: true,
+                    is_primary_key: true,
+                    ordinal_position: 1,
+                  },
+                  {
+                    name: "b",
+                    type: "int4",
+                    not_nullable: true,
+                    is_primary_key: true,
+                    ordinal_position: 2,
+                  },
+                ],
+                primaryKeys: [{ column_name: "b" }, { column_name: "a" }],
+              },
+            ],
+          },
+        ],
+      },
+      "postgresql",
+    );
+    expect(normalizedLegacy.schemas[0].tables[0].primaryKeyColumns).toBeUndefined();
+    expect(normalizedLive.schemas[0].tables[0].primaryKeyColumns).toEqual(["b", "a"]);
+    expect(diffSchemas(normalizedLegacy, normalizedLive).hasChanges).toBe(false);
   });
 
   test("rejects mixed-engine schema pairs", () => {

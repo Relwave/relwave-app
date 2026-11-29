@@ -62,6 +62,7 @@ export interface ScaffoldIndexDropSpec {
   indexName: string;
   columns?: string[];
   unique?: boolean;
+  indexType?: string;
   sqlDefinition?: string;
   predicate?: string | null;
   isPartial?: boolean;

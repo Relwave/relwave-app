@@ -35,7 +35,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useGitBranches } from "@/features/git/hooks/useGitQueries";
-import type { DiffSeverity, SchemaDiffMode } from "@/services/bridge/migration";
+import type { DiffSeverity, SchemaDiffMode, SchemaDiffResult } from "@/services/bridge/migration";
 import {
   useSchemaDiffMigration,
   type DiffSeverityFilter,
@@ -65,6 +65,39 @@ function SeverityIcon({ severity }: { severity: DiffSeverity }) {
     return <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
   }
   return <ShieldAlert className="h-3.5 w-3.5 text-destructive shrink-0" />;
+}
+
+export interface NoChangesStatusCopy {
+  hasCoverageWarnings: boolean;
+  inspectorTitle: string;
+  inspectorDescription: string;
+  previewMessage: string;
+}
+
+/**
+ * Returns inspector and preview copy when a schema diff reports `hasChanges: false`,
+ * avoiding "in sync" / "no migration needed" claims when schema coverage is incomplete.
+ */
+export function getNoChangesStatusCopy(
+  diffResult: Pick<SchemaDiffResult, "sourceLabel" | "targetLabel" | "coverageWarnings">,
+): NoChangesStatusCopy {
+  const hasCoverageWarnings = Boolean(
+    diffResult.coverageWarnings && diffResult.coverageWarnings.length > 0,
+  );
+  if (hasCoverageWarnings) {
+    return {
+      hasCoverageWarnings: true,
+      inspectorTitle: "No differences confirmed in comparable objects",
+      inspectorDescription: `No differences were detected among comparable objects between ${diffResult.sourceLabel} and ${diffResult.targetLabel}. Coverage is incomplete — review warnings above.`,
+      previewMessage: "Coverage is incomplete — review warnings above.",
+    };
+  }
+  return {
+    hasCoverageWarnings: false,
+    inspectorTitle: "Schemas are in sync",
+    inspectorDescription: `No differences detected between ${diffResult.sourceLabel} and ${diffResult.targetLabel}.`,
+    previewMessage: "No migration needed.",
+  };
 }
 
 /**
@@ -200,6 +233,11 @@ export function SchemaDiffMigrationDialog({
     }
     return generated.content;
   }, [generated]);
+
+  const noChangesCopy = useMemo(
+    () => (diffResult && !diffResult.hasChanges ? getNoChangesStatusCopy(diffResult) : null),
+    [diffResult],
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -366,13 +404,16 @@ export function SchemaDiffMigrationDialog({
                   <div className="text-xs text-muted-foreground py-12 text-center">
                     Select comparison targets and click Re-scan to inspect schema differences.
                   </div>
-                ) : !diffResult.hasChanges ? (
+                ) : noChangesCopy ? (
                   <div className="flex flex-col items-center justify-center py-12 text-center gap-2">
-                    <CheckCircle2 className="h-8 w-8 text-emerald-500/70" />
-                    <p className="text-sm font-medium">Schemas are in sync</p>
+                    {noChangesCopy.hasCoverageWarnings ? (
+                      <Info className="h-8 w-8 text-amber-500/80" />
+                    ) : (
+                      <CheckCircle2 className="h-8 w-8 text-emerald-500/70" />
+                    )}
+                    <p className="text-sm font-medium">{noChangesCopy.inspectorTitle}</p>
                     <p className="text-xs text-muted-foreground">
-                      No differences detected between {diffResult.sourceLabel} and{" "}
-                      {diffResult.targetLabel}.
+                      {noChangesCopy.inspectorDescription}
                     </p>
                   </div>
                 ) : groupedItems.length === 0 ? (
@@ -524,8 +565,8 @@ export function SchemaDiffMigrationDialog({
                 </div>
               ) : !generated ? (
                 <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground text-center">
-                  {diffResult && !diffResult.hasChanges
-                    ? "No migration needed."
+                  {noChangesCopy
+                    ? noChangesCopy.previewMessage
                     : "Migration SQL / MQL preview will appear here."}
                 </div>
               ) : generated.format === "sql" ? (

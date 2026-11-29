@@ -16,6 +16,7 @@ export interface IndexHealthEntry {
   status: IndexHealthStatus;
   definition?: string;
   sqlDefinition?: string;
+  indexType?: string;
   predicate?: string | null;
   isPartial?: boolean;
   reason?: string;
@@ -66,6 +67,7 @@ export function normalizeIndexHealthEntry(raw: any): IndexHealthEntry {
     status: raw?.status,
     definition: raw?.definition,
     sqlDefinition: raw?.sqlDefinition,
+    indexType: raw?.indexType,
     predicate: raw?.predicate,
     isPartial: raw?.isPartial,
     reason: raw?.reason,

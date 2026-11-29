@@ -221,17 +221,36 @@ async function collectPostgresIndexHealth(
         i.indisunique AS is_unique,
         i.indisprimary AS is_primary,
         i.indisvalid AS is_valid,
+        am.amname AS index_type,
         pg_get_indexdef(i.indexrelid) AS sql_definition,
         pg_get_expr(i.indpred, i.indrelid) AS predicate,
         (i.indpred IS NOT NULL) AS is_partial,
+        EXISTS (
+          SELECT 1
+          FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+          WHERE k.ord <= i.indnkeyatts AND k.attnum = 0
+        ) AS has_expression,
         ARRAY(
           SELECT a.attname
           FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+          WHERE k.ord <= i.indnkeyatts
           ORDER BY k.ord
-        ) AS columns
+        ) AS columns,
+        ARRAY(
+          SELECT COALESCE(cn.nspname || '.' || c.collname, c.collname, col.colloid::text, '0')
+          FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+          LEFT JOIN unnest(i.indcollation) WITH ORDINALITY AS col(colloid, cord) ON col.cord = k.ord
+          LEFT JOIN pg_collation c ON c.oid = col.colloid
+          LEFT JOIN pg_namespace cn ON cn.oid = c.colnamespace
+          WHERE k.ord <= i.indnkeyatts
+          ORDER BY k.ord
+        ) AS collations
       FROM pg_stat_user_indexes s
       JOIN pg_index i ON i.indexrelid = s.indexrelid
+      JOIN pg_class ic ON ic.oid = i.indexrelid
+      JOIN pg_am am ON am.oid = ic.relam
       WHERE ($1::text IS NULL OR s.relname = $1)
       ORDER BY s.schemaname, s.relname, s.indexrelname
       `,
@@ -246,6 +265,11 @@ async function collectPostgresIndexHealth(
       const isUnique = Boolean(r.is_unique);
       const isPrimary = Boolean(r.is_primary);
       const isValid = r.is_valid !== false;
+      const hasExpression = Boolean(r.has_expression);
+      const indexType =
+        typeof r.index_type === "string" && r.index_type.trim()
+          ? r.index_type.trim().toLowerCase()
+          : undefined;
       const sqlDefinition =
         typeof r.sql_definition === "string" && r.sql_definition.trim()
           ? r.sql_definition
@@ -254,6 +278,20 @@ async function collectPostgresIndexHealth(
         r.predicate !== null && r.predicate !== undefined ? String(r.predicate) : null;
       const isPartial = r.is_partial !== undefined ? Boolean(r.is_partial) : predicate !== null;
       const columns = Array.isArray(r.columns) ? r.columns.map(String) : [];
+      const rawCollations = Array.isArray(r.collations)
+        ? r.collations
+        : Array.isArray(r.indcollation)
+          ? r.indcollation
+          : typeof r.indcollation === "string" && r.indcollation.trim()
+            ? r.indcollation.trim().split(/\s+/)
+            : null;
+      const comparisonKeys = hasExpression
+        ? []
+        : rawCollations
+          ? columns.map((col, idx) =>
+              JSON.stringify([col, rawCollations[idx] != null ? String(rawCollations[idx]) : ""]),
+            )
+          : undefined;
       const status = scans === 0 && !isPrimary && !isUnique ? "unused" : "healthy";
 
       const entry: IndexHealthEntry = {
@@ -261,6 +299,7 @@ async function collectPostgresIndexHealth(
         tableOrCollection: String(r.table_name),
         indexName: String(r.index_name),
         columns,
+        ...(indexType !== undefined ? { indexType } : {}),
         isUnique,
         isPrimary,
         ...(sqlDefinition !== undefined ? { sqlDefinition } : {}),
@@ -270,8 +309,21 @@ async function collectPostgresIndexHealth(
         sizeBytes,
         status,
       };
-      if (!isValid || isPartial) {
-        metaByEntry.set(entry, { canReplace: false });
+      const meta: IndexComparisonMeta = {};
+      if (comparisonKeys !== undefined) {
+        meta.comparisonKeys = comparisonKeys;
+      }
+      if (indexType !== undefined) {
+        meta.signature = indexType;
+        if (indexType !== "btree") {
+          meta.allowPrefix = false;
+        }
+      }
+      if (!isValid || isPartial || hasExpression) {
+        meta.canReplace = false;
+      }
+      if (Object.keys(meta).length > 0) {
+        metaByEntry.set(entry, meta);
       }
       return entry;
     });
@@ -305,7 +357,8 @@ async function collectMysqlIndexHealth(
         NON_UNIQUE AS non_unique,
         COLUMN_NAME AS column_name,
         SEQ_IN_INDEX AS seq_in_index,
-        SUB_PART AS sub_part
+        SUB_PART AS sub_part,
+        INDEX_TYPE AS index_type
       FROM information_schema.STATISTICS
       WHERE TABLE_SCHEMA = DATABASE()
         AND (? IS NULL OR TABLE_NAME = ?)
@@ -356,6 +409,10 @@ async function collectMysqlIndexHealth(
       if (!entry) {
         const isPrimary = indexName === "PRIMARY";
         const isUnique = Number(row.non_unique) === 0;
+        const indexType =
+          typeof row.index_type === "string" && row.index_type.trim()
+            ? row.index_type.trim().toLowerCase()
+            : undefined;
         const measuredScans = hasPerfSchema
           ? scanCounts.get(JSON.stringify([tableName, indexName]))
           : undefined;
@@ -367,6 +424,7 @@ async function collectMysqlIndexHealth(
           tableOrCollection: tableName,
           indexName,
           columns: [],
+          ...(indexType !== undefined ? { indexType } : {}),
           isUnique,
           isPrimary,
           scans,
@@ -374,7 +432,12 @@ async function collectMysqlIndexHealth(
           status,
         };
         grouped.set(key, entry);
-        metaByEntry.set(entry, { comparisonKeys: [] });
+        metaByEntry.set(entry, {
+          comparisonKeys: [],
+          ...(indexType !== undefined
+            ? { signature: indexType, ...(indexType !== "btree" ? { allowPrefix: false } : {}) }
+            : {}),
+        });
       }
 
       if (row.column_name) {

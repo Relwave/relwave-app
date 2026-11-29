@@ -68,6 +68,14 @@ export function normalizeDialect(rawDialect?: string | null): CanonicalDialect {
   }
 }
 
+function isMySqlCommentStart(input: string, dashIndex: number): boolean {
+  const nextIdx = dashIndex + 2;
+  if (nextIdx >= input.length) return true;
+  const nextChar = input[nextIdx];
+  const code = nextChar.charCodeAt(0);
+  return (code >= 0x00 && code <= 0x1f) || code === 0x7f || /\s/.test(nextChar);
+}
+
 /**
  * Split a SQL fragment into quoted and unquoted segments, preserving
  * single-quoted string literals, dollar-quoted PostgreSQL string literals,
@@ -75,8 +83,10 @@ export function normalizeDialect(rawDialect?: string | null): CanonicalDialect {
  */
 function splitSqlQuoted(
   input: string,
+  dialect?: CanonicalDialect,
 ): Array<{ text: string; quoted: boolean; quoteChar?: string; comment?: boolean }> {
   const parts: Array<{ text: string; quoted: boolean; quoteChar?: string; comment?: boolean }> = [];
+  const isMySqlLikeDashComment = dialect === "mysql" || dialect === "mariadb";
   let buf = "";
   let i = 0;
 
@@ -112,7 +122,11 @@ function splitSqlQuoted(
         i++;
       }
       parts.push({ text: token, quoted: true, quoteChar: quote });
-    } else if (ch === "-" && input[i + 1] === "-") {
+    } else if (
+      ch === "-" &&
+      input[i + 1] === "-" &&
+      (!isMySqlLikeDashComment || isMySqlCommentStart(input, i))
+    ) {
       if (buf) {
         parts.push({ text: buf, quoted: false });
         buf = "";
@@ -185,7 +199,7 @@ export function canonicalizeType(
   const trimmed = rawType.trim();
   if (!trimmed) return "unknown";
 
-  let normalized = splitSqlQuoted(trimmed)
+  let normalized = splitSqlQuoted(trimmed, dialect)
     .map((part) => {
       if (part.quoted) return part.text;
       return part.text
@@ -759,12 +773,15 @@ function isNonUnquotableKeyword(identifier: string, dialect?: CanonicalDialect):
  * Collapses whitespace outside quoted literals/identifiers while preserving all quoted tokens verbatim
  * and keeping line-comment newline terminators intact.
  */
-export function normalizeExpression(expr: string | null | undefined): string | null {
+export function normalizeExpression(
+  expr: string | null | undefined,
+  dialect?: CanonicalDialect,
+): string | null {
   if (expr === null || expr === undefined) return null;
   const trimmed = String(expr).trim();
   if (!trimmed) return null;
 
-  return splitSqlQuoted(trimmed)
+  return splitSqlQuoted(trimmed, dialect)
     .map((part) => {
       if (part.quoted) {
         return part.text;
@@ -787,7 +804,7 @@ export function normalizeExpressionForComparison(
   expr: string | null | undefined,
   dialect?: CanonicalDialect,
 ): string | null {
-  const normalized = normalizeExpression(expr);
+  const normalized = normalizeExpression(expr, dialect);
   if (normalized === null) return null;
 
   const isMySqlLike = dialect === "mysql" || dialect === "mariadb" || dialect === "clickhouse";
@@ -797,7 +814,7 @@ export function normalizeExpressionForComparison(
       ? new Set(['"', "`"])
       : new Set(['"']);
 
-  return splitSqlQuoted(normalized)
+  return splitSqlQuoted(normalized, dialect)
     .map((part) => {
       if (!part.quoted || !part.quoteChar || !allowedQuotes.has(part.quoteChar)) {
         return part.text;
@@ -830,7 +847,7 @@ function normalizeColumns(
     nullable: c.nullable !== undefined ? Boolean(c.nullable) : !c.not_nullable,
     isPrimaryKey: Boolean(c.isPrimaryKey ?? c.is_primary_key),
     isForeignKey: Boolean(c.isForeignKey ?? c.is_foreign_key),
-    defaultValue: normalizeExpression(c.defaultValue ?? c.default_value ?? null),
+    defaultValue: normalizeExpression(c.defaultValue ?? c.default_value ?? null, dialect),
     isUnique: Boolean(c.isUnique ?? c.is_unique),
     isSerial: Boolean(c.isSerial ?? c.is_serial),
     ordinalPosition: Number(c.ordinalPosition ?? c.ordinal_position ?? idx + 1),
@@ -841,7 +858,10 @@ function normalizeColumns(
   return cols;
 }
 
-function normalizeIndexes(rawIndexes: any[] | undefined): CanonicalIndex[] {
+function normalizeIndexes(
+  rawIndexes: any[] | undefined,
+  dialect: CanonicalDialect,
+): CanonicalIndex[] {
   if (!rawIndexes || rawIndexes.length === 0) return [];
 
   // Already grouped (IndexSnapshot[] / CanonicalIndex[])
@@ -850,7 +870,7 @@ function normalizeIndexes(rawIndexes: any[] | undefined): CanonicalIndex[] {
       name: String(idx.name),
       columns: [...idx.columns].map(String),
       unique: Boolean(idx.unique),
-      partial: normalizeExpression(idx.partial ?? null),
+      partial: normalizeExpression(idx.partial ?? null, dialect),
       ...(idx.indexType ? { indexType: String(idx.indexType).toLowerCase() } : {}),
     }));
     result.sort((a, b) => compareNames(a.name, b.name));
@@ -876,7 +896,7 @@ function normalizeIndexes(rawIndexes: any[] | undefined): CanonicalIndex[] {
         name,
         cols: [],
         unique: Boolean(row.is_unique ?? row.unique),
-        partial: normalizeExpression(row.predicate ?? row.partial ?? null),
+        partial: normalizeExpression(row.predicate ?? row.partial ?? null, dialect),
         indexType: row.index_type ? String(row.index_type).toLowerCase() : undefined,
       });
     }
@@ -975,10 +995,14 @@ function normalizeForeignKeys(rawFks: any[] | undefined): CanonicalForeignKey[] 
   return result;
 }
 
-function normalizeChecks(rawChecks: any[] | undefined): CanonicalCheck[] {
+function normalizeChecks(
+  rawChecks: any[] | undefined,
+  dialect: CanonicalDialect,
+): CanonicalCheck[] {
   const checks: CanonicalCheck[] = (rawChecks || []).map((c: any) => ({
     name: String(c.name ?? c.constraint_name),
-    expression: normalizeExpression(c.expression ?? c.definition ?? c.check_clause ?? "") || "",
+    expression:
+      normalizeExpression(c.expression ?? c.definition ?? c.check_clause ?? "", dialect) || "",
   }));
   checks.sort((a, b) => compareNames(a.name, b.name));
   return checks;
@@ -1015,14 +1039,14 @@ function normalizeEnums(rawEnums: any[] | undefined): CanonicalEnum[] {
   return result;
 }
 
-function normalizeViews(rawViews: any[] | undefined): CanonicalView[] {
+function normalizeViews(rawViews: any[] | undefined, dialect: CanonicalDialect): CanonicalView[] {
   const views: CanonicalView[] = (rawViews || []).map((v: any) => {
     const columns = Array.isArray(v.columns)
       ? v.columns.map((c: unknown) => String(c)).filter(Boolean)
       : undefined;
     return {
       name: String(v.name),
-      definition: normalizeExpression(v.definition) || "",
+      definition: normalizeExpression(v.definition, dialect) || "",
       ...(columns && columns.length > 0 ? { columns } : {}),
     };
   });
@@ -1030,7 +1054,7 @@ function normalizeViews(rawViews: any[] | undefined): CanonicalView[] {
   return views;
 }
 
-function normalizePrimaryKeyColumns(t: any): string[] {
+function normalizePrimaryKeyColumns(t: any): string[] | undefined {
   const seen = new Set<string>();
   const addUnique = (name: string, out: string[]) => {
     if (name && !seen.has(name)) {
@@ -1057,25 +1081,9 @@ function normalizePrimaryKeyColumns(t: any): string[] {
     if (out.length > 0) return out;
   }
 
-  const pkCols = (t.columns || [])
-    .map((c: any, idx: number) => ({
-      name: String(c.name),
-      isPk: Boolean(c.isPrimaryKey ?? c.is_primary_key),
-      pos: Number(c.ordinalPosition ?? c.ordinal_position ?? 0),
-      idx,
-    }))
-    .filter((c: { isPk: boolean }) => c.isPk);
-
-  pkCols.sort((a: { pos: number; idx: number }, b: { pos: number; idx: number }) => {
-    if (a.pos > 0 && b.pos > 0 && a.pos !== b.pos) return a.pos - b.pos;
-    return a.idx - b.idx;
-  });
-
-  const out: string[] = [];
-  for (const c of pkCols) {
-    addUnique(c.name, out);
-  }
-  return out;
+  // Do not infer composite or single-column PK order from column ordinalPosition when
+  // explicit primaryKeyColumns/primaryKeys metadata is absent; leave primaryKeyColumns undefined.
+  return undefined;
 }
 
 function normalizeSqlSchemaArray(rawSchemas: any[], dialect: CanonicalDialect): CanonicalSchema[] {
@@ -1088,17 +1096,17 @@ function normalizeSqlSchemaArray(rawSchemas: any[], dialect: CanonicalDialect): 
           name: String(t.name),
           type: String(t.type || "BASE TABLE").toUpperCase(),
           columns: normalizeColumns(t.columns, dialect),
-          ...(primaryKeyColumns.length > 0 ? { primaryKeyColumns } : {}),
-          indexes: normalizeIndexes(t.indexes),
+          ...(primaryKeyColumns && primaryKeyColumns.length > 0 ? { primaryKeyColumns } : {}),
+          indexes: normalizeIndexes(t.indexes, dialect),
           foreignKeys: normalizeForeignKeys(t.foreignKeys),
-          checks: normalizeChecks(t.checks ?? t.checkConstraints),
+          checks: normalizeChecks(t.checks ?? t.checkConstraints, dialect),
           comment: t.comment ?? null,
         };
       });
     tables.sort((a, b) => compareNames(a.name, b.name));
 
     const enums = normalizeEnums(s.enums ?? s.enumTypes);
-    const views = normalizeViews(s.views);
+    const views = normalizeViews(s.views, dialect);
 
     return {
       name: String(s.name),

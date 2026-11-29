@@ -854,9 +854,13 @@ describe("MigrationHandlers & ProjectStore fixes", () => {
     );
 
     expect(errors).toEqual([]);
-    expect(appliedPaths.every((p) => p.startsWith(dirB))).toBe(true);
-    expect(rolledBackPaths.every((p) => p.startsWith(dirB))).toBe(true);
-    expect(fs.readdirSync(dirB)).toEqual([]);
+    expect(appliedPaths).toHaveLength(2);
+    expect(appliedPaths[0]).toBe(path.join(dirB, "20261129110001_proj_b.sql"));
+    expect(appliedPaths[1]).toBe(path.join(dirB, "20261129110001_proj_b.sql"));
+    expect(rolledBackPaths).toHaveLength(1);
+    expect(rolledBackPaths[0]).toBe(path.join(dirB, "20261129110001_proj_b.sql"));
+    expect(fs.readdirSync(dirB).filter((f) => f.endsWith(".sql"))).toEqual([]);
+    expect(fs.readdirSync(dirB)).toContain("migration.lock.json");
     expect(fs.readdirSync(dirA)).toContain("20261129110000_proj_a.sql");
   });
 });

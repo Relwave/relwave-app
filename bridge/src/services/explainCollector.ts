@@ -394,6 +394,7 @@ export function normalizeMysqlExplain(
   const executionTimeMs = typeof qb?.r_total_time_ms === "number" ? qb.r_total_time_ms : undefined;
 
   let rowsExamined = 0;
+  let hasRowsExamined = false;
 
   const mapTableNode = (tbl: any): ExplainPlanNode => {
     const accessType = String(tbl?.access_type || "UNKNOWN");
@@ -456,7 +457,11 @@ export function normalizeMysqlExplain(
       });
     }
 
-    rowsExamined += rowsRead ?? rows ?? 0;
+    const nodeRowsExamined = rowsRead ?? rows;
+    if (nodeRowsExamined !== undefined) {
+      rowsExamined += nodeRowsExamined;
+      hasRowsExamined = true;
+    }
 
     return {
       nodeType,
@@ -581,7 +586,7 @@ export function normalizeMysqlExplain(
     analyzed,
     executionTimeMs,
     totalCost: Number.isNaN(totalCost) ? undefined : totalCost,
-    rowsExamined: rowsExamined || undefined,
+    rowsExamined: hasRowsExamined ? rowsExamined : undefined,
     rowsReturned: planTree.actualRows ?? planTree.rows,
     bottlenecks,
     planTree,

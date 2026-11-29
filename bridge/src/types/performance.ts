@@ -46,6 +46,7 @@ export type IndexHealthEntry = {
   tableOrCollection: string;
   indexName: string;
   columns: string[];
+  indexType?: string;
   isUnique: boolean;
   isPrimary: boolean;
   sqlDefinition?: string;

@@ -125,7 +125,7 @@ function parseViewColumnList(inner: string, allowBackslashEscape: boolean): stri
       if (colName) columns.push(colName);
       i = quotedEnd;
     } else {
-      const m = inner.slice(i).match(/^[A-Za-z_][A-Za-z0-9_$]*/);
+      const m = inner.slice(i).match(/^[\p{L}_][\p{L}\p{N}_\p{M}$]*/u);
       if (m) {
         columns.push(m[0]);
         i += m[0].length;
@@ -254,8 +254,8 @@ export function extractViewMetadata(rawDefinition: string, dbType: DBType): Extr
       continue;
     }
 
-    if (/[A-Za-z_]/.test(ch)) {
-      const m = raw.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+    if (/^[\p{L}_]/u.test(ch)) {
+      const m = raw.slice(i).match(/^[\p{L}_][\p{L}\p{N}_\p{M}$]*/u);
       if (m) {
         const word = m[0].toUpperCase();
         i += m[0].length;
@@ -448,11 +448,29 @@ export async function introspectLiveCanonicalAST(
         const tablesInSchema = await connector.listTables(conn, schema.name);
         const batchData = await connector.getSchemaMetadataBatch(conn, schema.name);
         if (dbType === DBType.CLICKHOUSE) {
-          if (batchData?.indexMetadataError) {
+          if (
+            batchData &&
+            "indexMetadataError" in batchData &&
+            batchData.indexMetadataError != null
+          ) {
             const err = batchData.indexMetadataError;
             const msg = err instanceof Error ? err.message : String(err);
             throw Object.assign(
               new Error(`Incomplete ClickHouse index metadata for schema '${schema.name}': ${msg}`),
+              { cause: err },
+            );
+          }
+          if (
+            batchData &&
+            "primaryKeyMetadataError" in batchData &&
+            batchData.primaryKeyMetadataError != null
+          ) {
+            const err = batchData.primaryKeyMetadataError;
+            const msg = err instanceof Error ? err.message : String(err);
+            throw Object.assign(
+              new Error(
+                `Incomplete ClickHouse primary key metadata for schema '${schema.name}': ${msg}`,
+              ),
               { cause: err },
             );
           }
@@ -477,6 +495,20 @@ export async function introspectLiveCanonicalAST(
                 `Incomplete ClickHouse column metadata for schema '${schema.name}' (tables: ${tableList}): ${firstMsg}`,
               ),
               { cause: firstErr },
+            );
+          }
+          if (
+            batchData &&
+            "columnMetadataError" in batchData &&
+            batchData.columnMetadataError != null
+          ) {
+            const err = batchData.columnMetadataError;
+            const msg = err instanceof Error ? err.message : String(err);
+            throw Object.assign(
+              new Error(
+                `Incomplete ClickHouse column metadata for schema '${schema.name}': ${msg}`,
+              ),
+              { cause: err },
             );
           }
         }

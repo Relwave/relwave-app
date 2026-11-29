@@ -170,14 +170,23 @@ export class QueryExecutor {
     const finalSchemas = await parallelMap(schemas, async (schema) => {
       try {
         const tablesInSchema = await connector.listTables(conn, schema.name);
-        const batchData = await connector.getSchemaMetadataBatch(conn, schema.name);
+        let batchData: any;
+        try {
+          batchData = await connector.getSchemaMetadataBatch(conn, schema.name);
+        } catch (batchErr: any) {
+          logger.warn(
+            { err: batchErr.message, schema: schema.name },
+            "getSchemaMetadataBatch failed; retaining discoverable tables with empty column metadata",
+          );
+          batchData = { tables: new Map() };
+        }
 
         const finalTables = tablesInSchema.map((table: any) => {
-          const tableData = batchData.tables.get(table.name);
+          const tableData = batchData.tables?.get(table.name);
           return {
             name: table.name,
             type: table.type,
-            columns: tableData?.columns.map(mapColumn) ?? [],
+            columns: tableData?.columns?.map(mapColumn) ?? [],
             primaryKeys: tableData?.primaryKeys ?? [],
             foreignKeys: tableData?.foreignKeys ?? [],
             indexes: tableData?.indexes ?? [],

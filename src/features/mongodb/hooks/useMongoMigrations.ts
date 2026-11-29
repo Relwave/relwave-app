@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { databaseService } from "@/services/bridge/database";
+import { databaseBridge } from "@/services/bridge/databaseBridge";
 import type {
   MongoMigrationManifest,
   MongoMigrationListResult,
@@ -13,12 +14,12 @@ import type {
 /**
  * Fetch list of applied and pending MongoDB migrations along with lock details.
  */
-export function useMongoMigrations(dbId?: string, projectRoot?: string) {
+export function useMongoMigrations(dbId?: string, projectRoot?: string, projectId?: string) {
   return useQuery<MongoMigrationListResult>({
-    queryKey: ["mongoMigrations", dbId, projectRoot] as const,
+    queryKey: ["mongoMigrations", dbId, projectRoot, projectId] as const,
     queryFn: async () => {
       if (!dbId) throw new Error("Database ID is required");
-      return databaseService.listMongoMigrations(dbId, projectRoot);
+      return databaseBridge.listMongoMigrations(dbId, projectRoot, projectId);
     },
     enabled: Boolean(dbId),
     staleTime: 15 * 1000,
@@ -61,17 +62,28 @@ export function useValidateMongoMigration(dbId?: string) {
  * Apply pending MongoDB migration(s) forward.
  * Invalidates migrations list and status queries; notifies via sonner.
  */
-export function useApplyMongoMigration(dbId?: string) {
+export function useApplyMongoMigration(dbId?: string, projectId?: string) {
   const queryClient = useQueryClient();
 
   return useMutation<
     MongoMigrationApplyResult,
     Error,
-    { version?: string; dryRun?: boolean; projectRoot?: string; ownerId?: string } | undefined
+    | {
+        version?: string;
+        dryRun?: boolean;
+        projectRoot?: string;
+        projectId?: string;
+        ownerId?: string;
+      }
+    | undefined
   >({
     mutationFn: async (options) => {
       if (!dbId) throw new Error("Database ID is required");
-      return databaseService.applyMongoMigration(dbId, options);
+      const resolvedProjectId = options?.projectId ?? projectId;
+      return databaseBridge.applyMongoMigration(dbId, {
+        ...options,
+        ...(resolvedProjectId !== undefined ? { projectId: resolvedProjectId } : {}),
+      });
     },
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] });
@@ -109,17 +121,23 @@ export function useApplyMongoMigration(dbId?: string) {
  * Roll back an applied MongoDB migration via inverse compensation.
  * Invalidates migrations list and status queries; notifies via sonner.
  */
-export function useRollbackMongoMigration(dbId?: string) {
+export function useRollbackMongoMigration(dbId?: string, projectId?: string) {
   const queryClient = useQueryClient();
 
   return useMutation<
     MongoMigrationRollbackResult,
     Error,
-    { version: string; force?: boolean; projectRoot?: string; ownerId?: string }
+    { version: string; force?: boolean; projectRoot?: string; projectId?: string; ownerId?: string }
   >({
-    mutationFn: async ({ version, force, projectRoot, ownerId }) => {
+    mutationFn: async ({ version, force, projectRoot, projectId: optProjectId, ownerId }) => {
       if (!dbId) throw new Error("Database ID is required");
-      return databaseService.rollbackMongoMigration(dbId, version, { force, projectRoot, ownerId });
+      const resolvedProjectId = optProjectId ?? projectId;
+      return databaseBridge.rollbackMongoMigration(dbId, version, {
+        force,
+        projectRoot,
+        ...(resolvedProjectId !== undefined ? { projectId: resolvedProjectId } : {}),
+        ownerId,
+      });
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["mongoMigrations", dbId] });

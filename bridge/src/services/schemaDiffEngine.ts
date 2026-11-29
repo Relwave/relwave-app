@@ -262,6 +262,25 @@ function getEffectivePrimaryKeyColumns(table: CanonicalTable): string[] {
     .map((c) => c.name);
 }
 
+function primaryKeysMatch(
+  srcTable: CanonicalTable,
+  tgtTable: CanonicalTable,
+  srcPkCols: string[],
+  tgtPkCols: string[],
+): boolean {
+  if (srcTable.primaryKeyColumns !== undefined && tgtTable.primaryKeyColumns !== undefined) {
+    return (
+      srcPkCols.length === tgtPkCols.length && srcPkCols.every((col, idx) => col === tgtPkCols[idx])
+    );
+  }
+
+  // Either side lacks ordered primaryKeyColumns metadata (e.g., legacy column-flag-only
+  // snapshots): compare PK column sets without order sensitivity.
+  const srcSet = new Set(srcPkCols);
+  const tgtSet = new Set(tgtPkCols);
+  return srcSet.size === tgtSet.size && Array.from(srcSet).every((col) => tgtSet.has(col));
+}
+
 function diffTableObjects(
   schemaName: string,
   srcTable: CanonicalTable,
@@ -287,10 +306,7 @@ function diffTableObjects(
 
   const srcPkCols = getEffectivePrimaryKeyColumns(srcTable);
   const tgtPkCols = getEffectivePrimaryKeyColumns(tgtTable);
-  if (
-    srcPkCols.length !== tgtPkCols.length ||
-    srcPkCols.some((col, idx) => col !== tgtPkCols[idx])
-  ) {
+  if (!primaryKeysMatch(srcTable, tgtTable, srcPkCols, tgtPkCols)) {
     items.push({
       id: buildItemId("TABLE_MODIFIED", schemaName, srcTable.name, "primaryKey"),
       type: "TABLE_MODIFIED",

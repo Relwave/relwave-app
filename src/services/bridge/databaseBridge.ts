@@ -234,18 +234,38 @@ export class DatabaseBridge {
 
   async applyMongoMigration(
     dbId: string,
-    options?: { version?: string; dryRun?: boolean; projectRoot?: string; ownerId?: string },
+    options?: {
+      version?: string;
+      dryRun?: boolean;
+      projectRoot?: string;
+      projectId?: string;
+      ownerId?: string;
+    },
   ): Promise<MongoMigrationApplyResult> {
-    const res = await bridgeRequest("migration.apply", { dbId, ...options });
+    const res = await this.bridgeFn("migration.apply", {
+      dbId,
+      ...(options?.version !== undefined ? { version: options.version } : {}),
+      ...(options?.dryRun !== undefined ? { dryRun: options.dryRun } : {}),
+      ...(options?.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
+      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+      ...(options?.ownerId !== undefined ? { ownerId: options.ownerId } : {}),
+    });
     return res?.data;
   }
 
   async rollbackMongoMigration(
     dbId: string,
     version: string,
-    options?: { force?: boolean; projectRoot?: string; ownerId?: string },
+    options?: { force?: boolean; projectRoot?: string; projectId?: string; ownerId?: string },
   ): Promise<MongoMigrationRollbackResult> {
-    const res = await bridgeRequest("migration.rollback", { dbId, version, ...options });
+    const res = await this.bridgeFn("migration.rollback", {
+      dbId,
+      version,
+      ...(options?.force !== undefined ? { force: options.force } : {}),
+      ...(options?.projectRoot !== undefined ? { projectRoot: options.projectRoot } : {}),
+      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+      ...(options?.ownerId !== undefined ? { ownerId: options.ownerId } : {}),
+    });
     return res?.data;
   }
 

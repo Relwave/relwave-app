@@ -304,10 +304,12 @@ export function useSchemaDiffMigration({
           concurrentIndexes: activeConcurrent,
         });
         if (previewRequestIdRef.current !== requestId) return;
+        setConfirmDestructive(false);
         setGenerated(preview);
         setPreviewedInputs(snapshot);
       } catch (err: any) {
         if (previewRequestIdRef.current !== requestId) return;
+        setConfirmDestructive(false);
         setGenerated(null);
         setPreviewedInputs(null);
         setError(err?.message ?? "Failed to generate migration preview");
@@ -334,6 +336,7 @@ export function useSchemaDiffMigration({
 
       if (!hasRequiredRefs(activeMode, activeSource, activeTarget)) {
         setIsScanning(false);
+        setConfirmDestructive(false);
         setDiffResult(null);
         setGenerated(null);
         return;

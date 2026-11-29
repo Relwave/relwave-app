@@ -137,8 +137,16 @@ export class MigrationHandlers {
     }
   }
 
-  private async resolveProjectRoot(dbId: string, customRoot?: string): Promise<string> {
+  private async resolveProjectRoot(
+    dbId: string,
+    customRoot?: string,
+    projectId?: string,
+  ): Promise<string> {
     if (customRoot) return customRoot;
+    // Prefer explicit projectId so shared-database projects get the right directory
+    if (projectId) {
+      return projectStoreInstance.resolveProjectDir(projectId);
+    }
     const project = await projectStoreInstance.getProjectByDatabaseId(dbId);
     if (project) {
       return projectStoreInstance.resolveProjectDir(project.id);
@@ -149,6 +157,17 @@ export class MigrationHandlers {
 
   private async resolveSqlMigrationsDir(dbId?: string, projectId?: string): Promise<string> {
     if (projectId) {
+      // When both projectId and dbId are supplied, verify they match to prevent
+      // executing project A's migrations against database B.
+      if (dbId) {
+        const project = await projectStoreInstance.getProject(projectId);
+        if (project && project.databaseId && project.databaseId !== dbId) {
+          throw new RpcInputError(
+            "PROJECT_DB_MISMATCH",
+            `Project '${projectId}' is linked to database '${project.databaseId}', not '${dbId}'.`,
+          );
+        }
+      }
       return projectStoreInstance.resolveProjectMigrationsDir(projectId);
     }
     if (dbId) {
@@ -262,7 +281,7 @@ export class MigrationHandlers {
       const { conn, dbType } = await this.dbService.getDatabaseConnection(dbId);
       if (dbType === "mongodb") {
         const db = selectDb(conn);
-        const projectRoot = await this.resolveProjectRoot(dbId, customRoot);
+        const projectRoot = await this.resolveProjectRoot(dbId, customRoot, projectId);
         const data = await mongoMigrationEngine.listMigrations(db, projectRoot);
         return this.rpc.sendResponse(id, { ok: true, data });
       }
@@ -585,7 +604,7 @@ export class MigrationHandlers {
         }
 
         const db = selectDb(dbConn.conn);
-        const projectRoot = await this.resolveProjectRoot(dbId, customRoot);
+        const projectRoot = await this.resolveProjectRoot(dbId, customRoot, projectId);
         const data = await mongoMigrationEngine.applyMigration(db, projectRoot, version, {
           dryRun,
           readOnly,
@@ -649,7 +668,7 @@ export class MigrationHandlers {
           }
 
           const appliedVersions = appliedMigrations.map((m: any) => m.version);
-          await writeMigrationLock(dbId, schemaHash, appliedVersions);
+          await writeMigrationLock(dbId, schemaHash, appliedVersions, migrationsDir);
 
           const projectDir = await projectStoreInstance.resolveProjectDir(project.id);
           if (projectDir) {
@@ -746,6 +765,7 @@ export class MigrationHandlers {
             dbId,
             schemaHash,
             updatedApplied.map((m: any) => m.version),
+            migrationsDir,
           );
 
           const projectDir = await projectStoreInstance.resolveProjectDir(project.id);
@@ -826,6 +846,7 @@ export class MigrationHandlers {
           dbId,
           schemaHash,
           updatedApplied.map((m: any) => m.version),
+          migrationsDir,
         );
       } catch (syncErr) {
         this.logger?.error({ err: syncErr }, "Lock hook failed");
@@ -877,7 +898,7 @@ export class MigrationHandlers {
         }
 
         const db = selectDb(dbConn.conn);
-        const projectRoot = await this.resolveProjectRoot(dbId, customRoot);
+        const projectRoot = await this.resolveProjectRoot(dbId, customRoot, projectId);
         const data = await mongoMigrationEngine.rollbackMigration(db, version, projectRoot, {
           readOnly,
           force,
@@ -933,7 +954,7 @@ export class MigrationHandlers {
           }
 
           const appliedVersions = appliedMigrations.map((m) => m.version);
-          await writeMigrationLock(dbId, schemaHash, appliedVersions);
+          await writeMigrationLock(dbId, schemaHash, appliedVersions, migrationsDir);
 
           const projectDir = await projectStoreInstance.resolveProjectDir(project.id);
           if (projectDir) {
@@ -1082,14 +1103,46 @@ export class MigrationHandlers {
 
       const projectDialect = project.engine ? normalizeDialect(project.engine) : undefined;
       const savedDialectRaw = (savedSchema as any).dialect;
+
+      // Known valid engine dialects — a saved snapshot with one of these labels came from
+      // that engine and must not be treated as stale when it differs from the live dialect
+      // (the project was relinked to a different engine; the user needs a fresh snapshot).
+      const knownDialects = new Set([
+        "postgres",
+        "postgresql",
+        "mysql",
+        "mariadb",
+        "sqlite",
+        "duckdb",
+        "clickhouse",
+        "mongodb",
+      ]);
+      const savedIsKnownEngine =
+        typeof savedDialectRaw === "string" && knownDialects.has(savedDialectRaw);
+
+      // Repair only when: (a) dialect is missing/unknown, or (b) the legacy
+      // sqlite-label bug (snapshot saved as "sqlite" for a non-sqlite engine).
       const isStaleDialect =
         !savedDialectRaw ||
         savedDialectRaw === "unknown" ||
-        (projectDialect === targetAST.dialect && savedDialectRaw !== targetAST.dialect) ||
-        (savedDialectRaw === "sqlite" && targetAST.dialect !== "sqlite");
+        (savedDialectRaw === "sqlite" &&
+          targetAST.dialect !== "sqlite" &&
+          projectDialect === targetAST.dialect);
+
+      // If the snapshot is from a genuinely different engine (relinked DB), do not
+      // normalize it under the live dialect — require a fresh snapshot instead.
+      const isCrossEngineSnapshot =
+        savedIsKnownEngine && savedDialectRaw !== targetAST.dialect && !isStaleDialect;
 
       let sourceAST: CanonicalSchemaAST;
-      if (isStaleDialect) {
+      if (isCrossEngineSnapshot) {
+        // The snapshot was captured from a different engine — cannot safely compare.
+        // Fail early so the user knows they need a fresh snapshot.
+        throw new RpcInputError(
+          "SCHEMA_DIALECT_MISMATCH",
+          `Saved schema snapshot dialect '${savedDialectRaw}' does not match the live database dialect '${targetAST.dialect}'. Capture a new snapshot after relinking the database.`,
+        );
+      } else if (isStaleDialect) {
         try {
           await projectStoreInstance.repairSchemaDialect(
             projectId,

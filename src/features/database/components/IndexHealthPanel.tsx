@@ -157,6 +157,7 @@ export function buildScaffoldDropPayload(
       indexName: entry.name,
       columns: entry.columns,
       ...(entry.unique !== undefined ? { unique: entry.unique } : {}),
+      ...(entry.indexType !== undefined ? { indexType: entry.indexType } : {}),
       ...(entry.sqlDefinition !== undefined ? { sqlDefinition: entry.sqlDefinition } : {}),
       ...(entry.predicate !== undefined ? { predicate: entry.predicate } : {}),
       ...(entry.isPartial !== undefined ? { isPartial: entry.isPartial } : {}),
