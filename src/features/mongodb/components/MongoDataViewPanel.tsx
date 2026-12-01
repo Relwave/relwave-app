@@ -76,7 +76,7 @@ export function MongoDataViewPanel({
   } = useMongoDatabaseDetails(dbId);
 
   return (
-    <div className="h-[calc(100vh-32px)] flex flex-col overflow-hidden bg-background text-foreground">
+    <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
       {/* Top Banner / Collection Header */}
       <div className="h-12 px-4 border-b border-border/40 flex items-center justify-between bg-sidebar/40 shrink-0">
         <div className="flex items-center gap-3">

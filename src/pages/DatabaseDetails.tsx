@@ -171,12 +171,16 @@ const DatabaseDetail = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't intercept if user is typing in a form input or textarea
       const target = e.target as HTMLElement | null;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (
+        e.defaultPrevented ||
+        target?.isContentEditable ||
+        target?.closest("input, textarea, select")
+      ) {
         return;
       }
 
       // Don't switch if a modal dialog is currently open
-      if (document.querySelector('[role="dialog"]')) {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         return;
       }
 
@@ -367,8 +371,8 @@ const DatabaseDetail = () => {
   };
 
   return (
-    <div className="w-full h-[calc(100vh-32px)] flex flex-col app-surface text-foreground overflow-hidden">
-      <div className="flex-1 flex overflow-hidden pl-15 min-w-0">
+    <div className="w-full h-full flex flex-col app-surface text-foreground overflow-hidden">
+      <div className="flex-1 flex overflow-hidden pl-(--icon-bar-width) min-w-0">
         <VerticalIconBar
           dbId={dbId}
           databaseType={databaseType}
@@ -379,16 +383,18 @@ const DatabaseDetail = () => {
       </div>
 
       {/* Status bar */}
-      <div className="shrink-0 h-7 border-t border-border/30 bg-background/80 backdrop-blur-xl flex items-center px-2 pl-15 gap-4 min-w-0">
+      <div className="shrink-0 h-7 border-t border-border bg-background flex items-center px-2 pl-(--icon-bar-width) gap-4 min-w-0">
         <GitStatusBar projectDir={projectDir} />
         <div className="flex-1" />
         <ShortcutsTrigger onClick={() => setShortcutsOpen(true)} />
-        <span className="text-[10px] text-muted-foreground/60 font-mono">
-          {databaseName || "Database"}
-        </span>
+        <span className="truncate text-xs text-muted-foreground">{databaseName || "Database"}</span>
       </div>
 
-      <ShortcutsHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <ShortcutsHelp
+        databaseType={databaseType}
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+      />
 
       {/* Migration Sync Dialog — prompts user when imported project has pending migrations */}
       {projectId && !migrationSyncDismissed && !importAnalysisLoading && (

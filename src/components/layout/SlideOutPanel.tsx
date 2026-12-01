@@ -1,5 +1,5 @@
-import { X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useRef } from "react";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface SlideOutPanelProps {
@@ -19,36 +19,38 @@ export default function SlideOutPanel({
   width = "400px",
   disableScroll = false,
 }: SlideOutPanelProps) {
-  if (!isOpen) return null;
-
+  const opener = useRef<HTMLElement | null>(null);
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 top-8 bg-background/80 backdrop-blur-sm z-50"
-        onClick={onClose}
-      />
-
-      {/* Panel */}
-      <div
-        className="fixed right-0 top-8 h-[calc(100vh-32px)] bg-background border-l border-border/20 shadow-2xl z-50 flex flex-col animate-in slide-in-from-right duration-300"
+    <Sheet
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent
+        aria-describedby={undefined}
+        className="gap-0 max-w-full sm:max-w-full"
         style={{ width }}
+        onOpenAutoFocus={() => {
+          opener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (opener.current?.isConnected) {
+            event.preventDefault();
+            opener.current.focus();
+          }
+        }}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border/20 shrink-0">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <Button variant="ghost" size="icon" onClick={onClose} className="h-8 w-8">
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {/* Content */}
+        <SheetTitle className="shrink-0 truncate border-b border-border py-4 pl-6 pr-12">
+          {title}
+        </SheetTitle>
         {disableScroll ? (
-          <div className="flex-1 overflow-hidden">{children}</div>
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
         ) : (
-          <ScrollArea className="flex-1 px-6 py-4">{children}</ScrollArea>
+          <ScrollArea className="min-h-0 flex-1 px-6 py-4">{children}</ScrollArea>
         )}
-      </div>
-    </>
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -90,7 +90,7 @@ const IndexContent = ({
   } = useIndexPage(bridgeReady);
 
   return (
-    <div className="h-[calc(100vh-32px)] flex flex-col app-surface text-foreground overflow-hidden">
+    <div className="h-full flex flex-col app-surface text-foreground overflow-hidden">
       <div className="flex-1 flex overflow-hidden">
         <main className="flex-1 flex overflow-hidden">
           {/* Left Panel */}
@@ -150,10 +150,10 @@ const IndexContent = ({
       </div>
 
       {/* Status bar */}
-      <div className="shrink-0 h-7 border-t border-border/30 bg-background/80 backdrop-blur-xl flex items-center px-2 pl-15 gap-4 min-w-0">
+      <div className="shrink-0 h-7 border-t border-border bg-background flex items-center px-2 gap-4 min-w-0">
         <div className="flex-1" />
         <ShortcutsTrigger onClick={onShortcutsClick} />
-        <span className="text-[10px] text-muted-foreground/60 font-mono">Dashboard</span>
+        <span className="truncate text-xs text-muted-foreground">Dashboard</span>
       </div>
 
       {/* Dialogs */}

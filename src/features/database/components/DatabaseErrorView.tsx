@@ -10,7 +10,7 @@ interface DatabaseErrorViewProps {
 }
 
 export const DatabaseErrorView = ({ error, isRetrying, onRetry }: DatabaseErrorViewProps) => (
-  <div className="h-[calc(100vh-32px)] flex items-center justify-center bg-background text-foreground">
+  <div className="h-full flex items-center justify-center bg-background text-foreground">
     <Card className="max-w-md w-full mx-4 border-border/20">
       <CardHeader className="border-b border-border/20">
         <CardTitle className="text-base">Connection Error</CardTitle>

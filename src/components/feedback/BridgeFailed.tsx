@@ -3,7 +3,7 @@ import { AlertCircle } from "lucide-react";
 
 const BridgeFailed = () => {
   return (
-    <div className="h-screen bg-background flex items-center justify-center">
+    <div className="h-full bg-background flex items-center justify-center">
       <div className="text-center max-w-sm px-4">
         <div className="w-12 h-12 rounded-full bg-destructive/10 flex items-center justify-center mx-auto mb-4">
           <AlertCircle className="h-6 w-6 text-destructive" />
