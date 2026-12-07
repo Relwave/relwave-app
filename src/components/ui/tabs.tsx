@@ -18,7 +18,7 @@ function TabsList({ className, ...props }: React.ComponentProps<typeof TabsPrimi
     <TabsPrimitive.List
       data-slot="tabs-list"
       className={cn(
-        "bg-muted text-muted-foreground inline-flex h-control w-fit items-center justify-center rounded-md p-0.5",
+        "bg-transparent text-muted-foreground inline-flex h-8 w-fit items-center justify-center border-b border-border gap-3",
         className,
       )}
       {...props}
@@ -31,7 +31,7 @@ function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPr
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
-        "control-focus inline-flex h-full flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm px-2 text-ui font-medium text-muted-foreground hover:text-foreground active:bg-pressed data-[state=active]:bg-selection data-[state=active]:text-foreground disabled:pointer-events-none disabled:opacity-50 transition-colors motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "control-focus inline-flex h-full flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-none px-2 text-xs font-[480] text-muted-foreground hover:text-foreground active:bg-pressed data-[state=active]:shadow-[inset_0_-2px_var(--ring)] data-[state=active]:text-foreground disabled:pointer-events-none disabled:opacity-50 transition-colors motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}

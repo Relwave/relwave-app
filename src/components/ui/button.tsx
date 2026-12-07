@@ -5,11 +5,12 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "control-focus inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-ui font-medium transition-colors duration-150 motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 aria-invalid:border aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "control-focus inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md text-[12.5px] font-[480] transition-colors duration-150 motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 aria-invalid:border aria-invalid:border-destructive [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/85",
+        default:
+          "border border-action bg-action text-action-foreground hover:bg-[var(--action-hover)] active:bg-[var(--action-pressed)]",
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-destructive/90 active:bg-destructive/85",
         outline:

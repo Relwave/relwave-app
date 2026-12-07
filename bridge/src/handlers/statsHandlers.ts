@@ -65,6 +65,7 @@ export class StatsHandlers {
 
       const totalStats = { tables: 0, rows: 0, sizeBytes: 0 };
 
+      let measured = 0;
       for (const db of dbs) {
         try {
           const { conn, dbType } = await this.dbService.getDatabaseConnection(db.id);
@@ -78,6 +79,7 @@ export class StatsHandlers {
           }
 
           const stats = parseStats(await this.queryExecutor.getStats(conn, dbType));
+          measured++;
           totalStats.tables += stats.tables;
           totalStats.rows += stats.rows;
           totalStats.sizeBytes += stats.sizeBytes;
@@ -89,6 +91,12 @@ export class StatsHandlers {
         }
       }
 
+      if (measured === 0) {
+        return this.rpc.sendError(id, {
+          code: "IO_ERROR",
+          message: "No database statistics available",
+        });
+      }
       this.rpc.sendResponse(id, { ok: true, data: totalStats });
     } catch (e: any) {
       this.logger.error({ e }, "db.getTotalStats failed");

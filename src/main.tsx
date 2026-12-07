@@ -70,13 +70,15 @@ function AppRoot() {
             <Toaster />
             <BrowserRouter>
               <TitleBar />
-              <div className="h-dvh pt-(--title-bar-height)">
+              <div className="h-dvh bg-sidebar pt-(--title-bar-height) px-2 pb-2 flex flex-col">
                 <CommandPalette />
-                <Routes>
-                  <Route path="/" element={<Index />} />
-                  <Route path="/:id" element={<DatabaseDetail />} />
-                  <Route path="*" element={<NotFound />} />
-                </Routes>
+                <div className="min-h-0 flex-1 overflow-hidden rounded-[9px] border border-border bg-background">
+                  <Routes>
+                    <Route path="/" element={<Index />} />
+                    <Route path="/:id" element={<DatabaseDetail />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </div>
               </div>
             </BrowserRouter>
           </DeveloperContextMenu>

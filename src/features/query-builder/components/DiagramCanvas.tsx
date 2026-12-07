@@ -35,7 +35,7 @@ export function DiagramCanvas({
         <>
           <div className="fixed inset-0 z-40" onClick={onCloseMenu} />
           <div
-            className="fixed z-50 bg-popover/95 border border-border/60 rounded-lg shadow-xl p-2 min-w-44 backdrop-blur-xl"
+            className="fixed z-50 bg-popover border border-border/60 rounded-lg shadow-xl p-2 min-w-44"
             style={{ left: menuPosition.x, top: menuPosition.y }}
           >
             <div className="text-[10px] font-semibold text-muted-foreground uppercase px-2 mb-1">
@@ -97,7 +97,7 @@ export function DiagramCanvas({
           {nodes.map((node) => (
             <span
               key={node.id}
-              className="inline-flex items-center gap-1 bg-background/90 border border-border/50 text-xs px-2 py-1 rounded-md shadow-sm backdrop-blur-sm"
+              className="inline-flex items-center gap-1 bg-background border border-border/50 text-xs px-2 py-1 rounded-md shadow-sm"
             >
               <Table2 className="h-3 w-3 text-primary" />
               {node.data.tableName}
@@ -130,7 +130,7 @@ export function DiagramCanvas({
       {/* Empty State */}
       {nodes.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-center rounded-lg border border-border/50 bg-background/70 p-6 shadow-sm backdrop-blur-sm">
+          <div className="text-center rounded-lg border border-border/50 bg-background p-6 shadow-sm">
             <Table2 className="h-10 w-10 mx-auto text-muted-foreground/30 mb-3" />
             <p className="text-sm text-muted-foreground/60">
               Click tables from sidebar to add them

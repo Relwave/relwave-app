@@ -1,5 +1,11 @@
 import { DatabaseConnection, DiscoveredDatabase } from "@/features/database/types";
 
+export function connectionStatusLabel(status: string | undefined) {
+  if (status === undefined) return "Checking…";
+  if (status === "unavailable") return "Unavailable";
+  return status === "connected" ? "Online" : "Offline";
+}
+
 export interface ConnectionListProps {
   databases: DatabaseConnection[];
   filteredDatabases: DatabaseConnection[];
@@ -12,9 +18,6 @@ export interface ConnectionListProps {
   selectedDb: string | null;
   setSelectedDb: (id: string | null) => void;
   status: Map<string, string>;
-  connectedCount: number;
-  totalTables: number | string;
-  statsLoading: boolean;
   onAddClick: () => void;
   onDatabaseHover: (dbId: string) => void;
   onDelete: (dbId: string, dbName: string) => void;
@@ -26,7 +29,7 @@ export interface ConnectionListProps {
 
 export interface DatabasePreviewProps {
   database: DatabaseConnection;
-  isConnected: boolean;
+  connectionStatus?: string;
   tables: number | string | undefined;
   size: string | number | undefined;
   onTest: () => void;
@@ -51,6 +54,7 @@ export interface WelcomeViewProps {
 }
 
 export interface AddConnectionDialogProps {
+  error?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: ConnectionFormData, useUrl: boolean, connectionUrl: string) => void;

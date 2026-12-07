@@ -12,7 +12,7 @@ export interface ConnectionGroup {
 const STORAGE_KEY = "relwave-connection-groups";
 const UNGROUPED_ORDER_KEY = "relwave-ungrouped-order";
 
-export function useConnectionGroups(allConnectionIds: string[]) {
+export function useConnectionGroups(allConnectionIds: string[], loading = false) {
   const [groups, setGroups] = useState<ConnectionGroup[]>([]);
   const [ungroupedOrder, setUngroupedOrder] = useState<string[]>([]);
   const [initialized, setInitialized] = useState(false);
@@ -51,7 +51,7 @@ export function useConnectionGroups(allConnectionIds: string[]) {
 
   // Sync ungroupedOrder with allConnectionIds (add new ones, remove deleted ones)
   useEffect(() => {
-    if (!initialized) return;
+    if (!initialized || loading) return;
 
     const connectionToGroupMap = new Map<string, string>();
     groups.forEach((g) => {
@@ -70,7 +70,7 @@ export function useConnectionGroups(allConnectionIds: string[]) {
       if (added.length === 0 && newOrder.length === prev.length) return prev;
       return [...newOrder, ...added];
     });
-  }, [allConnectionIds, groups, initialized]);
+  }, [allConnectionIds, groups, initialized, loading]);
 
   const addGroup = (name: string, color?: string) => {
     const newGroup: ConnectionGroup = {

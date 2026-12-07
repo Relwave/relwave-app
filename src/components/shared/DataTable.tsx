@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useState, useRef } from "react";
 import {
   Table,
   TableBody,
@@ -28,6 +29,9 @@ export interface DataTableColumnDef {
 }
 
 interface DataTableProps {
+  workspace?: boolean;
+  inspectorOpen?: boolean;
+  onInspectorOpenChange?: (open: boolean) => void;
   data: Array<Record<string, any>>;
   columns?: Array<DataTableColumnDef | string>;
   maxHeight?: string;
@@ -43,6 +47,9 @@ interface DataTableProps {
 
 export const DataTable = ({
   data,
+  workspace = false,
+  inspectorOpen = false,
+  onInspectorOpenChange,
   columns: propColumns,
   maxHeight = "100%",
   showRowNumbers = true,
@@ -56,6 +63,11 @@ export const DataTable = ({
 }: DataTableProps) => {
   const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
 
+  const gridRoot = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<{ row: (typeof data)[number]; column: number } | null>(null);
+  const selectedRow = active && data.includes(active.row) ? active.row : data[0];
+  const selectedColumn = active?.column ?? 0;
+  const GridTable = workspace ? "table" : Table;
   // Normalize columns from either props or first row of data
   const columns: DataTableColumnDef[] = (() => {
     if (propColumns && propColumns.length > 0) {
@@ -102,9 +114,17 @@ export const DataTable = ({
   const colSpan = columnNames.length + (showRowNumbers ? 1 : 0) + (hasRowActions ? 1 : 0);
 
   const tableContent = (
-    <Table>
+    <GridTable
+      role={workspace ? "grid" : undefined}
+      aria-label={workspace ? "Records" : undefined}
+      className={
+        workspace
+          ? "viewer-grid w-max min-w-full text-xs border-separate border-spacing-0"
+          : undefined
+      }
+    >
       <TableHeader className="sticky top-0 z-10">
-        <TableRow className="bg-muted/45 hover:bg-muted/45 border-b border-border/30 backdrop-blur-sm">
+        <TableRow className="bg-grid-header hover:bg-grid-header border-b border-border">
           {showRowNumbers && (
             <TableHead className="w-12 text-center text-[11px] font-medium text-muted-foreground/60 px-3 py-2 select-none">
               #
@@ -115,10 +135,13 @@ export const DataTable = ({
             return (
               <TableHead
                 key={column.name}
-                className="text-xs font-semibold font-mono text-muted-foreground/80 whitespace-nowrap px-4 py-2.5 first:pl-4 select-none"
+                className="text-xs font-[510] text-secondary-text whitespace-nowrap px-3 py-1.5 select-none"
               >
-                <div
-                  className={`flex items-center gap-1.5 ${
+                <button
+                  type="button"
+                  disabled={!onSort}
+                  title={workspace && onSort ? `Sort current page by ${column.name}` : undefined}
+                  className={`control-focus flex items-center gap-1.5 ${
                     onSort
                       ? "cursor-pointer hover:text-foreground transition-colors group/header"
                       : ""
@@ -127,7 +150,7 @@ export const DataTable = ({
                 >
                   <span className={isSorted ? "text-primary font-bold" : ""}>{column.name}</span>
                   {column.type && (
-                    <span className="text-[10px] font-normal text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/60">
+                    <span className="text-[11px] font-normal text-muted-foreground">
                       {column.type}
                     </span>
                   )}
@@ -144,7 +167,7 @@ export const DataTable = ({
                       )}
                     </span>
                   )}
-                </div>
+                </button>
               </TableHead>
             );
           })}
@@ -175,6 +198,7 @@ export const DataTable = ({
           data.map((row, index) => (
             <TableRow
               key={index}
+              data-state={workspace && selectedRow === row ? "selected" : undefined}
               className="group transition-colors hover:bg-accent/20 border-b border-border/10 last:border-0"
             >
               {showRowNumbers && (
@@ -182,7 +206,7 @@ export const DataTable = ({
                   {index + 1}
                 </TableCell>
               )}
-              {columnNames.map((column) => {
+              {columnNames.map((column, columnIndex) => {
                 const cellKey = `${index}-${column}`;
                 const val = row[column];
                 const isCopied = copiedCellKey === cellKey;
@@ -191,7 +215,69 @@ export const DataTable = ({
                 return (
                   <TableCell
                     key={column}
-                    className="group/cell relative font-mono text-xs whitespace-nowrap px-4 py-2 max-w-75 truncate transition-colors"
+                    role={workspace ? "gridcell" : undefined}
+                    aria-selected={
+                      workspace ? selectedRow === row && selectedColumn === columnIndex : undefined
+                    }
+                    data-numeric={workspace && typeof val === "number" ? true : undefined}
+                    data-grid-cell={workspace ? `${index}-${columnIndex}` : undefined}
+                    data-active={
+                      workspace && selectedRow === row && selectedColumn === columnIndex
+                        ? true
+                        : undefined
+                    }
+                    tabIndex={
+                      workspace
+                        ? selectedRow === row && selectedColumn === columnIndex
+                          ? 0
+                          : -1
+                        : undefined
+                    }
+                    onFocus={workspace ? () => setActive({ row, column: columnIndex }) : undefined}
+                    onClick={
+                      workspace
+                        ? (e) => {
+                            if (
+                              e.target === e.currentTarget ||
+                              (e.target instanceof HTMLElement && !e.target.closest("button"))
+                            ) {
+                              setActive({ row, column: columnIndex });
+                              e.currentTarget.focus();
+                            }
+                          }
+                        : undefined
+                    }
+                    onDoubleClick={workspace ? () => onInspectorOpenChange?.(true) : undefined}
+                    onKeyDown={
+                      workspace
+                        ? (e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              onInspectorOpenChange?.(true);
+                              return;
+                            }
+                            const offsets: Record<string, [number, number]> = {
+                              ArrowDown: [1, 0],
+                              ArrowUp: [-1, 0],
+                              ArrowLeft: [0, -1],
+                              ArrowRight: [0, 1],
+                            };
+                            const offset = offsets[e.key];
+                            if (!offset) return;
+                            e.preventDefault();
+                            const r = Math.max(0, Math.min(data.length - 1, index + offset[0]));
+                            const c = Math.max(
+                              0,
+                              Math.min(columnNames.length - 1, columnIndex + offset[1]),
+                            );
+                            gridRoot.current
+                              ?.querySelector<HTMLElement>(`[data-grid-cell="${r}-${c}"]`)
+                              ?.focus();
+                          }
+                        : undefined
+                    }
+                    className="group/cell relative text-xs whitespace-nowrap px-3 py-1 max-w-75 truncate transition-colors"
                     title={
                       hasValue
                         ? typeof val === "object"
@@ -207,7 +293,12 @@ export const DataTable = ({
                       {hasValue && (
                         <button
                           onClick={(e) => handleCellCopy(val, cellKey, e)}
-                          className="opacity-0 group-hover/cell:opacity-100 p-1 rounded hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-all shrink-0 ml-1"
+                          tabIndex={
+                            workspace && !(selectedRow === row && selectedColumn === columnIndex)
+                              ? -1
+                              : undefined
+                          }
+                          className="opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 p-1 rounded hover:bg-muted/80 text-muted-foreground hover:text-foreground transition-all shrink-0 ml-1"
                           title="Copy cell value"
                         >
                           {isCopied ? (
@@ -223,13 +314,14 @@ export const DataTable = ({
               })}
               {hasRowActions && (
                 <TableCell className="w-24 px-2 py-1">
-                  <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                     {onEditRow && (
                       <Button
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7 hover:bg-primary/10"
                         onClick={() => onEditRow(row)}
+                        tabIndex={workspace && selectedRow !== row ? -1 : undefined}
                         title="Edit row"
                       >
                         <Pencil className="h-3.5 w-3.5 text-muted-foreground hover:text-primary" />
@@ -241,6 +333,7 @@ export const DataTable = ({
                         size="icon"
                         className="h-7 w-7 hover:bg-destructive/10"
                         onClick={() => onDeleteRow(row)}
+                        tabIndex={workspace && selectedRow !== row ? -1 : undefined}
                         title="Delete row"
                       >
                         <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-destructive" />
@@ -253,9 +346,66 @@ export const DataTable = ({
           ))
         )}
       </TableBody>
-    </Table>
+    </GridTable>
   );
 
+  if (workspace)
+    return (
+      <>
+        <div ref={gridRoot} className="h-full min-h-0 overflow-auto" aria-label="Table data">
+          {tableContent}
+        </div>
+        <Dialog open={inspectorOpen && !!selectedRow} onOpenChange={onInspectorOpenChange}>
+          <DialogContent aria-describedby={undefined} className="max-h-[80dvh] overflow-auto">
+            <DialogHeader>
+              <DialogTitle>Record details</DialogTitle>
+            </DialogHeader>
+            <dl className="space-y-2 text-xs">
+              {selectedRow &&
+                Object.entries(selectedRow).map(([name, value]) => (
+                  <div
+                    key={name}
+                    className="grid grid-cols-[minmax(80px,1fr)_2fr] gap-3 border-b border-border py-2"
+                  >
+                    <dt className="text-muted-foreground break-all">{name}</dt>
+                    <dd className="select-text whitespace-pre-wrap break-all font-mono">
+                      {value == null
+                        ? "NULL"
+                        : typeof value === "object"
+                          ? JSON.stringify(value, null, 2)
+                          : String(value)}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+            <div className="flex justify-end gap-2">
+              {onEditRow && selectedRow && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    onInspectorOpenChange?.(false);
+                    onEditRow(selectedRow);
+                  }}
+                >
+                  Edit row
+                </Button>
+              )}
+              {onDeleteRow && selectedRow && (
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    onInspectorOpenChange?.(false);
+                    onDeleteRow(selectedRow);
+                  }}
+                >
+                  Delete row
+                </Button>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
   // If maxHeight is "none", render table directly (parent handles scrolling)
   if (maxHeight === "none") {
     return (
@@ -280,25 +430,11 @@ export const DataTable = ({
 // Helper function to format cell values with improved styling
 function formatCellValue(value: any, columnName?: string): React.ReactNode {
   if (value === null || value === undefined) {
-    return (
-      <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono tracking-wider italic text-muted-foreground/45 bg-muted/40 border border-border/20 select-none">
-        NULL
-      </span>
-    );
+    return <span className="text-[11.5px] text-muted-foreground select-none">NULL</span>;
   }
 
   if (typeof value === "boolean") {
-    return (
-      <span
-        className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium border ${
-          value
-            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-            : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-        }`}
-      >
-        {value.toString()}
-      </span>
-    );
+    return <span className="text-secondary-text font-mono text-xs">{value.toString()}</span>;
   }
 
   if (typeof value === "number") {
@@ -309,29 +445,27 @@ function formatCellValue(value: any, columnName?: string): React.ReactNode {
       if (value > 1e9 && value < 1e10) {
         // Seconds
         return (
-          <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+          <span className="text-secondary-text font-mono tabular-nums">
             {formatTimestamp(new Date(value * 1000).toISOString())}
           </span>
         );
       } else if (value > 1e12 && value < 1e13) {
         // Milliseconds
         return (
-          <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+          <span className="text-secondary-text font-mono tabular-nums">
             {formatTimestamp(new Date(value).toISOString())}
           </span>
         );
       }
     }
     return (
-      <span className="text-indigo-600 dark:text-indigo-400 tabular-nums font-mono">
-        {value.toLocaleString()}
-      </span>
+      <span className="text-secondary-text tabular-nums font-mono">{value.toLocaleString()}</span>
     );
   }
 
   if (value instanceof Date) {
     return (
-      <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+      <span className="text-secondary-text font-mono tabular-nums">
         {formatTimestamp(value.toISOString())}
       </span>
     );
@@ -341,7 +475,7 @@ function formatCellValue(value: any, columnName?: string): React.ReactNode {
     try {
       const jsonStr = JSON.stringify(value);
       return (
-        <span className="text-amber-600 dark:text-amber-400 text-xs font-mono bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded">
+        <span className="text-secondary-text text-xs font-mono">
           {jsonStr.slice(0, 80)}
           {jsonStr.length > 80 ? "…" : ""}
         </span>
@@ -364,7 +498,7 @@ function formatCellValue(value: any, columnName?: string): React.ReactNode {
   // Check if it looks like a date string
   if (typeof strValue === "string" && /^\d{4}-\d{2}-\d{2}/.test(strValue)) {
     return (
-      <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+      <span className="text-secondary-text font-mono tabular-nums">
         {formatTimestamp(strValue)}
       </span>
     );
@@ -376,14 +510,14 @@ function formatCellValue(value: any, columnName?: string): React.ReactNode {
     // 10 digits (seconds) or 13 digits (ms)
     if (/^\d{10}$/.test(strValue)) {
       return (
-        <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+        <span className="text-secondary-text font-mono tabular-nums">
           {formatTimestamp(new Date(Number(strValue) * 1000).toISOString())}
         </span>
       );
     }
     if (/^\d{13}$/.test(strValue)) {
       return (
-        <span className="text-violet-600 dark:text-violet-400 font-mono tabular-nums">
+        <span className="text-secondary-text font-mono tabular-nums">
           {formatTimestamp(new Date(Number(strValue)).toISOString())}
         </span>
       );
@@ -392,17 +526,17 @@ function formatCellValue(value: any, columnName?: string): React.ReactNode {
 
   // Check if it looks like an ID or UUID
   if (/^[a-f0-9-]{36}$/i.test(strValue)) {
-    return <span className="text-slate-500 dark:text-slate-400 text-xs font-mono">{strValue}</span>;
+    return <span className="text-muted-foreground text-xs font-mono">{strValue}</span>;
   }
 
   if (strValue.length > 80) {
     return (
-      <span className="text-foreground/90 font-mono">
+      <span className="text-foreground/90">
         {strValue.slice(0, 80)}
         <span className="text-muted-foreground font-sans">…</span>
       </span>
     );
   }
 
-  return <span className="text-foreground/90 font-mono">{strValue}</span>;
+  return <span className="text-foreground/90">{strValue}</span>;
 }

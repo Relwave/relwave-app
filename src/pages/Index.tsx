@@ -55,7 +55,7 @@ const IndexContent = ({
     totalTables,
     connectedCount,
     showStatsLoading,
-    isSelectedConnected,
+    connectionError,
 
     // Mutation states
     isAdding,
@@ -106,9 +106,6 @@ const IndexContent = ({
             selectedDb={selectedDb}
             setSelectedDb={setSelectedDb}
             status={status}
-            connectedCount={connectedCount}
-            totalTables={totalTables}
-            statsLoading={showStatsLoading}
             onAddClick={() => handleDialogClose(true)}
             onDatabaseHover={handleDatabaseHover}
             onDelete={openDeleteDialog}
@@ -117,11 +114,11 @@ const IndexContent = ({
           />
 
           {/* Right Panel */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="min-w-0 flex-1 overflow-y-auto">
             {selectedDatabase ? (
               <DatabasePreview
                 database={selectedDatabase}
-                isConnected={isSelectedConnected}
+                connectionStatus={status.get(selectedDatabase.id)}
                 tables={selectedDbStats.tables}
                 size={selectedDbStats.size}
                 onTest={() => handleTestConnection(selectedDatabase.id, selectedDatabase.name)}
@@ -129,6 +126,8 @@ const IndexContent = ({
                 onDelete={() => openDeleteDialog(selectedDatabase.id, selectedDatabase.name)}
                 onBack={() => setSelectedDb(null)}
               />
+            ) : loading ? (
+              <p className="p-6 text-muted-foreground">Loading connections…</p>
             ) : (
               <WelcomeView
                 databases={databases}
@@ -158,6 +157,7 @@ const IndexContent = ({
 
       {/* Dialogs */}
       <AddConnectionDialog
+        error={connectionError}
         open={isDialogOpen}
         onOpenChange={handleDialogClose}
         onSubmit={handleAddDatabase}

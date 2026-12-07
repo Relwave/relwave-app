@@ -76,6 +76,7 @@ const DatabaseDetail = () => {
     pageSize,
     loadingTables,
     isLoadingData,
+    dataError,
     error,
     handleTableSelect,
     fetchTables,
@@ -102,7 +103,7 @@ const DatabaseDetail = () => {
   });
 
   const isNosql = getDatabaseKind(databaseType) === "nosql";
-  const { data: dbConn } = useDatabase(isNosql ? dbId : undefined);
+  const { data: dbConn } = useDatabase(dbId);
   const isReadOnlyConnection = Boolean((dbConn as any)?.readOnly || (dbConn as any)?.readonly);
 
   const queryClient = useQueryClient();
@@ -324,6 +325,9 @@ const DatabaseDetail = () => {
       default:
         return (
           <DataViewPanel
+            dataError={dataError}
+            readOnly={isReadOnlyConnection}
+            onManageStructure={() => setActivePanel("schema-explorer")}
             key={`data-${dbId}`}
             dbId={dbId || ""}
             databaseName={databaseName}
@@ -341,16 +345,25 @@ const DatabaseDetail = () => {
             loadingTables={loadingTables}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={toggleSidebar}
-            onRefresh={fetchTables}
+            onRefresh={() => {
+              fetchTables();
+              refetchTableData();
+            }}
             onMigrationsOpen={() => setActivePanel("migrations")}
             onIndexHealthOpen={() => setIndexHealthOpen(true)}
             onExport={exportAllTables}
             isExporting={isExporting}
             onChart={() => setChartOpen(true)}
             onInsert={() => setInsertDialogOpen(true)}
-            onTableSelect={handleTableSelect}
+            onTableSelect={async (name, schema) => {
+              rowOps.handleSearchChange("");
+              await handleTableSelect(name, schema);
+            }}
             onPageChange={handlePageChange}
-            onPageSizeChange={handlePageSizeChange}
+            onPageSizeChange={(size) => {
+              rowOps.handleSearchPageSizeChange(size);
+              handlePageSizeChange(size);
+            }}
             // Search
             searchTerm={rowOps.searchTerm}
             searchResults={rowOps.searchResults}

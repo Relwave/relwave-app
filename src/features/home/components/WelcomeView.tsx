@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Plus, Database, Clock, HardDrive, CircleDot, ChevronRight, Layers } from "lucide-react";
+import { Plus, Database, Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn, formatRelativeTime } from "@/lib/utils";
+import { ConnectionStatus } from "./ConnectionStatus";
 import { WelcomeViewProps } from "../types";
 import { DiscoveredDatabasesCard } from "./DiscoveredDatabasesCard";
 import { Spinner } from "@/components/ui/spinner";
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,21 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useDbStats, useTables } from "@/features/project/hooks/useDbQueries";
 import { bytesToMBString } from "@/lib/bytesToMB";
 import { DatabaseConnection } from "@/features/database/types";
-import { useCountUp } from "../hooks/useCountUp";
-import { DatabaseLogo } from "@/lib/databases";
-
-const DB_COLORS: Record<string, { bg: string; text: string }> = {
-  postgresql: { bg: "bg-blue-500/10", text: "text-blue-500" },
-  mysql: { bg: "bg-orange-500/10", text: "text-orange-500" },
-  mariadb: { bg: "bg-teal-500/10", text: "text-teal-500" },
-  sqlite: { bg: "bg-cyan-500/10", text: "text-cyan-500" },
-  duckdb: { bg: "bg-yellow-500/10", text: "text-yellow-600" },
-  clickhouse: { bg: "bg-amber-500/10", text: "text-amber-500" },
-};
-
-function getDbColors(type: string) {
-  return DB_COLORS[type] || { bg: "bg-primary/10", text: "text-primary" };
-}
+import { DatabaseLogo, getDatabaseMeta } from "@/lib/databases";
 
 function ConnectionSizeItem({
   db,
@@ -42,17 +28,17 @@ function ConnectionSizeItem({
   isPending?: boolean;
 }) {
   const isConfirmedOffline = !isPending && !isOnline;
-  const { data: stats, isLoading } = useDbStats(db.id, !isConfirmedOffline);
+  const { data: stats, isLoading, isError } = useDbStats(db.id, isOnline);
   const isOfflineEffective = isConfirmedOffline || stats?.isOffline;
 
-  let sizeStr = "—";
+  let sizeStr = "Unavailable";
   if (isPending) {
-    sizeStr = "...";
+    sizeStr = "Checking…";
   } else if (isOfflineEffective) {
     sizeStr = "Offline";
   } else if (isLoading) {
-    sizeStr = "...";
-  } else if (typeof stats?.sizeBytes === "number") {
+    sizeStr = "Checking…";
+  } else if (!isError && typeof stats?.sizeBytes === "number") {
     sizeStr = bytesToMBString(stats.sizeBytes);
   }
 
@@ -66,7 +52,7 @@ function ConnectionSizeItem({
         className={cn(
           "text-sm tabular-nums shrink-0 ml-4",
           isOfflineEffective && !isPending
-            ? "text-muted-foreground/60 text-xs italic"
+            ? "text-muted-foreground text-xs italic"
             : "text-muted-foreground",
         )}
       >
@@ -86,7 +72,7 @@ function ConnectionTablesList({
   isPending?: boolean;
 }) {
   const isConfirmedOffline = !isPending && !isOnline;
-  const { data: tables, isLoading } = useTables(db.id, undefined, !isConfirmedOffline);
+  const { data: tables, isLoading, isError } = useTables(db.id, undefined, isOnline);
   const isTableOffline = Boolean((tables as any)?.isOffline);
 
   if (isPending) {
@@ -94,7 +80,7 @@ function ConnectionTablesList({
       <div className="mb-6 opacity-60">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
-            <div className={cn("p-1.5 rounded-md", getDbColors(db.type).bg)}>
+            <div className="p-1">
               <DatabaseLogo type={db.type} className="w-4 h-4" />
             </div>
             <h4 className="font-semibold text-sm">{db.name}</h4>
@@ -103,7 +89,7 @@ function ConnectionTablesList({
             <Spinner className="w-3 h-3" /> Checking
           </span>
         </div>
-        <p className="text-xs text-muted-foreground/70 italic pl-3.5 border-l-2 border-border/30 ml-3.5">
+        <p className="text-xs text-muted-foreground italic pl-3.5 border-l-2 border-border/30 ml-3.5">
           Checking connection status...
         </p>
       </div>
@@ -115,7 +101,7 @@ function ConnectionTablesList({
       <div className="mb-6 opacity-60">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
-            <div className={cn("p-1.5 rounded-md", getDbColors(db.type).bg)}>
+            <div className="p-1">
               <DatabaseLogo type={db.type} className="w-4 h-4" />
             </div>
             <h4 className="font-semibold text-sm">{db.name}</h4>
@@ -124,7 +110,7 @@ function ConnectionTablesList({
             Offline
           </span>
         </div>
-        <p className="text-xs text-muted-foreground/70 italic pl-3.5 border-l-2 border-border/30 ml-3.5">
+        <p className="text-xs text-muted-foreground italic pl-3.5 border-l-2 border-border/30 ml-3.5">
           Database is offline. Tables cannot be listed.
         </p>
       </div>
@@ -137,11 +123,16 @@ function ConnectionTablesList({
         <Spinner className="w-4 h-4" /> Loading tables for {db.name}...
       </div>
     );
-  if (!tables || tables.length === 0) return null;
+  if (isError || !tables || tables.length === 0)
+    return (
+      <p className="mb-4 text-sm">
+        {db.name} · {tables && !isError ? "No tables" : "Unavailable"}
+      </p>
+    );
   return (
     <div className="mb-6">
       <div className="flex items-center gap-2 mb-3">
-        <div className={cn("p-1.5 rounded-md", getDbColors(db.type).bg)}>
+        <div className="p-1">
           <DatabaseLogo type={db.type} className="w-4 h-4" />
         </div>
         <h4 className="font-semibold text-sm">{db.name}</h4>
@@ -180,288 +171,189 @@ export function WelcomeView({
 }: WelcomeViewProps) {
   const [showAllActivity, setShowAllActivity] = useState(false);
 
-  const hour = new Date().getHours();
-  let timeGreeting = "Good morning";
-  if (hour >= 12 && hour < 17) timeGreeting = "Good afternoon";
-  else if (hour >= 17) timeGreeting = "Good evening";
-
-  const lastActiveName = recentDatabases[0]?.name;
-
-  const animatedConnections = useCountUp(databases.length);
-  const animatedOnline = useCountUp(connectedCount);
-  const animatedTables = useCountUp(typeof totalTables === "number" ? totalTables : 0);
-
+  const recent = showAllActivity ? recentDatabases : recentDatabases.slice(0, 5);
+  const summaryButton =
+    "control-focus flex min-w-0 flex-wrap items-center justify-start gap-3 rounded-sm px-3 py-1 text-left text-xs font-normal text-muted-foreground hover:bg-accent active:bg-pressed [&>strong]:text-[21px] [&>strong]:leading-[26px] [&>strong]:max-w-full [&>strong]:wrap-anywhere [&>strong[data-message=true]]:text-sm [&>strong]:font-medium [&>strong]:tracking-tight [&>strong]:tabular-nums [&>strong]:text-foreground";
+  const unavailable = databases.some((db) => status.get(db.id) === "unavailable");
+  const checking = databases.some((db) => !status.has(db.id));
   return (
-    <div className="h-full flex flex-col p-6 xl:p-8 motion-safe:animate-in fade-in duration-500">
-      {/* Welcome Header (Subtle Greeting) */}
-      <div className="mb-6 text-sm text-muted-foreground flex items-center gap-2">
-        {databases.length === 0 ? (
-          <>
-            <span>{timeGreeting}</span>
-            <span className="text-muted-foreground/30">•</span>
+    <div className="@container mx-auto flex w-full max-w-[1370px] min-w-0 flex-col gap-6 px-[clamp(1rem,2.5vw,3rem)] py-5">
+      {databases.length > 0 ? (
+        <>
+          <h1 className="px-2 text-[21px] font-[540] leading-7 tracking-[-0.35px]">
+            Connection dashboard
+          </h1>
+          <div
+            aria-label="Connection summary"
+            role="group"
+            className="-mt-1 grid grid-cols-2 gap-y-1 rounded-lg border border-border/50 bg-card px-1 py-3 [&>button:nth-child(even)]:border-l [&>button]:border-border/40 @min-[32rem]:[&>button+button]:border-l @min-[32rem]:grid-cols-4"
+          >
             <button
-              onClick={onAddClick}
-              className="hover:text-primary transition-colors inline-flex items-center"
+              className={summaryButton}
+              onClick={() => document.getElementById("connection-search")?.focus()}
             >
-              Add your first connection <ChevronRight className="h-3.5 w-3.5 ml-0.5 inline" />
+              Total connections <strong>{databases.length}</strong>
             </button>
-          </>
-        ) : (
-          <>
-            <span>{timeGreeting}</span>
-            <span className="text-muted-foreground/30">•</span>
-            <span>{connectedCount} connections online</span>
-            {lastActiveName && (
-              <>
-                <span className="text-muted-foreground/30">•</span>
-                <span>Last active: {lastActiveName}</span>
-              </>
+            <button className={summaryButton} onClick={onOnlineFilterClick}>
+              Online now{" "}
+              <strong data-message={unavailable || checking}>
+                {unavailable ? "Unavailable" : checking ? "Checking…" : connectedCount}
+              </strong>
+            </button>
+            <Sheet>
+              <SheetTrigger asChild>
+                <button className={summaryButton}>
+                  Total tables{" "}
+                  <strong data-message={statsLoading || typeof totalTables === "string"}>
+                    {statsLoading ? "Loading…" : totalTables}
+                  </strong>
+                </button>
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[400px] sm:w-[540px] flex flex-col gap-0 p-0">
+                <SheetHeader className="p-6 border-b border-border/30 shrink-0">
+                  <SheetTitle>All Tables</SheetTitle>
+                </SheetHeader>
+                <ScrollArea className="flex-1 min-h-0 overflow-hidden p-6">
+                  {databases.length === 0 ? (
+                    <div className="text-sm text-muted-foreground">No databases connected.</div>
+                  ) : (
+                    databases.map((db) => {
+                      const dbStatus = status.get(db.id);
+                      const isPending = dbStatus === undefined;
+                      const isOnline = dbStatus === "connected";
+                      if (dbStatus === "unavailable")
+                        return <p key={db.id}>{db.name} · Unavailable</p>;
+                      return (
+                        <ConnectionTablesList
+                          key={db.id}
+                          db={db}
+                          isOnline={isOnline}
+                          isPending={isPending}
+                        />
+                      );
+                    })
+                  )}
+                </ScrollArea>
+              </SheetContent>
+            </Sheet>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button className={summaryButton}>
+                  Data size{" "}
+                  <strong data-message={statsLoading || totalSize === "Unavailable"}>
+                    {statsLoading ? "Loading…" : totalSize}
+                  </strong>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64 p-2">
+                {databases.length === 0 ? (
+                  <div className="text-sm text-muted-foreground p-2">No databases connected.</div>
+                ) : (
+                  databases.map((db) => {
+                    const dbStatus = status.get(db.id);
+                    const isPending = dbStatus === undefined;
+                    const isOnline = dbStatus === "connected";
+                    if (dbStatus === "unavailable")
+                      return <p key={db.id}>{db.name} · Unavailable</p>;
+                    return (
+                      <ConnectionSizeItem
+                        key={db.id}
+                        db={db}
+                        isOnline={isOnline}
+                        isPending={isPending}
+                      />
+                    );
+                  })
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          <section aria-labelledby="recent-heading">
+            <h2
+              id="recent-heading"
+              className="flex min-h-8 items-center px-2 text-[0.9375rem] font-semibold leading-[1.375rem]"
+            >
+              Recent connections
+            </h2>
+            {recent.length === 0 && (
+              <p className="text-sm text-muted-foreground">
+                Open a saved connection to see it here.
+              </p>
             )}
-          </>
-        )}
-      </div>
-
-      {/* Stats Overview */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <Card
-          className="@container/card premium-card hover:-translate-y-[2px] hover:border-primary/50 transition-all duration-150 cursor-pointer"
-          onClick={() => document.getElementById("connection-search")?.focus()}
-        >
-          <CardHeader className="flex flex-row items-start justify-between">
-            <div className="space-y-1">
-              <CardDescription>Total Connections</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {animatedConnections}
-              </CardTitle>
-            </div>
-            <CardAction>
-              <Database className="h-4.5 w-4.5 text-primary" />
-            </CardAction>
-          </CardHeader>
-        </Card>
-
-        <Card
-          className="@container/card premium-card hover:-translate-y-[2px] hover:border-emerald-500/50 transition-all duration-150 cursor-pointer"
-          onClick={onOnlineFilterClick}
-        >
-          <CardHeader className="flex flex-row items-start justify-between">
-            <div className="space-y-1">
-              <CardDescription>Online Now</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {animatedOnline}
-              </CardTitle>
-            </div>
-            <CardAction>
-              <CircleDot className="h-4.5 w-4.5 text-emerald-500" />
-            </CardAction>
-          </CardHeader>
-        </Card>
-
-        <Sheet>
-          <SheetTrigger asChild>
-            <Card className="@container/card premium-card hover:-translate-y-[2px] hover:border-violet-500/50 transition-all duration-150 cursor-pointer">
-              <CardHeader className="flex flex-row items-start justify-between">
-                <div className="space-y-1">
-                  <CardDescription>Total Tables</CardDescription>
-                  <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                    {statsLoading ? (
-                      <div className="flex justify-center text-primary text-center items-center gap-2">
-                        <Spinner className="h-8.5 w-8.5 " />
-                      </div>
-                    ) : typeof totalTables === "number" ? (
-                      animatedTables
-                    ) : (
-                      totalTables
-                    )}
-                  </CardTitle>
-                </div>
-                <CardAction>
-                  <Layers className="h-4.5 w-4.5 text-violet-500" />
-                </CardAction>
-              </CardHeader>
-            </Card>
-          </SheetTrigger>
-          <SheetContent side="right" className="w-[400px] sm:w-[540px] flex flex-col gap-0 p-0">
-            <SheetHeader className="p-6 border-b border-border/30 shrink-0">
-              <SheetTitle>All Tables</SheetTitle>
-            </SheetHeader>
-            <ScrollArea className="flex-1 min-h-0 overflow-hidden p-6">
-              {databases.length === 0 ? (
-                <div className="text-sm text-muted-foreground">No databases connected.</div>
-              ) : (
-                databases.map((db) => {
-                  const dbStatus = status.get(db.id);
-                  const isPending = dbStatus === undefined;
-                  const isOnline = dbStatus === "connected";
-                  return (
-                    <ConnectionTablesList
-                      key={db.id}
-                      db={db}
-                      isOnline={isOnline}
-                      isPending={isPending}
-                    />
-                  );
-                })
-              )}
-            </ScrollArea>
-          </SheetContent>
-        </Sheet>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Card className="@container/card premium-card hover:-translate-y-[2px] hover:border-foreground/30 transition-all duration-150 cursor-pointer">
-              <CardHeader className="flex flex-row items-start justify-between">
-                <div className="space-y-1">
-                  <CardDescription>Data Size</CardDescription>
-                  <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                    {statsLoading ? (
-                      <div className="flex justify-center text-primary text-center items-center gap-2">
-                        <Spinner className="h-8.5 w-8.5 " />
-                      </div>
-                    ) : (
-                      totalSize
-                    )}
-                  </CardTitle>
-                </div>
-                <CardAction>
-                  <HardDrive className="h-4.5 w-4.5 " />
-                </CardAction>
-              </CardHeader>
-            </Card>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64 p-2">
-            {databases.length === 0 ? (
-              <div className="text-sm text-muted-foreground p-2">No databases connected.</div>
-            ) : (
-              databases.map((db) => {
-                const dbStatus = status.get(db.id);
-                const isPending = dbStatus === undefined;
-                const isOnline = dbStatus === "connected";
+            <div className="divide-y divide-border/30 border-t border-border/60">
+              {recent.map((db) => {
+                const engine = getDatabaseMeta(db.type);
+                const endpoint = engine?.isFileBased
+                  ? db.database || db.host
+                  : db.host || db.database;
                 return (
-                  <ConnectionSizeItem
+                  <button
                     key={db.id}
-                    db={db}
-                    isOnline={isOnline}
-                    isPending={isPending}
-                  />
+                    onClick={() => onSelectDb(db.id)}
+                    onMouseEnter={() => onDatabaseHover(db.id)}
+                    className="control-focus grid w-full grid-cols-[1.5rem_minmax(0,1fr)_auto_5.5rem] @min-[42rem]:grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,.8fr)_auto_5.5rem] items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-left hover:bg-accent active:bg-pressed"
+                  >
+                    <DatabaseLogo type={db.type} className="size-5 justify-self-center" />
+                    <span className="min-w-0">
+                      <span
+                        className="block truncate text-sm font-normal leading-5"
+                        title={db.name}
+                      >
+                        {db.name}
+                      </span>
+                      <span
+                        className="block truncate text-xs text-muted-foreground"
+                        title={endpoint}
+                      >
+                        {engine?.name ?? db.type}
+                        {endpoint && <span className="@min-[42rem]:hidden"> · {endpoint}</span>}
+                      </span>
+                    </span>
+                    <span
+                      className="hidden truncate text-xs text-muted-foreground @min-[42rem]:block"
+                      title={endpoint}
+                    >
+                      {endpoint}
+                    </span>
+                    <span className="text-right text-xs tabular-nums text-muted-foreground">
+                      {formatRelativeTime(db.lastAccessedAt)}
+                    </span>
+                    <span className="pl-2">
+                      <ConnectionStatus status={status.get(db.id)} />
+                    </span>
+                  </button>
                 );
-              })
+              })}
+            </div>
+            {recentDatabases.length > 5 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={showAllActivity}
+                onClick={() => setShowAllActivity(!showAllActivity)}
+              >
+                {showAllActivity ? "Show less" : "View all"}
+              </Button>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-
-      {/* Discovered Databases */}
+          </section>
+        </>
+      ) : (
+        <section className="px-2 py-6">
+          <Database className="mb-3 size-6 text-muted-foreground" />
+          <h1 className="mb-3 text-xl font-semibold">No connections yet</h1>
+          <Button onClick={onAddClick}>
+            <Plus />
+            Add connection
+          </Button>
+        </section>
+      )}
       {onDiscoveredDatabaseAdd && (
         <DiscoveredDatabasesCard
           onAddDatabase={onDiscoveredDatabaseAdd}
           existingConnections={databases}
         />
-      )}
-
-      {/* Recent Activity */}
-      {recentDatabases.length > 0 &&
-        (() => {
-          const itemsToShow = showAllActivity ? recentDatabases : recentDatabases.slice(0, 5);
-          const emptySlots = Math.max(0, 5 - itemsToShow.length);
-
-          return (
-            <div className="flex-1">
-              <div className="flex items-center gap-2 mb-4">
-                <Clock className="h-4 w-4 text-muted-foreground" />
-                <h2 className="scroll-m-20 text-xl font-semibold tracking-tight">
-                  Recent Activity
-                </h2>
-              </div>
-              <div className="rounded-lg border border-border/50 bg-card/80 overflow-hidden shadow-sm">
-                {itemsToShow.map((db, index) => {
-                  const isConnected = status.get(db.id) === "connected";
-                  return (
-                    <Button
-                      variant="ghost"
-                      key={db.id}
-                      onClick={() => onSelectDb(db.id)}
-                      onMouseEnter={() => onDatabaseHover(db.id)}
-                      disabled={!isConnected}
-                      style={{ animationDelay: `${index * 50}ms`, animationFillMode: "both" }}
-                      className={cn(
-                        "motion-safe:animate-in fade-in slide-in-from-bottom-2 duration-300 w-full h-auto justify-start flex items-center gap-4 px-4 py-3 rounded-none text-left transition-colors",
-                        (index !== itemsToShow.length - 1 ||
-                          emptySlots > 0 ||
-                          recentDatabases.length > 5) &&
-                          "border-b border-border/30",
-                        isConnected
-                          ? "hover:bg-accent/50 text-foreground"
-                          : "opacity-50 cursor-not-allowed",
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "h-10 w-10 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-border/50 p-2",
-                          getDbColors(db.type).bg,
-                        )}
-                      >
-                        <DatabaseLogo type={db.type} className="w-5.5 h-5.5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium truncate">{db.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {db.type} •{" "}
-                          {db.type != "sqlite" && db.type != "duckdb"
-                            ? `${db.host}:${db.port}`
-                            : ""}{" "}
-                          {db.database}
-                        </p>
-                      </div>
-                      <div className="text-xs text-muted-foreground whitespace-nowrap">
-                        {formatRelativeTime(db.lastAccessedAt)}
-                      </div>
-                    </Button>
-                  );
-                })}
-
-                {/* Empty Padding Slots */}
-                {Array.from({ length: emptySlots }).map((_, i) => (
-                  <div
-                    key={`empty-${i}`}
-                    className={cn(
-                      "w-full h-[66px] flex items-center px-4 py-3 bg-transparent pointer-events-none",
-                      (i !== emptySlots - 1 || recentDatabases.length > 5) &&
-                        "border-b border-border/30",
-                    )}
-                  />
-                ))}
-
-                {/* View All Toggle */}
-                {recentDatabases.length > 5 && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => setShowAllActivity(!showAllActivity)}
-                    className="w-full h-10 rounded-none text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    {showAllActivity ? "Show less" : "View all \u2192"}
-                  </Button>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
-      {/* Empty State */}
-      {databases.length === 0 && (
-        <div className="flex-1 flex flex-col items-center justify-center">
-          <div className="h-20 w-20 rounded-lg bg-muted/50 flex items-center justify-center mb-4 ring-1 ring-border/50">
-            <Database className="h-10 w-10 text-muted-foreground/30" />
-          </div>
-          <h3 className="text-lg font-medium mb-1">No connections yet</h3>
-          <p className="text-sm text-muted-foreground mb-6">
-            Add your first database to get started
-          </p>
-          <Button onClick={onAddClick} className="gap-2">
-            <Plus className="h-4 w-4" />
-            Add Connection
-          </Button>
-        </div>
       )}
     </div>
   );

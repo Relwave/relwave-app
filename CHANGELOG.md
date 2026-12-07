@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Began the approved production visual rollout: bundled Geist Variable, graphite surfaces, shared control/table/dialog treatments, native shell branding and command search. Feature-by-feature integration and native visual verification remain in progress.
+
 ## [1.4.0] - 2026-11-29
 
 ### Added

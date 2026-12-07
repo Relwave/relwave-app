@@ -32,7 +32,7 @@ export default function VerticalIconBar({
   return (
     <nav
       aria-label="Workspace navigation"
-      className="fixed bottom-0 left-0 top-(--title-bar-height) z-40 flex w-(--icon-bar-width) flex-col items-center border-r border-sidebar-border bg-sidebar py-2"
+      className="fixed bottom-2 left-[9px] top-[calc(var(--title-bar-height)+1px)] z-40 flex w-(--icon-bar-width) flex-col items-center border-r border-sidebar-border bg-sidebar py-2"
     >
       <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto w-full py-1">
         <Tooltip>

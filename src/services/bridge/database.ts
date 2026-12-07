@@ -332,7 +332,8 @@ class DatabaseService {
         throw new Error("Database ID is required");
       }
       const result = await bridgeRequest("db.getStats", { id });
-      const stats = result?.data || { tables: 0, rows: 0, sizeBytes: 0 };
+      const stats = result?.data;
+      if (!stats) throw new Error("Database statistics unavailable");
       if (result?.isOffline) {
         return { ...stats, isOffline: true };
       }
@@ -353,7 +354,8 @@ class DatabaseService {
   async getTotalDatabaseStats(): Promise<DatabaseStats> {
     try {
       const result = await bridgeRequest("db.getTotalStats", {});
-      return result?.data || { row: 0, size: 0, tables: 0 };
+      if (!result?.data) throw new Error("Database statistics unavailable");
+      return result.data;
     } catch (error) {
       console.log(error);
       throw new Error(`Failed to get total database stats: ${error}`);

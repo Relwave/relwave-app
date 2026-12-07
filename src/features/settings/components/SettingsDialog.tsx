@@ -45,7 +45,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   return (
     <Dialog modal={false} open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[90vw] sm:max-w-[1100px] p-0 gap-0 overflow-hidden bg-background border-border/20 rounded-xl shadow-2xl h-[70vh] min-h-[600px] max-h-[800px] flex flex-col duration-300 ease-out data-[state=open]:slide-in-from-top-2 data-[state=closed]:slide-out-to-top-2 transition-[background-color,border-color,box-shadow] [&>button]:top-4 [&>button]:right-6 [&>button]:text-muted-foreground [&>button:hover]:text-foreground [&>button]:p-1.5 [&>button]:rounded-md [&>button:hover]:bg-accent [&>button]:transition-colors">
+      <DialogContent className="w-[90vw] sm:max-w-[1100px] p-0 gap-0 overflow-hidden bg-popover border-overlay-border rounded-[10px] shadow-lg h-[min(720px,85dvh)] min-h-0 max-h-[85dvh] flex flex-col duration-300 ease-out data-[state=open]:slide-in-from-top-2 data-[state=closed]:slide-out-to-top-2 transition-[background-color,border-color,box-shadow] [&>button]:top-4 [&>button]:right-6 [&>button]:text-muted-foreground [&>button:hover]:text-foreground [&>button]:p-1.5 [&>button]:rounded-md [&>button:hover]:bg-accent [&>button]:transition-colors">
         {" "}
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border/10 transition-colors duration-300">
@@ -56,7 +56,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         {/* Body */}
         <div className="flex flex-1 overflow-hidden w-full">
           {/* Sidebar */}
-          <div className="w-64 border-r border-border/10 p-4 space-y-1 flex flex-col bg-muted/30 transition-colors duration-300">
+          <div className="w-44 shrink-0 border-r border-border p-3 space-y-1 flex flex-col bg-muted/30 transition-colors duration-300">
             {" "}
             {TABS.map((tab) => (
               <Button
@@ -65,9 +65,9 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 variant="ghost"
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "h-9 w-full justify-start rounded-lg px-3 text-sm transition-colors duration-200",
+                  "h-8 w-full justify-start rounded-md px-3 text-ui transition-colors duration-200",
                   activeTab === tab.id
-                    ? "bg-primary/20 text-primary hover:bg-primary/20 hover:text-primary"
+                    ? "bg-selection text-foreground hover:bg-selection hover:text-foreground"
                     : "text-muted-foreground hover:text-foreground hover:bg-accent",
                 )}
               >
@@ -77,7 +77,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
           </div>
 
           {/* Content Area */}
-          <div className="flex-1 overflow-y-auto p-10 bg-background transition-colors duration-300">
+          <div className="flex-1 overflow-y-auto p-6 bg-background transition-colors duration-300">
             <div className="max-w-2xl">
               {activeTab === "general" && (
                 <div className="space-y-8">

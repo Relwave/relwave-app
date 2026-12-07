@@ -13,7 +13,7 @@ export default function AIWorkspacePanel({ dbId, onNavigate }: AIWorkspacePanelP
   return (
     <div className="flex flex-col h-full overflow-y-auto bg-background p-6 gap-6">
       <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2 mb-2">
+        <h1 className="text-[21px] font-[540] flex items-center gap-2 mb-2">
           <Sparkles className="h-6 w-6 text-primary" />
           AI Workspace
         </h1>

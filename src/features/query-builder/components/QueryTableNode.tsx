@@ -45,7 +45,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="min-w-60 max-w-72 shadow-lg border border-border/80 rounded-lg bg-card/95 backdrop-blur-md relative transition-all duration-150 overflow-hidden text-xs">
+      <div className="min-w-60 max-w-72 shadow-lg border border-border/80 rounded-lg bg-card relative transition-all duration-150 overflow-hidden text-xs">
         {/* Table-level Target Handle (Left) */}
         <Handle
           type="target"

@@ -45,6 +45,7 @@ interface UseDatabaseDetailsReturn {
   isLoadingData: boolean;
   loading: boolean;
   loadingTables: boolean;
+  dataError: string | null;
   error: string | null;
   currentPage: number;
   pageSize: number;
@@ -90,6 +91,7 @@ export function useDatabaseDetails({
     isLoading: loadingTables,
     refetch: refetchTables,
     isRefetching: isRefetchingTables,
+    error: tablesFetchError,
   } = useTables(dbId, selectedSchema, !isNosql);
 
   // Transform tables data
@@ -108,6 +110,7 @@ export function useDatabaseDetails({
     data: tableDataResult,
     isLoading: isLoadingTableData,
     isFetching: isFetchingTableData,
+    error: tableFetchError,
   } = useTableData(dbId, selectedTable?.schema, selectedTable?.name, currentPage, pageSize);
 
   // Prefetch utilities
@@ -379,6 +382,7 @@ export function useDatabaseDetails({
     executionTime,
     isExecuting,
     isLoadingData: isFetchingTableData,
+    dataError: tableFetchError?.message ?? tablesFetchError?.message ?? null,
     loading,
     loadingTables: loadingTables || isRefetchingTables,
     error,

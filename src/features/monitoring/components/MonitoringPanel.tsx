@@ -90,7 +90,7 @@ export function MonitoringPanel({ dbId, databaseName, databaseType }: Monitoring
 
   return (
     <div className="h-full min-h-0 min-w-0 flex flex-col overflow-hidden bg-transparent">
-      <header className="shrink-0 border-b border-border/30 bg-background/80 px-6 py-3 backdrop-blur-xl">
+      <header className="shrink-0 border-b border-border/30 bg-background px-6 py-3">
         <div className="flex min-w-0 items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">

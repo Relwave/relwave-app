@@ -70,7 +70,7 @@ export default function EditRowDialog({
               return (
                 <div key={col} className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <Label className="text-xs font-medium">
+                    <Label htmlFor={`edit-${col}`} className="text-xs font-medium">
                       {col}
                       {isPK && (
                         <span className="text-muted-foreground ml-1 text-[10px]">
@@ -82,6 +82,7 @@ export default function EditRowDialog({
 
                   <div className="flex items-center gap-2">
                     <Input
+                      id={`edit-${col}`}
                       value={formData[col] || ""}
                       onChange={(e) => handleInputChange(col, e.target.value)}
                       disabled={isPK || nullFields.has(col)}

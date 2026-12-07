@@ -250,7 +250,7 @@ export function ImportProjectDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-120">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-120">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FolderOpen className="h-4 w-4 text-muted-foreground" />
@@ -269,7 +269,7 @@ export function ImportProjectDialog({
         {error && (
           <div className="flex items-start gap-2 p-3 rounded-lg bg-destructive/10 text-destructive text-xs">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+            <span role="alert">{error}</span>
           </div>
         )}
 
@@ -277,9 +277,12 @@ export function ImportProjectDialog({
         {step === "pick-folder" && (
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label className="text-xs">Project Folder</Label>
+              <Label htmlFor="import-project-folder" className="text-xs">
+                Project Folder
+              </Label>
               <div className="flex gap-2">
                 <Input
+                  id="import-project-folder"
                   placeholder="Select a folder..."
                   value={selectedPath}
                   readOnly
@@ -373,8 +376,11 @@ export function ImportProjectDialog({
 
               {useUrl && dbForm.type !== "sqlite" && dbForm.type !== "duckdb" && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Connection URL</Label>
+                  <Label htmlFor="import-connection-url" className="text-xs">
+                    Connection URL
+                  </Label>
                   <Input
+                    id="import-connection-url"
                     placeholder="postgres://user:pass@localhost:5432/db"
                     value={connectionUrl}
                     onChange={(e) => {
@@ -400,8 +406,11 @@ export function ImportProjectDialog({
               )}
 
               <div className="space-y-1.5">
-                <Label className="text-xs">Connection Name</Label>
+                <Label htmlFor="import-connection-name" className="text-xs">
+                  Connection Name
+                </Label>
                 <Input
+                  id="import-connection-name"
                   placeholder="My Database"
                   value={dbForm.name}
                   onChange={(e) => handleDbInputChange("name", e.target.value)}
@@ -411,12 +420,14 @@ export function ImportProjectDialog({
 
               {!useUrl && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Type</Label>
+                  <Label htmlFor="import-type" className="text-xs">
+                    Type
+                  </Label>
                   <Select
                     value={dbForm.type}
                     onValueChange={(val) => handleDbInputChange("type", val)}
                   >
-                    <SelectTrigger className="h-9 text-sm">
+                    <SelectTrigger id="import-type" className="h-9 text-sm">
                       <SelectValue placeholder="Select type" />
                     </SelectTrigger>
                     <SelectContent>
@@ -434,9 +445,12 @@ export function ImportProjectDialog({
               {!useUrl &&
                 (dbForm.type === "sqlite" || dbForm.type === "duckdb" ? (
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Database File</Label>
+                    <Label htmlFor="import-database-file" className="text-xs">
+                      Database File
+                    </Label>
                     <div className="flex gap-2">
                       <Input
+                        id="import-database-file"
                         placeholder="/path/to/database.db"
                         value={dbForm.database}
                         onChange={(e) => handleDbInputChange("database", e.target.value)}
@@ -467,6 +481,7 @@ export function ImportProjectDialog({
                         }}
                       >
                         <FolderOpen className="h-4 w-4" />
+                        <span className="sr-only">Choose database file</span>
                       </Button>
                     </div>
                   </div>
@@ -474,8 +489,11 @@ export function ImportProjectDialog({
                   <>
                     <div className="grid grid-cols-3 gap-3">
                       <div className="col-span-2 space-y-1.5">
-                        <Label className="text-xs">Host</Label>
+                        <Label htmlFor="import-host" className="text-xs">
+                          Host
+                        </Label>
                         <Input
+                          id="import-host"
                           placeholder="localhost"
                           value={dbForm.host}
                           onChange={(e) => handleDbInputChange("host", e.target.value)}
@@ -483,8 +501,11 @@ export function ImportProjectDialog({
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Port</Label>
+                        <Label htmlFor="import-port" className="text-xs">
+                          Port
+                        </Label>
                         <Input
+                          id="import-port"
                           placeholder="5432"
                           value={dbForm.port}
                           onChange={(e) => handleDbInputChange("port", e.target.value)}
@@ -495,8 +516,11 @@ export function ImportProjectDialog({
 
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Username</Label>
+                        <Label htmlFor="import-username" className="text-xs">
+                          Username
+                        </Label>
                         <Input
+                          id="import-username"
                           placeholder="postgres"
                           value={dbForm.user}
                           onChange={(e) => handleDbInputChange("user", e.target.value)}
@@ -504,8 +528,11 @@ export function ImportProjectDialog({
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Password</Label>
+                        <Label htmlFor="import-password" className="text-xs">
+                          Password
+                        </Label>
                         <Input
+                          id="import-password"
                           type="password"
                           placeholder="••••••••"
                           value={dbForm.password}
@@ -516,8 +543,11 @@ export function ImportProjectDialog({
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Database</Label>
+                      <Label htmlFor="import-database" className="text-xs">
+                        Database
+                      </Label>
                       <Input
+                        id="import-database"
                         placeholder="myapp"
                         value={dbForm.database}
                         onChange={(e) => handleDbInputChange("database", e.target.value)}

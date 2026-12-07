@@ -1,4 +1,4 @@
-import { Maximize2, Minus, X } from "lucide-react";
+import { Maximize2, Minus, X, Search } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useLocation, Link } from "react-router-dom";
 import BridgeStatus from "./BridgeStatus";
@@ -44,12 +44,13 @@ const TitleBar = () => {
   };
 
   return (
-    <header className="fixed inset-x-0 top-0 z-[100] flex h-(--title-bar-height) select-none items-center gap-2 border-b border-border bg-background px-2 text-xs">
+    <header className="fixed inset-x-0 top-0 z-[100] flex h-(--title-bar-height) select-none items-center gap-2 bg-sidebar px-3 text-xs">
       <Link
         to="/"
         aria-label="RelWave dashboard"
-        className="rounded px-1 font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex items-center gap-2 rounded px-1 text-[15px] font-[620] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
       >
+        <img src="/logo.png" alt="" className="size-6 object-contain" />
         RelWave
       </Link>
       {database && (
@@ -62,6 +63,14 @@ const TitleBar = () => {
         </div>
       )}
       <div data-tauri-drag-region className="h-full flex-1" />
+      <button
+        type="button"
+        className="control-focus flex h-7 items-center gap-2 rounded-md border border-border bg-card px-2 text-xs text-muted-foreground hover:bg-accent"
+        onClick={() => window.dispatchEvent(new Event("relwave:open-command-palette"))}
+      >
+        <Search className="size-3.5" />
+        <span className="hidden sm:inline">Search workspace</span>
+      </button>
       <BridgeStatus />
       <div className="flex shrink-0 items-center">
         {[

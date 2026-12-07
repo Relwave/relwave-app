@@ -246,10 +246,16 @@ export const lightTheme = EditorView.theme({
 
 export const darkThemeExtension = EditorView.theme({
   "&": {
-    borderRadius: "0.5rem",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    fontFamily: "var(--font-mono)",
+    fontSize: "12px",
+    borderRadius: "5px",
   },
   ".cm-gutters": {
-    borderRight: "1px solid hsl(var(--border))",
+    backgroundColor: "var(--sidebar)",
+    color: "var(--muted-foreground)",
+    borderRight: "1px solid var(--border)",
   },
 });
 

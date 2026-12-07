@@ -190,8 +190,13 @@ export function CommandPalette() {
         setOpen((v) => !v);
       }
     };
+    const show = () => setOpen(true);
+    window.addEventListener("relwave:open-command-palette", show);
     document.addEventListener("keydown", down);
-    return () => document.removeEventListener("keydown", down);
+    return () => {
+      document.removeEventListener("keydown", down);
+      window.removeEventListener("relwave:open-command-palette", show);
+    };
   }, [open]);
 
   React.useEffect(() => {

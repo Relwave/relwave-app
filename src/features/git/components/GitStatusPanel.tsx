@@ -184,7 +184,7 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <header className="shrink-0 border-b border-border/20 bg-background/95 backdrop-blur-sm">
+      <header className="shrink-0 border-b border-border/20 bg-background">
         <div className="px-6 py-3 flex items-center justify-between border-b border-border/20">
           <div className="flex items-center gap-3">
             <GitBranch className="h-5 w-5 text-primary" />

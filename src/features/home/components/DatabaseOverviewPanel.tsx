@@ -1,12 +1,3 @@
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Clock, Database, HardDrive, Table2, Layers, GitBranch, FileCode2 } from "lucide-react";
 import { formatRelativeTime } from "@/lib/utils";
 import { DatabaseConnection } from "@/features/database/types";
 import { ConnectionDetails } from "./ConnectionDetails";
@@ -32,140 +23,45 @@ export function DatabaseOverviewPanel({
   hasERLayout,
   queryCount,
 }: DatabaseOverviewPanelProps) {
+  const properties = [
+    ["Engine", database.type],
+    ["Last accessed", formatRelativeTime(database.lastAccessedAt)],
+    ["Tables", tables],
+    ["Data size", size],
+  ];
+  const projectProperties = [
+    ["Cached schemas", schemaCount],
+    [
+      "ER diagram",
+      hasERLayout === undefined ? "Unavailable" : hasERLayout ? "Saved" : "No saved layout",
+    ],
+    ["Saved queries", queryCount],
+  ];
   return (
-    <div className="flex-1 p-6">
-      {/* Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <Card className="@container/card">
-          <CardHeader className="flex flex-row items-center justify-between text-xs">
-            <span>Engine</span>
-            <CardAction className="flex items-center gap-2 text-muted-foreground">
-              <Database className="h-4 w-4" />
-            </CardAction>
-          </CardHeader>
-
-          <CardContent className="text-lg font-semibold capitalize font-mono">
-            {database.type}
-          </CardContent>
-        </Card>
-        <Card className="@container/card">
-          <CardHeader className="flex flex-row items-center justify-between text-xs">
-            <span>Last Accessed</span>
-            <CardAction className="flex items-center gap-2 text-muted-foreground">
-              <Clock className="h-4 w-4" />
-            </CardAction>
-          </CardHeader>
-          <CardContent className="text-lg font-semibold">
-            {formatRelativeTime(database.lastAccessedAt)}
-          </CardContent>
-        </Card>
-        <Card className="@container/card">
-          <CardHeader className="flex flex-row items-center justify-between text-xs">
-            <span className="text-xs">Tables</span>
-            <CardAction className="flex items-center gap-2 text-muted-foreground">
-              <Table2 className="h-4 w-4" />
-            </CardAction>
-          </CardHeader>
-          <CardContent className="text-lg font-semibold">{tables}</CardContent>
-        </Card>
-        <Card className="@container/card">
-          <CardHeader className="flex flex-row items-center justify-between text-xs">
-            <span className="text-xs">Size</span>
-            <CardAction className="flex items-center gap-2 text-muted-foreground">
-              <HardDrive className="h-4 w-4" />
-            </CardAction>
-          </CardHeader>
-          <CardContent className="text-lg font-semibold">{size}</CardContent>
-        </Card>
-      </div>
-
-      {/* Project Data */}
+    <div className="space-y-6 p-6">
+      {[
+        { title: "Connection properties", rows: properties },
+        { title: "Project data", rows: projectProperties },
+      ].map(({ title, rows }) => (
+        <section key={title}>
+          <h3 className="mb-2 text-base font-semibold">{title}</h3>
+          <dl className="divide-y divide-border border-y border-border">
+            {rows.map(([label, value]) => (
+              <div key={label} className="grid grid-cols-[minmax(8rem,35%)_1fr] gap-4 py-2 text-ui">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="tabular-nums">{value ?? "Unavailable"}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ))}
       {projectId && (
-        <>
-          <h3 className="text-sm font-semibold mb-4">Project Data</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-            <MigrationStatusCard
-              projectId={projectId}
-              databaseId={database.id}
-              connectionName={database.name}
-            />
-
-            <Card className="@container/card">
-              <CardHeader className="flex items-center gap-3 mb-3">
-                <CardAction className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                  <GitBranch className="h-4.5 w-4.5 text-emerald-500" />
-                </CardAction>
-                <CardTitle className="text-sm font-medium">ER Diagram</CardTitle>
-              </CardHeader>
-              <CardContent className="text-2xl font-bold tabular-nums font-mono">
-                {hasERLayout ? "Saved" : "—"}
-              </CardContent>
-              <CardFooter className="text-xs text-muted-foreground mt-1">Diagram layout</CardFooter>
-            </Card>
-
-            <Card className="@container/card">
-              <CardHeader className="flex items-center gap-3 mb-3">
-                <CardAction className="h-9 w-9 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                  <FileCode2 className="h-4.5 w-4.5 text-amber-500" />
-                </CardAction>
-                <CardTitle className="text-sm font-medium">Saved Queries</CardTitle>
-              </CardHeader>
-              <CardContent className="text-2xl font-bold tabular-nums font-mono">
-                {queryCount ?? "—"}
-              </CardContent>
-              <CardFooter className="text-xs text-muted-foreground mt-1">Stored queries</CardFooter>
-            </Card>
-          </div>
-        </>
+        <MigrationStatusCard
+          projectId={projectId}
+          databaseId={database.id}
+          connectionName={database.name}
+        />
       )}
-
-      {!projectId && (
-        <>
-          <h3 className="text-sm font-semibold mb-4">Project Data</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
-            <Card className="@container/card">
-              <CardHeader className="flex items-center gap-3 mb-3">
-                <CardAction className="h-9 w-9 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                  <Layers className="h-4.5 w-4.5 text-violet-500" />
-                </CardAction>
-                <CardTitle className="text-sm font-medium">Schema Cache</CardTitle>
-              </CardHeader>
-              <CardContent className="text-2xl font-bold tabular-nums font-mono">
-                {schemaCount ?? "—"}
-              </CardContent>
-              <CardFooter className="text-xs text-muted-foreground mt-1">Cached schemas</CardFooter>
-            </Card>
-
-            <Card className="@container/card">
-              <CardHeader className="flex items-center gap-3 mb-3">
-                <CardAction className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                  <GitBranch className="h-4.5 w-4.5 text-emerald-500" />
-                </CardAction>
-                <CardTitle className="text-sm font-medium">ER Diagram</CardTitle>
-              </CardHeader>
-              <CardContent className="text-2xl font-bold tabular-nums font-mono">
-                {hasERLayout ? "Saved" : "—"}
-              </CardContent>
-              <CardFooter className="text-xs text-muted-foreground mt-1">Diagram layout</CardFooter>
-            </Card>
-
-            <Card className="@container/card">
-              <CardHeader className="flex items-center gap-3 mb-3">
-                <CardAction className="h-9 w-9 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                  <FileCode2 className="h-4.5 w-4.5 text-amber-500" />
-                </CardAction>
-                <CardTitle className="text-sm font-medium">Saved Queries</CardTitle>
-              </CardHeader>
-              <CardContent className="text-2xl font-bold tabular-nums font-mono">
-                {queryCount ?? "—"}
-              </CardContent>
-              <CardFooter className="text-xs text-muted-foreground mt-1">Stored queries</CardFooter>
-            </Card>
-          </div>
-        </>
-      )}
-
-      {/* Connection Details */}
       <ConnectionDetails database={database} />
     </div>
   );
