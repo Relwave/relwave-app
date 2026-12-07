@@ -52,27 +52,27 @@ export const TableTreeItem = ({
   return (
     <ContextMenu>
       <ContextMenuTrigger>
-        <div className="mb-1">
+        <div className="mb-0.5">
           {/* Table Row */}
           <div
-            className={`flex items-center gap-2 p-2 rounded-md cursor-pointer
-                            hover:bg-accent transition-colors
-                            ${isSelected ? "bg-accent/60" : ""}`}
+            className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer
+                            transition-colors
+                            ${isSelected ? "bg-selection text-foreground" : "hover:bg-accent"}`}
             onClick={() => {
               onToggle();
               onSelect();
             }}
           >
             {isExpanded ? (
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
             ) : (
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+              <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
             )}
-            <Table className="h-4 w-4 text-teal-600 dark:text-teal-400" />
-            <span className="text-sm text-foreground font-mono">{table.name}</span>
-            <div className="ml-auto flex items-center gap-1">
+            <Table className="h-4 w-4 text-muted-foreground shrink-0" />
+            <span className="text-ui text-foreground font-mono truncate">{table.name}</span>
+            <div className="ml-auto flex items-center gap-1 shrink-0">
               {table.type !== "BASE TABLE" && (
-                <Badge variant="outline" className="text-[10px] text-primary border-primary/50">
+                <Badge variant="outline" className="text-metadata text-primary border-border">
                   VIEW
                 </Badge>
               )}
@@ -81,7 +81,7 @@ export const TableTreeItem = ({
                   <TooltipTrigger>
                     <Badge
                       variant="outline"
-                      className="text-[10px] text-cyan-600 border-cyan-600/50"
+                      className="text-metadata tabular-nums text-muted-foreground border-border"
                     >
                       {fkCount} FK
                     </Badge>

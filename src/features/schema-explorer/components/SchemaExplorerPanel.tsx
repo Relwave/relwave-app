@@ -41,7 +41,7 @@ export default function SchemaExplorerPanel({ dbId, projectId }: SchemaExplorerP
   if (error || !schemaData) {
     return (
       <div className="h-full flex items-center justify-center bg-background">
-        <div className="text-center p-8 border border-destructive/30 rounded-xl bg-destructive/10 text-destructive">
+        <div className="text-center p-8 border border-border rounded-lg bg-card text-foreground">
           <AlertCircle className="h-10 w-10 text-destructive mx-auto mb-4" />
           <h2 className="text-xl font-bold mb-2">No Schema Available</h2>
           <p className="text-sm text-muted-foreground mb-1">
@@ -119,21 +119,21 @@ export default function SchemaExplorerPanel({ dbId, projectId }: SchemaExplorerP
       </div>
 
       {/* Footer */}
-      <div className="border-t border-border bg-card px-4 py-2">
-        <div className="container mx-auto flex items-center justify-between text-xs text-muted-foreground">
+      <div className="border-t border-border bg-sidebar px-4 py-1.5 shrink-0">
+        <div className="flex items-center justify-between text-metadata text-muted-foreground">
           <div className="flex items-center gap-3">
-            <span>
+            <span className="tabular-nums">
               {schemaData?.schemas?.length} Schemas •{" "}
               {schemaData?.schemas?.flatMap((s) => s.tables).length} Tables
             </span>
             {/* Data source badge */}
             {dataSource === "live" ? (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-metadata font-medium bg-card text-success border border-border">
                 <Wifi className="h-2.5 w-2.5" />
                 Live
               </span>
             ) : dataSource === "project" ? (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-metadata font-medium bg-card text-warning border border-border">
                 <WifiOff className="h-2.5 w-2.5" />
                 Offline
               </span>
@@ -144,7 +144,7 @@ export default function SchemaExplorerPanel({ dbId, projectId }: SchemaExplorerP
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 text-xs px-2"
+                className="h-7 text-metadata px-2"
                 onClick={async () => {
                   setIsSyncing(true);
                   try {

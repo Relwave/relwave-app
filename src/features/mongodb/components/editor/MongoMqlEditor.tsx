@@ -319,7 +319,7 @@ export const MongoMqlEditor: FC<MongoMqlEditorProps> = ({
   ];
 
   return (
-    <div className="relative border rounded-lg overflow-hidden bg-background">
+    <div className="relative border border-border rounded-lg overflow-hidden bg-background">
       <CodeMirror
         value={value}
         onChange={handleChange}
@@ -353,7 +353,7 @@ export const MongoMqlEditor: FC<MongoMqlEditorProps> = ({
         }}
         className="text-sm font-mono"
       />
-      <div className="absolute bottom-2 right-2 text-xs text-muted-foreground bg-background/80 px-2 py-0.5 rounded pointer-events-none border border-border/40">
+      <div className="absolute bottom-2 right-2 text-metadata tabular-nums text-muted-foreground bg-background px-2 py-0.5 rounded pointer-events-none border border-border">
         {value.length} chars
       </div>
     </div>

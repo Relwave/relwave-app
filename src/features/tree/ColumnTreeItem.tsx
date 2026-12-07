@@ -36,43 +36,41 @@ export const ColumnTreeItem = ({
         <TooltipTrigger asChild>
           <div className="mb-0.5">
             <div
-              className={`flex items-center justify-between gap-2 p-1.5 rounded-md cursor-pointer text-xs
-                                hover:bg-accent transition-colors
-                                ${isSelected ? "bg-accent/60" : ""}`}
+              className={`flex items-center justify-between gap-2 px-2 py-1 rounded-md cursor-pointer text-ui
+                                transition-colors
+                                ${isSelected ? "bg-selection text-foreground" : "hover:bg-accent"}`}
               onClick={onSelect}
             >
-              <div className="flex items-center gap-1 flex-1 min-w-0">
-                {column.isPrimaryKey && (
-                  <Key className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                )}
-                {column.isForeignKey && (
-                  <Link2 className="h-3 w-3 text-cyan-600 dark:text-cyan-400 shrink-0" />
-                )}
+              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                {column.isPrimaryKey && <Key className="h-3.5 w-3.5 text-warning shrink-0" />}
+                {column.isForeignKey && <Link2 className="h-3.5 w-3.5 text-primary shrink-0" />}
                 <span
-                  className={`truncate font-mono ${
+                  className={`truncate font-mono text-ui ${
                     column.isPrimaryKey
-                      ? "text-amber-600 dark:text-amber-400 font-medium"
+                      ? "text-foreground font-medium"
                       : column.isForeignKey
-                        ? "text-cyan-600 dark:text-cyan-400"
+                        ? "text-primary"
                         : "text-foreground"
                   }`}
                 >
                   {column.name}
                 </span>
                 {isUnique && (
-                  <span className="text-[9px] px-1 py-0.5 bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 rounded shrink-0">
+                  <span className="text-metadata px-1 py-0.5 bg-muted text-muted-foreground border border-border rounded shrink-0">
                     UQ
                   </span>
                 )}
                 {isIndexed && (
-                  <span className="text-[9px] px-1 py-0.5 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded shrink-0">
+                  <span className="text-metadata px-1 py-0.5 bg-muted text-muted-foreground border border-border rounded shrink-0">
                     IDX
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <span className="text-muted-foreground text-[10px]">{column.type}</span>
-                {!column.nullable && <span className="text-red-500 font-bold text-[10px]">*</span>}
+                <span className="text-muted-foreground text-metadata font-mono">{column.type}</span>
+                {!column.nullable && (
+                  <span className="text-destructive font-bold text-metadata">*</span>
+                )}
               </div>
             </div>
           </div>
@@ -84,7 +82,7 @@ export const ColumnTreeItem = ({
             <div>Nullable: {column.nullable ? "Yes" : "No"}</div>
             {column.defaultValue && <div>Default: {column.defaultValue}</div>}
             {fkInfo && (
-              <div className="text-cyan-500 pt-1 border-t">
+              <div className="text-primary pt-1 border-t border-border font-mono">
                 → {fkInfo.target_table}.{fkInfo.target_column}
               </div>
             )}

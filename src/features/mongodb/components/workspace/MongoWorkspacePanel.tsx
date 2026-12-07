@@ -462,16 +462,14 @@ export function MongoWorkspacePanel({
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
       {/* Header bar */}
-      <div className="h-13 px-4 border-b border-border/40 flex items-center justify-between bg-sidebar/40 shrink-0 gap-4">
+      <div className="h-11 px-4 border-b border-border flex items-center justify-between bg-background shrink-0 gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-            </div>
-            <span className="font-semibold text-sm">{databaseName}</span>
+            <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="font-semibold text-ui">{databaseName}</span>
           </div>
 
-          <span className="text-muted-foreground/40">/</span>
+          <span className="text-muted-foreground">/</span>
 
           {/* Collection selector */}
           <div className="w-52">
@@ -480,7 +478,7 @@ export function MongoWorkspacePanel({
               onValueChange={setSelectedCollection}
               disabled={collectionsLoading || collections.length === 0}
             >
-              <SelectTrigger className="h-8 text-xs bg-muted/50">
+              <SelectTrigger className="h-7 text-ui bg-background border-border">
                 <SelectValue
                   placeholder={
                     collectionsLoading
@@ -493,7 +491,7 @@ export function MongoWorkspacePanel({
               </SelectTrigger>
               <SelectContent>
                 {collections.map((col) => (
-                  <SelectItem key={col.name} value={col.name} className="text-xs font-mono">
+                  <SelectItem key={col.name} value={col.name} className="text-ui font-mono">
                     {col.name}
                   </SelectItem>
                 ))}
@@ -509,7 +507,7 @@ export function MongoWorkspacePanel({
               disabled={inputMode === "mongosh"}
             >
               <SelectTrigger
-                className="h-8 text-xs bg-muted/50 font-mono"
+                className="h-7 text-ui bg-background border-border font-mono"
                 title={
                   inputMode === "mongosh"
                     ? "In mongosh mode, operation is declared in query (e.g. db.coll.find())"
@@ -519,19 +517,19 @@ export function MongoWorkspacePanel({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="find" className="text-xs font-mono">
+                <SelectItem value="find" className="text-ui font-mono">
                   find()
                 </SelectItem>
-                <SelectItem value="aggregate" className="text-xs font-mono">
+                <SelectItem value="aggregate" className="text-ui font-mono">
                   aggregate()
                 </SelectItem>
-                <SelectItem value="countDocuments" className="text-xs font-mono">
+                <SelectItem value="countDocuments" className="text-ui font-mono">
                   countDocuments()
                 </SelectItem>
-                <SelectItem value="estimatedDocumentCount" className="text-xs font-mono">
+                <SelectItem value="estimatedDocumentCount" className="text-ui font-mono">
                   estimatedDocCount()
                 </SelectItem>
-                <SelectItem value="distinct" className="text-xs font-mono">
+                <SelectItem value="distinct" className="text-ui font-mono">
                   distinct()
                 </SelectItem>
               </SelectContent>
@@ -546,7 +544,7 @@ export function MongoWorkspacePanel({
             variant="outline"
             size="sm"
             onClick={() => setIsHistoryOpen(true)}
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-ui gap-1.5"
             title="Open Query History"
           >
             <History className="h-3.5 w-3.5 text-muted-foreground" />
@@ -566,14 +564,14 @@ export function MongoWorkspacePanel({
                     (inputMode === "json" && !isExplainSupported(operation)) ||
                     !selectedCollection
                   }
-                  className="h-8 text-xs gap-1.5"
+                  className="h-7 text-ui gap-1.5"
                 >
                   <FileSearch className="h-3.5 w-3.5 text-muted-foreground" />
                   Explain
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent side="bottom" className="max-w-xs text-xs">
+            <TooltipContent side="bottom" className="max-w-xs text-ui">
               {inputMode === "json" && !isExplainSupported(operation)
                 ? (getExplainDisabledReason(operation) ??
                   "Explain is unavailable for this operation.")
@@ -587,7 +585,7 @@ export function MongoWorkspacePanel({
               size="sm"
               variant="destructive"
               onClick={handleCancel}
-              className="h-8 text-xs gap-1.5"
+              className="h-7 text-ui gap-1.5"
               data-testid="cancel-query-button"
               title="Cancel executing query"
             >
@@ -599,12 +597,12 @@ export function MongoWorkspacePanel({
               size="sm"
               onClick={handleRunQuery}
               disabled={isExecuting || (!selectedCollection && inputMode === "json")}
-              className="h-8 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
+              className="h-7 text-ui gap-1.5 bg-action text-action-foreground hover:bg-action/90"
               data-testid="run-query-button"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               Run Query
-              <kbd className="ml-1 text-[10px] bg-primary-foreground/20 px-1 py-0.2 rounded font-mono">
+              <kbd className="ml-1 text-metadata bg-action-foreground/20 px-1 rounded font-mono">
                 Mod+Enter
               </kbd>
             </Button>
@@ -616,7 +614,7 @@ export function MongoWorkspacePanel({
       <div className="flex-1 flex flex-col p-4 gap-3 overflow-hidden min-h-0">
         {/* Error banner */}
         {activeError && (
-          <div className="shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2">
+          <div className="shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-ui text-destructive flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span className="font-mono break-all">{activeError}</span>
           </div>
@@ -624,7 +622,7 @@ export function MongoWorkspacePanel({
 
         {/* Success / Status banner */}
         {statusMessage && !activeError && (
-          <div className="shrink-0 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+          <div className="shrink-0 rounded-md border border-success/30 bg-success/10 px-3 py-2 text-ui text-success flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{statusMessage}</span>
           </div>
@@ -632,16 +630,16 @@ export function MongoWorkspacePanel({
 
         {/* Code Editor Pane */}
         <div className="h-56 shrink-0 flex flex-col">
-          <div className="text-xs font-semibold text-muted-foreground mb-1.5 flex items-center justify-between">
+          <div className="text-ui font-semibold text-muted-foreground mb-1.5 flex items-center justify-between">
             {/* Input Mode Selector */}
             <div className="flex items-center gap-2">
               <span className="text-muted-foreground font-medium">Input Mode:</span>
-              <div className="flex items-center border border-border/60 rounded p-0.5 bg-muted/30">
+              <div className="flex items-center border border-border rounded p-0.5 bg-sidebar">
                 <Button
                   variant={inputMode === "json" ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => handleModeChange("json")}
-                  className="h-6 px-2 text-[11px] font-mono"
+                  className="h-6 px-2 text-metadata font-mono"
                 >
                   JSON
                 </Button>
@@ -649,14 +647,14 @@ export function MongoWorkspacePanel({
                   variant={inputMode === "mongosh" ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => handleModeChange("mongosh")}
-                  className="h-6 px-2 text-[11px] font-mono"
+                  className="h-6 px-2 text-metadata font-mono"
                 >
                   mongosh
                 </Button>
               </div>
             </div>
 
-            <span className="text-[11px] font-normal text-muted-foreground/60">
+            <span className="text-metadata font-normal text-muted-foreground">
               {inputMode === "mongosh"
                 ? "Full mongosh syntax supported (e.g. db.users.find({ age: { $gt: 21 } }))"
                 : "Autocomplete available ($match, $project, $gt, etc.)"}
@@ -675,7 +673,7 @@ export function MongoWorkspacePanel({
         </div>
 
         {/* Results Viewer */}
-        <div className="flex-1 min-h-[240px] rounded-lg border border-border/50 overflow-hidden bg-background">
+        <div className="flex-1 min-h-[240px] rounded-lg border border-border overflow-hidden bg-background">
           <MongoResultsViewer
             result={lastResult}
             isLoading={isExecuting}

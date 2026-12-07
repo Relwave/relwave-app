@@ -37,20 +37,23 @@ const TreeViewPanel = ({
 }: TreeViewPanelProps) => {
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="w-96 border-r border-border bg-card shrink-0">
+      <div className="w-80 border-r border-border bg-sidebar shrink-0">
         <ScrollArea className="h-full">
-          <div className="p-4">
+          <div className="p-2.5">
             {/* Database */}
             <div className="mb-2">
               <div
-                className={`flex items-center gap-2 p-2 rounded-md font-semibold text-sm
-                                    text-primary cursor-pointer hover:bg-accent/50 transition-colors
-                                    ${selectedItem === database.name ? "bg-accent/60" : ""}`}
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-md font-semibold text-ui
+                                    text-primary cursor-pointer transition-colors
+                                    ${selectedItem === database.name ? "bg-selection" : "hover:bg-accent"}`}
                 onClick={() => setSelectedItem(database.name)}
               >
-                <Database className="h-4 w-4" />
-                <span>{database.name}</span>
-                <Badge variant="outline" className="ml-auto text-[10px]">
+                <Database className="h-4 w-4 shrink-0" />
+                <span className="truncate">{database.name}</span>
+                <Badge
+                  variant="outline"
+                  className="ml-auto text-metadata tabular-nums border-border"
+                >
                   {database.schemas.length} schemas
                 </Badge>
               </div>
@@ -67,25 +70,28 @@ const TreeViewPanel = ({
                     <div key={schema.name} className="mb-1">
                       {/* Schema Row */}
                       <div
-                        className={`flex items-center gap-2 p-2 rounded-md cursor-pointer
-                                                    hover:bg-accent transition-colors
-                                                    ${selectedItem === schemaKey ? "bg-accent/60" : ""}`}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer
+                                                    transition-colors
+                                                    ${selectedItem === schemaKey ? "bg-selection" : "hover:bg-accent"}`}
                         onClick={() => {
                           toggleSchema(schema.name);
                           setSelectedItem(schemaKey);
                         }}
                       >
                         {isSchemaExpanded ? (
-                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                          <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
                         ) : (
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                          <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                         )}
-                        <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                        <span className="font-medium text-sm text-foreground font-mono">
+                        <Layers className="h-4 w-4 text-muted-foreground shrink-0" />
+                        <span className="font-medium text-ui text-foreground font-mono truncate">
                           {schema.name}
                         </span>
-                        <div className="ml-auto flex items-center gap-1">
-                          <Badge variant="outline" className="text-[10px]">
+                        <div className="ml-auto flex items-center gap-1 shrink-0">
+                          <Badge
+                            variant="outline"
+                            className="text-metadata tabular-nums border-border"
+                          >
                             {schema.tables.length}
                           </Badge>
                           {enumCount > 0 && (
@@ -93,7 +99,7 @@ const TreeViewPanel = ({
                               <TooltipTrigger>
                                 <Badge
                                   variant="outline"
-                                  className="text-[10px] text-purple-600 border-purple-600/50"
+                                  className="text-metadata tabular-nums text-muted-foreground border-border"
                                 >
                                   {enumCount} E
                                 </Badge>
@@ -106,7 +112,7 @@ const TreeViewPanel = ({
                               <TooltipTrigger>
                                 <Badge
                                   variant="outline"
-                                  className="text-[10px] text-emerald-600 border-emerald-600/50"
+                                  className="text-metadata tabular-nums text-muted-foreground border-border"
                                 >
                                   {seqCount} S
                                 </Badge>

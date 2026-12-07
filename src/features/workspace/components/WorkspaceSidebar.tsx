@@ -37,24 +37,28 @@ export function WorkspaceSidebar({
   return (
     <aside
       className={cn(
-        "rounded-lg border border-border/50 bg-card/55 flex flex-col shrink-0 transition-all duration-200 shadow-sm overflow-hidden",
+        "bg-sidebar border-r border-border flex flex-col shrink-0 transition-all duration-200 overflow-hidden",
         collapsed ? "w-12" : "w-64",
       )}
     >
       {/* Sidebar Header */}
-      <div className="h-10 border-b border-border/40 flex items-center justify-between px-3 bg-background/55">
+      <div className="h-10 border-b border-border px-2.5 flex items-center justify-between bg-sidebar shrink-0">
         {!collapsed && (
-          <Tabs value={activeTab} onValueChange={(v) => onTabChange(v as "tables" | "history")}>
-            <TabsList className="h-7 p-0.5 bg-transparent">
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) => onTabChange(v as "tables" | "history")}
+            className="h-full"
+          >
+            <TabsList className="h-full p-0 bg-transparent border-b-0 gap-1">
               <TabsTrigger
                 value="tables"
-                className="h-6 px-2 text-xs data-[state=active]:bg-background"
+                className="h-full px-2 text-ui border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 Tables
               </TabsTrigger>
               <TabsTrigger
                 value="history"
-                className="h-6 px-2 text-xs data-[state=active]:bg-background"
+                className="h-full px-2 text-ui border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 History
               </TabsTrigger>
@@ -68,18 +72,18 @@ export function WorkspaceSidebar({
 
       {/* Sidebar Content */}
       {!collapsed && (
-        <ScrollArea className="flex-1">
+        <ScrollArea className="flex-1 min-h-0">
           {activeTab === "tables" ? (
             <div className="p-2">
               {tables.map((table) => (
                 <button
                   key={`${table.schema}.${table.name}`}
                   onClick={() => onTableClick(table.name, table.schema)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left hover:bg-accent/45 transition-colors group border border-transparent hover:border-border/40"
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left hover:bg-accent transition-colors group"
                 >
                   <Table2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-xs truncate flex-1 font-mono">{table.name}</span>
-                  <span className="text-[10px] text-muted-foreground/60 opacity-0 group-hover:opacity-100 font-mono">
+                  <span className="text-ui truncate flex-1 font-mono">{table.name}</span>
+                  <span className="text-metadata text-muted-foreground/60 opacity-0 group-hover:opacity-100 font-mono">
                     {table.schema}
                   </span>
                 </button>
@@ -90,26 +94,26 @@ export function WorkspaceSidebar({
               {queryHistory.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground">
                   <History className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                  <p className="text-xs">No query history</p>
+                  <p className="text-ui">No query history</p>
                 </div>
               ) : (
                 queryHistory.map((item, index) => (
                   <button
                     key={index}
                     onClick={() => onHistoryClick(item.query)}
-                    className="w-full text-left px-2 py-2 rounded-md hover:bg-accent/45 transition-colors mb-1 border border-transparent hover:border-border/40"
+                    className="w-full text-left px-2 py-2 rounded-md hover:bg-accent transition-colors mb-1"
                   >
                     <div className="flex items-center gap-1.5 mb-1">
                       {item.success ? (
-                        <CheckCircle2 className="h-3 w-3 text-emerald-500" />
+                        <CheckCircle2 className="h-3 w-3 text-success shrink-0" />
                       ) : (
-                        <AlertCircle className="h-3 w-3 text-destructive" />
+                        <AlertCircle className="h-3 w-3 text-destructive shrink-0" />
                       )}
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-metadata text-muted-foreground tabular-nums">
                         {item.rowCount} rows • {item.timestamp.toLocaleTimeString()}
                       </span>
                     </div>
-                    <p className="text-xs font-mono text-muted-foreground truncate">
+                    <p className="text-ui font-mono text-muted-foreground truncate">
                       {item.query.slice(0, 50)}...
                     </p>
                   </button>
