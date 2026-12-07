@@ -34,15 +34,15 @@ export const AddStageDialog: React.FC<AddStageDialogProps> = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md p-0 overflow-hidden">
-        <DialogHeader className="p-4 border-b border-border/40">
+        <DialogHeader className="p-4 border-b border-border">
           <DialogTitle className="text-sm font-semibold">Add Aggregation Stage</DialogTitle>
           <div className="relative mt-2">
-            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search stages ($match, $group, $sort)..."
-              className="h-8 pl-8 text-xs"
+              className="h-7 pl-8 text-ui"
               autoFocus
             />
           </div>
@@ -50,7 +50,7 @@ export const AddStageDialog: React.FC<AddStageDialogProps> = ({
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-1">
           {stagesList.length === 0 ? (
-            <div className="p-4 text-center text-xs text-muted-foreground">
+            <div className="p-4 text-center text-ui text-muted-foreground">
               No aggregation stages found matching "{search}".
             </div>
           ) : (
@@ -63,17 +63,19 @@ export const AddStageDialog: React.FC<AddStageDialogProps> = ({
                   onOpenChange(false);
                   setSearch("");
                 }}
-                className="w-full text-left p-2.5 rounded-md hover:bg-accent/60 transition-colors flex items-start gap-3 group"
+                className="control-focus w-full text-left p-2.5 rounded-md hover:bg-accent transition-colors flex items-start gap-3 group"
               >
                 <Badge
                   variant="outline"
-                  className="font-mono text-xs font-semibold px-2 py-0.5 shrink-0 group-hover:border-primary/60"
+                  className="font-mono text-metadata font-semibold px-2 py-0.5 shrink-0 border-border group-hover:border-control-border"
                 >
                   {st.type}
                 </Badge>
                 <div className="min-w-0 flex-1">
-                  <div className="text-xs font-medium text-foreground">{st.label}</div>
-                  <div className="text-[11px] text-muted-foreground truncate">{st.description}</div>
+                  <div className="text-ui font-medium text-foreground">{st.label}</div>
+                  <div className="text-metadata text-muted-foreground truncate">
+                    {st.description}
+                  </div>
                 </div>
               </button>
             ))

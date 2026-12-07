@@ -23,9 +23,9 @@ export const PipelinePreviewPane: React.FC<PipelinePreviewPaneProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-muted/10 border-b border-border/40">
-      <div className="h-10 px-3 flex items-center justify-between border-b border-border/40 bg-muted/30 shrink-0">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+    <div className="h-full flex flex-col bg-background border-b border-border">
+      <div className="h-10 px-3 flex items-center justify-between border-b border-border bg-grid-header shrink-0">
+        <div className="flex items-center gap-1.5 text-ui font-medium text-secondary-text">
           <Code className="h-3.5 w-3.5 text-primary" />
           <span>Live MQL / EJSON Script</span>
         </div>
@@ -35,10 +35,10 @@ export const PipelinePreviewPane: React.FC<PipelinePreviewPaneProps> = ({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 text-xs gap-1 px-2"
+            className="h-7 text-ui gap-1 px-2"
             onClick={handleCopy}
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
             Copy Script
           </Button>
 
@@ -47,7 +47,7 @@ export const PipelinePreviewPane: React.FC<PipelinePreviewPaneProps> = ({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 text-xs gap-1 px-2"
+              className="h-7 text-ui gap-1 px-2"
               onClick={() => onExportScratchpad(script)}
             >
               <ExternalLink className="h-3 w-3" />

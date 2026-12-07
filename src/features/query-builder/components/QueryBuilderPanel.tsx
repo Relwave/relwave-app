@@ -615,7 +615,7 @@ const QueryBuilderPanel = ({ dbId }: QueryBuilderPanelProps) => {
   }
 
   return (
-    <div className="h-full flex flex-col bg-transparent">
+    <div className="h-full flex flex-col bg-background">
       <BuilderHeader
         databaseName={databaseName}
         isExecuting={isExecuting}
@@ -628,7 +628,7 @@ const QueryBuilderPanel = ({ dbId }: QueryBuilderPanelProps) => {
       />
 
       {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden p-3 gap-3">
+      <div className="flex-1 flex min-h-0 overflow-hidden gap-0">
         <BuilderSidebar
           isOpen={sidebarOpen}
           onToggle={() => setSidebarOpen(!sidebarOpen)}
@@ -664,7 +664,7 @@ const QueryBuilderPanel = ({ dbId }: QueryBuilderPanelProps) => {
         />
 
         {/* Main Area */}
-        <div className="flex-1 flex flex-col overflow-hidden rounded-lg border border-border/50 bg-card/55 shadow-sm">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-background overflow-hidden">
           <DiagramCanvas
             nodes={nodes}
             edges={edges}

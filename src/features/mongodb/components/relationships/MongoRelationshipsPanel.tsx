@@ -51,6 +51,7 @@ import type {
   MongoInferredRelationship,
   MongoRelationship,
 } from "../../types/relationship";
+import { cn } from "@/lib/utils";
 
 export interface MongoRelationshipsPanelProps {
   dbId: string;
@@ -217,13 +218,13 @@ export function MongoRelationshipsPanel({
   const getConfidenceBadge = (confidence: number) => {
     const pct = Math.round(confidence * 100);
     let colorClass = "text-muted-foreground";
-    if (pct >= 85) colorClass = "text-emerald-500 font-bold";
-    else if (pct >= 65) colorClass = "text-amber-500 font-bold";
+    if (pct >= 85) colorClass = "text-success font-semibold";
+    else if (pct >= 65) colorClass = "text-warning font-semibold";
 
     return (
       <div className="flex items-center gap-2 max-w-[120px]">
         <Progress value={pct} className="h-1.5 w-14" />
-        <span className={`text-[11px] font-mono ${colorClass}`}>{pct}%</span>
+        <span className={cn("text-metadata font-mono tabular-nums", colorClass)}>{pct}%</span>
       </div>
     );
   };
@@ -231,33 +232,43 @@ export function MongoRelationshipsPanel({
   return (
     <div className="h-full flex flex-col bg-background text-foreground overflow-hidden">
       {/* Header */}
-      <div className="p-4 border-b border-border flex items-center justify-between shrink-0">
-        <div>
-          <h2 className="text-xl font-bold flex items-center gap-2">
-            <Network className="h-5 w-5 text-primary" />
+      <div className="px-4 py-3 border-b border-border flex items-center justify-between bg-background shrink-0 gap-4">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold flex items-center gap-2 text-foreground">
+            <Network className="h-4 w-4 text-primary shrink-0" />
             MongoDB Relationships
           </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <p className="text-metadata text-muted-foreground mt-0.5">
             Discover, review, and model collection references and ER diagrams.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="border rounded-md flex p-0.5 bg-muted/40">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="border border-border rounded-md flex p-0.5 bg-muted">
             <Button
-              variant={viewMode === "list" ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
               onClick={() => setViewMode("list")}
-              className="h-7 px-2.5 text-xs gap-1"
+              className={cn(
+                "h-7 px-2.5 text-ui gap-1.5",
+                viewMode === "list"
+                  ? "bg-selection text-foreground hover:bg-selection"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
             >
               <List className="h-3.5 w-3.5" />
               List
             </Button>
             <Button
-              variant={viewMode === "diagram" ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
               onClick={() => setViewMode("diagram")}
-              className="h-7 px-2.5 text-xs gap-1"
+              className={cn(
+                "h-7 px-2.5 text-ui gap-1.5",
+                viewMode === "diagram"
+                  ? "bg-selection text-foreground hover:bg-selection"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
             >
               <LayoutGrid className="h-3.5 w-3.5" />
               Diagram
@@ -269,7 +280,7 @@ export function MongoRelationshipsPanel({
             size="sm"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="h-8 gap-1.5"
+            className="h-7 text-ui gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
             Refresh
@@ -282,7 +293,7 @@ export function MongoRelationshipsPanel({
               setEditingManualRel(null);
               setManualDialogOpen(true);
             }}
-            className="h-8 gap-1.5"
+            className="h-7 text-ui gap-1.5"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Manual
@@ -292,7 +303,7 @@ export function MongoRelationshipsPanel({
             variant="default"
             size="sm"
             onClick={() => setInferDialogOpen(true)}
-            className="h-8 gap-1.5"
+            className="h-7 text-ui gap-1.5 bg-action text-action-foreground"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Discover
@@ -301,56 +312,68 @@ export function MongoRelationshipsPanel({
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-6 gap-3 p-4 border-b border-border bg-muted/20 shrink-0">
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Total Defined</span>
-          <span className="text-xl font-bold font-mono">{allRows.length}</span>
+      <div className="grid grid-cols-6 gap-3 px-4 py-3 border-b border-border bg-background shrink-0">
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Total Defined</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-foreground">
+            {allRows.length}
+          </span>
         </div>
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Confirmed</span>
-          <span className="text-xl font-bold font-mono text-emerald-500">{confirmed.length}</span>
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Confirmed</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-success">
+            {confirmed.length}
+          </span>
         </div>
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Awaiting Review</span>
-          <span className="text-xl font-bold font-mono text-cyan-500">{awaitingReviewCount}</span>
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Awaiting Review</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-primary">
+            {awaitingReviewCount}
+          </span>
         </div>
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Manual</span>
-          <span className="text-xl font-bold font-mono text-purple-500">{manual.length}</span>
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Manual</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-[var(--accent-purple)]">
+            {manual.length}
+          </span>
         </div>
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Rejected</span>
-          <span className="text-xl font-bold font-mono text-destructive">{rejectedIds.size}</span>
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Rejected</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-destructive">
+            {rejectedIds.size}
+          </span>
         </div>
-        <div className="p-3 bg-card border rounded-lg">
-          <span className="text-[11px] text-muted-foreground block">Low Confidence</span>
-          <span className="text-xl font-bold font-mono text-amber-500">{insufficient.length}</span>
+        <div className="px-3 py-2.5 bg-card border border-border rounded-lg">
+          <span className="text-metadata text-muted-foreground block">Low Confidence</span>
+          <span className="text-lg font-semibold font-mono tabular-nums text-warning">
+            {insufficient.length}
+          </span>
         </div>
       </div>
 
       {/* Toolbar */}
-      <div className="p-3 border-b border-border flex items-center justify-between gap-3 shrink-0">
+      <div className="px-4 py-2.5 border-b border-border bg-background flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2 flex-1 max-w-sm">
           <div className="relative w-full">
-            <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1.5 text-muted-foreground" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter by collection or field..."
-              className="h-8 pl-8 text-xs font-mono"
+              className="h-7 pl-8 text-ui font-mono"
             />
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           <Select value={collectionFilter} onValueChange={setCollectionFilter}>
-            <SelectTrigger className="h-8 text-xs w-44">
+            <SelectTrigger className="h-7 text-ui w-44">
               <SelectValue placeholder="All Collections" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Collections</SelectItem>
               {collectionNames.map((c) => (
-                <SelectItem key={c} value={c} className="font-mono text-xs">
+                <SelectItem key={c} value={c} className="font-mono text-ui">
                   {c}
                 </SelectItem>
               ))}
@@ -358,7 +381,7 @@ export function MongoRelationshipsPanel({
           </Select>
 
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="h-8 text-xs w-36">
+            <SelectTrigger className="h-7 text-ui w-36">
               <SelectValue placeholder="All Status" />
             </SelectTrigger>
             <SelectContent>
@@ -372,7 +395,7 @@ export function MongoRelationshipsPanel({
           </Select>
 
           <Select value={cardinalityFilter} onValueChange={setCardinalityFilter}>
-            <SelectTrigger className="h-8 text-xs w-36">
+            <SelectTrigger className="h-7 text-ui w-36">
               <SelectValue placeholder="All Cardinalities" />
             </SelectTrigger>
             <SelectContent>
@@ -419,18 +442,27 @@ export function MongoRelationshipsPanel({
               metadata.
             </p>
             <div className="flex gap-2 pt-2">
-              <Button size="sm" variant="outline" onClick={() => setManualDialogOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-ui"
+                onClick={() => setManualDialogOpen(true)}
+              >
                 Add Manual
               </Button>
-              <Button size="sm" onClick={() => setInferDialogOpen(true)}>
+              <Button
+                size="sm"
+                className="h-7 text-ui bg-action text-action-foreground"
+                onClick={() => setInferDialogOpen(true)}
+              >
                 Run Discovery
               </Button>
             </div>
           </div>
         ) : (
-          <Table className="text-xs font-mono">
-            <TableHeader>
-              <TableRow>
+          <Table className="text-ui font-mono">
+            <TableHeader className="bg-grid-header border-b border-border">
+              <TableRow className="border-b border-border">
                 <TableHead>Source</TableHead>
                 <TableHead>Target</TableHead>
                 <TableHead>Cardinality</TableHead>
@@ -442,35 +474,35 @@ export function MongoRelationshipsPanel({
             </TableHeader>
             <TableBody>
               {filteredRows.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow key={row.id} className="border-b border-border">
                   <TableCell className="font-semibold text-foreground">{row.source}</TableCell>
                   <TableCell>{row.target}</TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="font-mono text-[10px]">
+                    <Badge variant="outline" className="font-mono text-metadata border-border">
                       {formatMongoCardinality(row.cardinality)}
                     </Badge>
                   </TableCell>
                   <TableCell>{getConfidenceBadge(row.confidence)}</TableCell>
                   <TableCell>
                     {row.kind === "manual" ? (
-                      <Badge className="bg-purple-500/10 text-purple-500 border-purple-500/20 text-[10px]">
+                      <Badge className="bg-secondary text-[var(--accent-purple)] border-border text-metadata">
                         Manual
                       </Badge>
                     ) : row.kind === "confirmed" ? (
-                      <Badge className="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 text-[10px]">
+                      <Badge className="bg-success/10 text-success border-success/20 text-metadata">
                         Confirmed
                       </Badge>
                     ) : row.kind === "insufficient" ? (
-                      <Badge className="bg-amber-500/10 text-amber-500 border-amber-500/20 text-[10px]">
+                      <Badge className="bg-warning/10 text-warning border-warning/20 text-metadata">
                         Low-Conf
                       </Badge>
                     ) : (
-                      <Badge className="bg-cyan-500/10 text-cyan-500 border-cyan-500/20 text-[10px]">
+                      <Badge className="bg-primary/10 text-primary border-primary/20 text-metadata">
                         Inferred
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell className="capitalize text-[11px] text-muted-foreground">
+                  <TableCell className="capitalize text-metadata text-muted-foreground">
                     {row.status}
                   </TableCell>
                   <TableCell className="text-right">
@@ -480,7 +512,7 @@ export function MongoRelationshipsPanel({
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-7 w-7 text-emerald-500 hover:bg-emerald-500/10"
+                            className="h-7 w-7 text-success hover:bg-success/10"
                             onClick={() =>
                               setStatusMutation.mutate({
                                 relationshipId: row.id,

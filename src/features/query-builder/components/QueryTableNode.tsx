@@ -45,7 +45,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="min-w-60 max-w-72 shadow-lg border border-border/80 rounded-lg bg-card relative transition-all duration-150 overflow-hidden text-xs">
+      <div className="min-w-60 max-w-72 shadow-sm border border-border rounded-lg bg-card relative transition-colors duration-150 overflow-hidden text-ui">
         {/* Table-level Target Handle (Left) */}
         <Handle
           type="target"
@@ -65,11 +65,11 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
         />
 
         {/* Node Header */}
-        <div className="px-3 py-2 bg-muted/60 border-b border-border/60 flex items-center justify-between gap-2">
+        <div className="px-3 py-2 bg-grid-header border-b border-border flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               onClick={() => setIsCollapsed(!isCollapsed)}
-              className="p-0.5 hover:bg-background/60 rounded text-muted-foreground transition-colors shrink-0"
+              className="p-0.5 hover:bg-accent rounded text-muted-foreground transition-colors shrink-0"
               title={isCollapsed ? "Expand columns" : "Collapse columns"}
             >
               {isCollapsed ? (
@@ -79,14 +79,17 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
               )}
             </button>
             <Table2 className="h-3.5 w-3.5 text-primary shrink-0" />
-            <span className="font-semibold font-mono text-foreground truncate" title={tableName}>
+            <span
+              className="text-ui font-semibold font-mono text-foreground truncate"
+              title={tableName}
+            >
               {tableName}
             </span>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
             {data.schema && data.schema !== "public" && data.schema !== "main" && (
-              <span className="text-[9px] text-muted-foreground px-1 py-0.2 bg-background/50 rounded uppercase font-mono">
+              <span className="text-metadata text-muted-foreground px-1.5 py-0.5 bg-background border border-border rounded uppercase font-mono">
                 {data.schema}
               </span>
             )}
@@ -102,7 +105,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
         {/* Search bar if many columns */}
         {!isCollapsed && columns.length > 8 && (
-          <div className="p-1.5 border-b border-border/40 bg-background/50">
+          <div className="p-1.5 border-b border-border bg-background/60">
             <div className="relative flex items-center">
               <Search className="h-3 w-3 absolute left-2 text-muted-foreground pointer-events-none" />
               <Input
@@ -110,7 +113,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
                 placeholder="Filter columns..."
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                className="h-6 pl-7 text-[10px] bg-background/60 border-border/40"
+                className="h-7 pl-7 text-metadata bg-background border-border"
               />
             </div>
           </div>
@@ -126,7 +129,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
               return (
                 <div
                   key={col.name}
-                  className="group relative flex items-center justify-between text-[11px] px-2 py-1 font-mono rounded hover:bg-accent/50 cursor-pointer transition-colors"
+                  className="group relative flex items-center justify-between text-metadata px-2 py-1 font-mono rounded hover:bg-accent cursor-pointer transition-colors"
                   onClick={() => handleColumnClick(col.name)}
                   title="Click to toggle column in SELECT clause"
                 >
@@ -167,7 +170,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
                     {!col.nullable && (
                       <span
-                        className="text-[10px] text-destructive shrink-0 font-bold"
+                        className="text-metadata text-destructive shrink-0 font-bold"
                         title="NOT NULL"
                       >
                         *
@@ -177,7 +180,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
                   {/* Right Column Type */}
                   <div className="flex items-center gap-1 shrink-0 ml-2">
-                    <span className="text-[10px] text-muted-foreground font-sans truncate max-w-20">
+                    <span className="text-metadata text-muted-foreground font-sans truncate max-w-20">
                       {col.type}
                     </span>
                   </div>
@@ -195,7 +198,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
             })}
 
             {filteredColumns.length === 0 && (
-              <div className="p-2 text-center text-[10px] text-muted-foreground">
+              <div className="p-2 text-center text-metadata text-muted-foreground">
                 No matching columns
               </div>
             )}
@@ -204,7 +207,7 @@ export const QueryTableNode: React.FC<NodeProps<QueryTableNodeData>> = ({ id, da
 
         {/* Collapsed State Bar */}
         {isCollapsed && (
-          <div className="px-3 py-1.5 text-[10px] text-muted-foreground text-center bg-muted/20">
+          <div className="px-3 py-1.5 text-metadata text-muted-foreground text-center bg-sidebar border-t border-border">
             {columns.length} columns hidden
           </div>
         )}
