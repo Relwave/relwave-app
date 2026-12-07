@@ -150,15 +150,15 @@ export function MongoMigrationCard({
         : null;
 
   return (
-    <Card className="border border-border/60 bg-card hover:border-border transition-colors shadow-xs">
+    <Card className="border border-border bg-card hover:border-control-border transition-colors">
       <CardHeader className="p-4 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-mono text-xs font-semibold text-foreground/90 shrink-0">
+            <span className="font-mono text-xs font-semibold text-foreground shrink-0">
               {migration.id}
             </span>
-            <span className="text-muted-foreground/40 text-xs">•</span>
-            <CardTitle className="text-sm font-semibold truncate text-foreground">
+            <span className="text-muted-foreground text-xs">•</span>
+            <CardTitle className="text-ui font-semibold truncate text-foreground">
               {migration.name}
             </CardTitle>
           </div>
@@ -166,7 +166,7 @@ export function MongoMigrationCard({
           <div className="flex items-center gap-1.5 shrink-0">
             <Badge
               variant={badgeConfig.variant}
-              className={`text-[11px] px-2 py-0.5 ${badgeConfig.className}`}
+              className={`text-metadata px-2 py-0.5 ${badgeConfig.className}`}
               title={badgeConfig.description}
             >
               {badgeConfig.label}
@@ -176,7 +176,7 @@ export function MongoMigrationCard({
               <Badge
                 variant="outline"
                 data-testid="migration-drift-badge"
-                className="text-[10px] px-1.5 py-0 text-amber-500 border-amber-500/40 bg-amber-500/10 flex items-center gap-1 cursor-help"
+                className="text-metadata px-1.5 py-0 text-amber-500 border-warning/40 bg-warning/10 flex items-center gap-1 cursor-help"
                 title={`Manifest Checksum Mismatch: The manifest file on disk has been modified since this migration was applied. (Applied: ${
                   migration.driftDetails?.expectedChecksum
                     ? `${migration.driftDetails.expectedChecksum.slice(0, 10)}…`
@@ -219,7 +219,7 @@ export function MongoMigrationCard({
                   <Badge
                     variant="outline"
                     data-testid="migration-unverifiable-badge"
-                    className="text-[10px] px-1.5 py-0 text-muted-foreground border-border/60 bg-muted/40 flex items-center gap-1 cursor-help"
+                    className="text-metadata px-1.5 py-0 text-muted-foreground border-border bg-muted flex items-center gap-1 cursor-help"
                     title={`${tooltipTitle}: ${tooltipDesc}`}
                   >
                     <HelpCircle className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -231,10 +231,10 @@ export function MongoMigrationCard({
             {migration.isReversible !== undefined && (
               <Badge
                 variant="outline"
-                className={`text-[10px] px-1.5 py-0 ${
+                className={`text-metadata px-1.5 py-0 ${
                   migration.isReversible
-                    ? "text-emerald-500 border-emerald-500/30 bg-emerald-500/5"
-                    : "text-amber-500 border-amber-500/30 bg-amber-500/5"
+                    ? "text-success border-success/30 bg-success/10"
+                    : "text-warning border-warning/30 bg-warning/10"
                 }`}
               >
                 {migration.isReversible ? "Reversible" : "Irreversible"}
@@ -246,13 +246,13 @@ export function MongoMigrationCard({
 
       <CardContent className="p-4 pt-0 space-y-3">
         {/* Checksum and Steps Metadata */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-muted-foreground pt-1 border-t border-border/30">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-muted-foreground pt-2 border-t border-border">
           <div>
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70 block">
+            <span className="text-metadata uppercase tracking-wider text-muted-foreground block">
               Checksum
             </span>
             <span
-              className="font-mono text-[11px] text-foreground/80 truncate block"
+              className="font-mono text-metadata text-foreground truncate block"
               title={migration.checksum}
             >
               {migration.checksum ? migration.checksum.slice(0, 12) : "n/a"}…
@@ -260,21 +260,21 @@ export function MongoMigrationCard({
           </div>
 
           <div>
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70 block">
+            <span className="text-metadata uppercase tracking-wider text-muted-foreground block">
               Steps
             </span>
-            <span className="font-mono text-[11px] text-foreground/80 flex items-center gap-1">
-              <Layers className="h-3 w-3 text-muted-foreground/60" />
+            <span className="font-mono text-metadata tabular-nums text-foreground flex items-center gap-1">
+              <Layers className="h-3 w-3 text-muted-foreground" />
               {executed} / {total}
             </span>
           </div>
 
           <div>
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70 block">
+            <span className="text-metadata uppercase tracking-wider text-muted-foreground block">
               Duration
             </span>
-            <span className="font-mono text-[11px] text-foreground/80 flex items-center gap-1">
-              <Clock className="h-3 w-3 text-muted-foreground/60" />
+            <span className="font-mono text-metadata tabular-nums text-foreground flex items-center gap-1">
+              <Clock className="h-3 w-3 text-muted-foreground" />
               {migration.durationMs !== undefined
                 ? `${migration.durationMs}ms`
                 : migration.totalDurationMs !== undefined
@@ -284,13 +284,13 @@ export function MongoMigrationCard({
           </div>
 
           <div>
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70 block">
+            <span className="text-metadata uppercase tracking-wider text-muted-foreground block">
               Attempt
             </span>
-            <span className="font-mono text-[11px] text-foreground/80">
+            <span className="font-mono text-metadata tabular-nums text-foreground">
               {migration.attemptNumber !== undefined ? `#${migration.attemptNumber}` : "—"}
               {migration.fencingToken !== undefined && (
-                <span className="text-[10px] text-muted-foreground/60 ml-1">
+                <span className="text-metadata text-muted-foreground ml-1">
                   (token: {migration.fencingToken})
                 </span>
               )}
@@ -300,11 +300,11 @@ export function MongoMigrationCard({
 
         {/* Timestamps if present */}
         {(migration.startedAt || migration.completedAt) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground/80">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-metadata text-muted-foreground tabular-nums">
             {migration.startedAt && (
               <span>
                 Started:{" "}
-                <span className="text-foreground/80">
+                <span className="text-foreground">
                   {new Date(migration.startedAt).toLocaleString()}
                 </span>
               </span>
@@ -312,7 +312,7 @@ export function MongoMigrationCard({
             {migration.completedAt && (
               <span>
                 Completed:{" "}
-                <span className="text-foreground/80">
+                <span className="text-foreground">
                   {new Date(migration.completedAt).toLocaleString()}
                 </span>
               </span>
@@ -327,14 +327,14 @@ export function MongoMigrationCard({
             className="py-2 px-3 text-xs bg-destructive/10 border-destructive/30"
           >
             <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-            <AlertDescription className="font-mono text-[11px] break-all leading-relaxed">
+            <AlertDescription className="font-mono text-metadata break-all leading-relaxed">
               {errorMessage}
             </AlertDescription>
           </Alert>
         )}
 
         {/* Action Buttons Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/30">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border">
           <Button
             variant="ghost"
             size="sm"
@@ -350,7 +350,7 @@ export function MongoMigrationCard({
               <Button
                 variant="default"
                 size="sm"
-                className="h-7 text-xs gap-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="h-7 text-xs gap-1.5 px-3 bg-action text-action-foreground"
                 disabled={isReadOnly || isApplying}
                 onClick={() => onApply?.(migration.id)}
                 title={isReadOnly ? "Database connection is read-only" : "Apply migration"}
@@ -366,7 +366,7 @@ export function MongoMigrationCard({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs gap-1.5 px-3 border-amber-500/40 text-amber-500 hover:bg-amber-500/10"
+                className="h-7 text-xs gap-1.5 px-3 border-warning/40 text-warning hover:bg-warning/10"
                 disabled={isReadOnly || isRollingBack}
                 onClick={() => onRollback?.(migration.id)}
                 title={isReadOnly ? "Database connection is read-only" : "Rollback migration"}

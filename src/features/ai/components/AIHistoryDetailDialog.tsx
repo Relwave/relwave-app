@@ -78,14 +78,14 @@ export function AIHistoryDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <div className="p-1.5 rounded-md bg-primary/10 ring-1 ring-primary/20">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
+            <div className="p-1.5 rounded-md bg-primary/10 border border-primary/20">
               <Bot className="h-3.5 w-3.5 text-primary" />
             </div>
             Analysis Details
             <Badge
               variant="outline"
-              className="ml-auto text-[10px] font-medium px-1.5 py-0 border-primary/30 text-primary bg-primary/8"
+              className="ml-auto text-metadata font-medium px-1.5 py-0 border-primary/30 text-primary bg-primary/10"
             >
               {FEATURE_LABELS[entry.feature] ?? entry.feature}
             </Badge>
@@ -94,7 +94,7 @@ export function AIHistoryDetailDialog({
 
         <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
           {/* Metadata grid */}
-          <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-muted/30 border border-border/20">
+          <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-card border border-border">
             <MetaItem
               icon={<Cpu className="h-3 w-3" />}
               label="Provider"
@@ -112,7 +112,7 @@ export function AIHistoryDetailDialog({
                     />
                   </div>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="text-[10px]">
+                <TooltipContent side="bottom" className="text-metadata">
                   {entry.created_at}
                 </TooltipContent>
               </Tooltip>
@@ -131,7 +131,7 @@ export function AIHistoryDetailDialog({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="gap-1.5 h-7 text-xs text-muted-foreground hover:text-foreground px-2"
+                  className="gap-1.5 h-7 text-ui text-muted-foreground hover:text-foreground px-2"
                 >
                   <ChevronDown
                     className={cn("h-3 w-3 transition-transform", promptOpen && "rotate-180")}
@@ -142,11 +142,11 @@ export function AIHistoryDetailDialog({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-[10px] gap-1 text-muted-foreground"
+                className="h-7 px-2 text-metadata gap-1 text-muted-foreground hover:text-foreground"
                 onClick={() => handleCopy(entry.prompt, "prompt")}
               >
                 {copiedField === "prompt" ? (
-                  <Check className="h-3 w-3 text-emerald-500" />
+                  <Check className="h-3 w-3 text-success" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -154,7 +154,7 @@ export function AIHistoryDetailDialog({
               </Button>
             </div>
             <CollapsibleContent>
-              <pre className="mt-1.5 p-3 rounded-md bg-muted/40 border border-border/20 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-48 overflow-y-auto whitespace-pre-wrap">
+              <pre className="mt-1.5 p-3 rounded-md bg-grid-header border border-border text-xs font-mono leading-relaxed overflow-x-auto max-h-48 overflow-y-auto whitespace-pre-wrap text-foreground">
                 {entry.prompt}
               </pre>
             </CollapsibleContent>
@@ -163,35 +163,35 @@ export function AIHistoryDetailDialog({
           {/* Response */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-medium text-foreground/80">Response</span>
+              <span className="text-ui font-medium text-foreground">Response</span>
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-[10px] gap-1 text-muted-foreground"
+                className="h-7 px-2 text-metadata gap-1 text-muted-foreground hover:text-foreground"
                 onClick={() => handleCopy(entry.response, "response")}
               >
                 {copiedField === "response" ? (
-                  <Check className="h-3 w-3 text-emerald-500" />
+                  <Check className="h-3 w-3 text-success" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
                 {copiedField === "response" ? "Copied" : "Copy Response"}
               </Button>
             </div>
-            <div className="rounded-md border border-border/20 p-3 bg-background/50">
+            <div className="rounded-md border border-border p-3 bg-card">
               <FormattedResponseRenderer feature={entry.feature} content={entry.response} />
             </div>
           </div>
 
           {/* Delete action */}
           {onDelete && (
-            <div className="pt-2 border-t border-border/20 flex justify-end">
+            <div className="pt-2 border-t border-border flex justify-end">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-3 text-xs gap-1.5 text-destructive/70 hover:text-destructive hover:bg-destructive/8"
+                    className="h-7 px-3 text-ui gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
                   >
                     <Trash2 className="h-3 w-3" />
                     Delete Analysis
@@ -199,16 +199,18 @@ export function AIHistoryDetailDialog({
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle className="text-sm">Delete this analysis?</AlertDialogTitle>
-                    <AlertDialogDescription className="text-xs">
+                    <AlertDialogTitle className="text-sm font-semibold">
+                      Delete this analysis?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="text-ui text-muted-foreground">
                       This will permanently remove this AI analysis from your local history. This
                       action cannot be undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel className="text-xs h-8">Cancel</AlertDialogCancel>
+                    <AlertDialogCancel className="text-ui h-7">Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      className="text-xs h-8 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      className="text-ui h-7 bg-destructive text-destructive-foreground hover:bg-destructive/90"
                       onClick={() => {
                         onDelete(entry.id);
                         onOpenChange(false);
@@ -234,30 +236,28 @@ function FormattedResponseRenderer({ feature, content }: { feature: string; cont
     if (feature === "nl_to_sql") {
       return (
         <div className="space-y-4">
-          <div className="p-3 bg-muted/30 border border-border/30 rounded-md">
-            <span className="text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider mb-2 block">
+          <div className="p-3 bg-grid-header border border-border rounded-md">
+            <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">
               Generated SQL
             </span>
-            <pre className="text-[11px] font-mono text-primary/90 whitespace-pre-wrap">
-              {data.sql}
-            </pre>
+            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">{data.sql}</pre>
           </div>
           {data.explanation && (
             <div>
-              <span className="text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider mb-1.5 block">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block">
                 Explanation
               </span>
-              <p className="text-xs text-foreground/80 leading-relaxed">{data.explanation}</p>
+              <p className="text-ui text-foreground/90 leading-relaxed">{data.explanation}</p>
             </div>
           )}
           {data.assumptions && data.assumptions.length > 0 && (
             <div>
-              <span className="text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider mb-1.5 block">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block">
                 Assumptions
               </span>
               <ul className="list-disc pl-4 space-y-1">
                 {data.assumptions.map((a: string, i: number) => (
-                  <li key={i} className="text-xs text-foreground/70">
+                  <li key={i} className="text-ui text-muted-foreground">
                     {a}
                   </li>
                 ))}
@@ -272,33 +272,33 @@ function FormattedResponseRenderer({ feature, content }: { feature: string; cont
       return (
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-3">
-            <div className="p-2.5 bg-muted/20 border border-border/20 rounded-md">
-              <span className="text-[9px] font-semibold text-muted-foreground/60 uppercase tracking-wider block mb-1">
+            <div className="p-2.5 bg-background border border-border rounded-md">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider block mb-1">
                 Chart Type
               </span>
-              <span className="text-xs text-foreground/80 font-medium capitalize">
+              <span className="text-ui text-foreground font-medium capitalize">
                 {data.chartType}
               </span>
             </div>
-            <div className="p-2.5 bg-muted/20 border border-border/20 rounded-md">
-              <span className="text-[9px] font-semibold text-muted-foreground/60 uppercase tracking-wider block mb-1">
+            <div className="p-2.5 bg-background border border-border rounded-md">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider block mb-1">
                 X-Axis
               </span>
-              <span className="text-xs text-foreground/80 font-mono">{data.xAxis}</span>
+              <span className="text-ui text-foreground font-mono">{data.xAxis}</span>
             </div>
-            <div className="p-2.5 bg-muted/20 border border-border/20 rounded-md">
-              <span className="text-[9px] font-semibold text-muted-foreground/60 uppercase tracking-wider block mb-1">
+            <div className="p-2.5 bg-background border border-border rounded-md">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider block mb-1">
                 Y-Axis
               </span>
-              <span className="text-xs text-foreground/80 font-mono">{data.yAxis}</span>
+              <span className="text-ui text-foreground font-mono">{data.yAxis}</span>
             </div>
           </div>
           {data.reasoning && (
             <div>
-              <span className="text-[10px] font-semibold text-muted-foreground/60 uppercase tracking-wider mb-1.5 block">
+              <span className="text-metadata font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 block">
                 Reasoning
               </span>
-              <p className="text-xs text-foreground/80 leading-relaxed">{data.reasoning}</p>
+              <p className="text-ui text-foreground/90 leading-relaxed">{data.reasoning}</p>
             </div>
           )}
         </div>
@@ -307,7 +307,7 @@ function FormattedResponseRenderer({ feature, content }: { feature: string; cont
 
     // Fallback for other JSON types
     return (
-      <pre className="text-[11px] font-mono text-foreground/80 whitespace-pre-wrap">
+      <pre className="p-3 rounded-md bg-grid-header border border-border text-xs font-mono text-foreground whitespace-pre-wrap">
         {JSON.stringify(data, null, 2)}
       </pre>
     );
@@ -320,10 +320,10 @@ function FormattedResponseRenderer({ feature, content }: { feature: string; cont
 function MetaItem({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="text-muted-foreground/60">{icon}</span>
+      <span className="text-muted-foreground">{icon}</span>
       <div className="min-w-0">
-        <p className="text-[10px] text-muted-foreground/60 uppercase tracking-wider">{label}</p>
-        <p className="text-xs text-foreground/80 truncate">{value}</p>
+        <p className="text-metadata text-muted-foreground uppercase tracking-wider">{label}</p>
+        <p className="text-ui text-foreground truncate tabular-nums">{value}</p>
       </div>
     </div>
   );

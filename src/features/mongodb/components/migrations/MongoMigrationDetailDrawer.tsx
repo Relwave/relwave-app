@@ -70,27 +70,27 @@ export function getEventTypeBadgeConfig(eventType: MongoMigrationEventType): {
     case "VALIDATION_SUCCESS":
       return {
         label: "VALIDATION_SUCCESS",
-        className: "bg-blue-500/10 text-blue-500 border-blue-500/30",
+        className: "bg-selection text-primary border-border",
       };
     case "LOCK_ACQUIRED":
       return {
         label: "LOCK_ACQUIRED",
-        className: "bg-indigo-500/10 text-indigo-500 border-indigo-500/30",
+        className: "bg-selection text-primary border-border",
       };
     case "MIGRATION_START":
       return {
         label: "MIGRATION_START",
-        className: "bg-blue-600/10 text-blue-600 border-blue-600/30 font-medium",
+        className: "bg-selection text-primary border-border font-medium",
       };
     case "STEP_START":
       return {
         label: "STEP_START",
-        className: "bg-sky-500/10 text-sky-500 border-sky-500/30",
+        className: "bg-muted text-foreground border-border",
       };
     case "STEP_COMPLETE":
       return {
         label: "STEP_COMPLETE",
-        className: "bg-emerald-500/10 text-emerald-500 border-emerald-500/30",
+        className: "bg-success/10 text-success border-success/30",
       };
     case "STEP_FAILED":
       return {
@@ -105,12 +105,12 @@ export function getEventTypeBadgeConfig(eventType: MongoMigrationEventType): {
     case "COMPENSATION_START":
       return {
         label: "COMPENSATION_START",
-        className: "bg-purple-500/10 text-purple-500 border-purple-500/30",
+        className: "bg-warning/10 text-warning border-warning/30",
       };
     case "COMPENSATION_COMPLETE":
       return {
         label: "COMPENSATION_COMPLETE",
-        className: "bg-purple-600/10 text-purple-600 border-purple-600/30 font-medium",
+        className: "bg-warning/10 text-warning border-warning/30 font-medium",
       };
     case "COMPENSATION_FAILED":
       return {
@@ -120,7 +120,7 @@ export function getEventTypeBadgeConfig(eventType: MongoMigrationEventType): {
     case "MIGRATION_APPLIED":
       return {
         label: "MIGRATION_APPLIED",
-        className: "bg-emerald-500/20 text-emerald-600 border-emerald-500/40 font-semibold",
+        className: "bg-success/15 text-success border-success/40 font-semibold",
       };
     case "MIGRATION_ROLLED_BACK":
       return {
@@ -130,17 +130,18 @@ export function getEventTypeBadgeConfig(eventType: MongoMigrationEventType): {
     case "LOCK_RELEASED":
       return {
         label: "LOCK_RELEASED",
-        className: "bg-muted/40 text-muted-foreground border-border",
+        className: "bg-muted text-muted-foreground border-border",
       };
     case "MANUAL_INTERVENTION_REQUIRED":
       return {
         label: "MANUAL_INTERVENTION_REQUIRED",
-        className: "bg-destructive text-destructive-foreground font-bold border-2 border-red-700",
+        className:
+          "bg-destructive text-destructive-foreground font-bold border-2 border-destructive",
       };
     default:
       return {
         label: eventType,
-        className: "bg-muted text-muted-foreground",
+        className: "bg-muted text-muted-foreground border-border",
       };
   }
 }
@@ -178,12 +179,12 @@ export function MongoMigrationDetailDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="w-full sm:max-w-xl p-0 flex flex-col gap-0 bg-background text-foreground border-l border-border/80 shadow-2xl"
+        className="w-full sm:max-w-xl p-0 flex flex-col gap-0 bg-background text-foreground border-l border-border"
       >
         {/* Header */}
-        <SheetHeader className="p-4 border-b border-border/60 bg-muted/20 shrink-0 pr-12">
+        <SheetHeader className="p-4 border-b border-border bg-background shrink-0 pr-12">
           <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
-            <FileText className="h-4 w-4 text-emerald-500 shrink-0" />
+            <FileText className="h-4 w-4 text-primary shrink-0" />
             <span>Audit Journal</span>
             <span>•</span>
             <span className="font-semibold text-foreground truncate">{migrationId}</span>
@@ -195,20 +196,22 @@ export function MongoMigrationDetailDrawer({
 
           <SheetDescription className="text-xs text-muted-foreground">
             Append-only chronological audit stream from{" "}
-            <code className="font-mono text-[11px] text-foreground">_relwave_migration_events</code>
+            <code className="font-mono text-metadata text-foreground">
+              _relwave_migration_events
+            </code>
             .
           </SheetDescription>
         </SheetHeader>
 
         {/* Summary Card */}
         {summary && (
-          <div className="p-4 border-b border-border/40 bg-card/60 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs shrink-0">
+          <div className="p-4 border-b border-border bg-card grid grid-cols-2 sm:grid-cols-4 gap-2 text-ui shrink-0">
             <div>
-              <span className="text-[10px] uppercase text-muted-foreground/70 block">Status</span>
+              <span className="text-metadata uppercase text-muted-foreground block">Status</span>
               {statusBadge && (
                 <Badge
                   variant={statusBadge.variant}
-                  className={`text-[10px] px-1.5 py-0 mt-0.5 ${statusBadge.className}`}
+                  className={`text-metadata px-1.5 py-0 mt-0.5 ${statusBadge.className}`}
                 >
                   {statusBadge.label}
                 </Badge>
@@ -216,25 +219,25 @@ export function MongoMigrationDetailDrawer({
             </div>
 
             <div>
-              <span className="text-[10px] uppercase text-muted-foreground/70 block">Steps</span>
-              <span className="font-mono text-[11px] text-foreground font-medium flex items-center gap-1 mt-0.5">
-                <Layers className="h-3 w-3 text-muted-foreground/60" />
+              <span className="text-metadata uppercase text-muted-foreground block">Steps</span>
+              <span className="font-mono text-metadata tabular-nums text-foreground font-medium flex items-center gap-1 mt-0.5">
+                <Layers className="h-3 w-3 text-muted-foreground" />
                 {summary.executedSteps} / {summary.totalSteps}
               </span>
             </div>
 
             <div>
-              <span className="text-[10px] uppercase text-muted-foreground/70 block">
+              <span className="text-metadata uppercase text-muted-foreground block">
                 Fencing Token
               </span>
-              <span className="font-mono text-[11px] text-foreground font-medium mt-0.5 block">
+              <span className="font-mono text-metadata tabular-nums text-foreground font-medium mt-0.5 block">
                 {summary.fencingToken}
               </span>
             </div>
 
             <div>
-              <span className="text-[10px] uppercase text-muted-foreground/70 block">Duration</span>
-              <span className="font-mono text-[11px] text-foreground font-medium mt-0.5 block">
+              <span className="text-metadata uppercase text-muted-foreground block">Duration</span>
+              <span className="font-mono text-metadata tabular-nums text-foreground font-medium mt-0.5 block">
                 {summary.durationMs !== undefined
                   ? `${summary.durationMs}ms`
                   : summary.totalDurationMs !== undefined
@@ -261,20 +264,20 @@ export function MongoMigrationDetailDrawer({
               {attemptGroups.map((group) => (
                 <div key={group.attemptNumber} className="space-y-3">
                   {/* Attempt Banner */}
-                  <div className="flex items-center justify-between border-b border-border/40 pb-1.5">
-                    <span className="font-semibold text-xs text-foreground flex items-center gap-1.5">
-                      <Activity className="h-3.5 w-3.5 text-blue-500" />
+                  <div className="flex items-center justify-between border-b border-border pb-1.5">
+                    <span className="font-semibold text-ui text-foreground flex items-center gap-1.5 tabular-nums">
+                      <Activity className="h-3.5 w-3.5 text-primary" />
                       Attempt #{group.attemptNumber}
                     </span>
                     {group.attemptId && (
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-metadata text-muted-foreground">
                         id: {group.attemptId.slice(0, 8)}…
                       </span>
                     )}
                   </div>
 
                   {/* Sequential Events */}
-                  <div className="relative pl-4 border-l border-border/60 space-y-3 ml-2">
+                  <div className="relative pl-4 border-l border-border space-y-3 ml-2">
                     {group.events.map((ev) => {
                       const eventBadge = getEventTypeBadgeConfig(ev.eventType);
                       const hasError =
@@ -292,59 +295,57 @@ export function MongoMigrationDetailDrawer({
                                 ? "bg-destructive"
                                 : ev.eventType.includes("COMPLETE") ||
                                     ev.eventType.includes("APPLIED")
-                                  ? "bg-emerald-500"
-                                  : "bg-blue-500"
+                                  ? "bg-success"
+                                  : "bg-primary"
                             }`}
                           />
 
-                          <div className="rounded-md border border-border/50 bg-card p-2.5 space-y-1.5 shadow-2xs">
+                          <div className="rounded-md border border-border bg-card p-2.5 space-y-1.5">
                             {/* Sequence number, Event type, timestamp */}
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-[10px] font-semibold text-muted-foreground/80 bg-muted px-1 rounded">
+                                <span className="font-mono text-metadata tabular-nums font-semibold text-muted-foreground bg-muted px-1 rounded">
                                   #{ev.sequenceNumber}
                                 </span>
                                 <Badge
                                   variant="outline"
-                                  className={`text-[10px] px-1.5 py-0 ${eventBadge.className}`}
+                                  className={`text-metadata px-1.5 py-0 ${eventBadge.className}`}
                                 >
                                   {eventBadge.label}
                                 </Badge>
                                 {ev.stepType && (
-                                  <span className="font-mono text-[10px] text-muted-foreground">
+                                  <span className="font-mono text-metadata text-muted-foreground">
                                     step {ev.stepIndex !== undefined ? `#${ev.stepIndex}` : ""}:{" "}
                                     {ev.stepType}
                                   </span>
                                 )}
                               </div>
 
-                              <span className="text-[10px] text-muted-foreground font-mono">
+                              <span className="text-metadata text-muted-foreground font-mono tabular-nums">
                                 {new Date(ev.timestamp).toLocaleTimeString()}
                               </span>
                             </div>
 
                             {/* Token, Lock Owner */}
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground/80 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-metadata text-muted-foreground pt-0.5 tabular-nums">
                               <span className="flex items-center gap-1">
-                                <Shield className="h-3 w-3 text-muted-foreground/50" />
+                                <Shield className="h-3 w-3 text-muted-foreground" />
                                 token:{" "}
-                                <span className="font-mono text-foreground/80">
-                                  {ev.fencingToken}
-                                </span>
+                                <span className="font-mono text-foreground">{ev.fencingToken}</span>
                               </span>
                               <span
                                 className="flex items-center gap-1 truncate max-w-[200px]"
                                 title={ev.lockOwnerId}
                               >
-                                <Key className="h-3 w-3 text-muted-foreground/50" />
+                                <Key className="h-3 w-3 text-muted-foreground" />
                                 owner:{" "}
-                                <span className="font-mono text-foreground/80 truncate">
+                                <span className="font-mono text-foreground truncate">
                                   {ev.lockOwnerId}
                                 </span>
                               </span>
                               {ev.metadata?.durationMs !== undefined && (
                                 <span className="flex items-center gap-1">
-                                  <Clock className="h-3 w-3 text-muted-foreground/50" />
+                                  <Clock className="h-3 w-3 text-muted-foreground" />
                                   {ev.metadata.durationMs}ms
                                 </span>
                               )}

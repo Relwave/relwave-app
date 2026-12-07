@@ -41,14 +41,14 @@ import { GitStatusPanelLoadingState } from "./GitStatusPanelLoadingState";
 // ─── Helpers ──────────────────────────────────────────
 
 function statusIcon(status: string, staged: boolean) {
-  const color = staged ? "text-green-500" : "text-yellow-500";
+  const color = staged ? "text-success" : "text-warning";
   switch (status) {
     case "M":
       return <FileEdit className={`h-4 w-4 ${color}`} />;
     case "A":
       return <FilePlus2 className={`h-4 w-4 ${color}`} />;
     case "D":
-      return <FileX2 className="h-4 w-4 text-red-500" />;
+      return <FileX2 className="h-4 w-4 text-destructive" />;
     case "R":
       return <FileDiff className={`h-4 w-4 ${color}`} />;
     case "?":
@@ -182,21 +182,23 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full bg-background">
       {/* Header */}
-      <header className="shrink-0 border-b border-border/20 bg-background">
-        <div className="px-6 py-3 flex items-center justify-between border-b border-border/20">
+      <header className="shrink-0 border-b border-border bg-background">
+        <div className="px-6 py-3 flex items-center justify-between border-b border-border">
           <div className="flex items-center gap-3">
             <GitBranch className="h-5 w-5 text-primary" />
-            <h2 className="text-sm font-semibold">Git Status</h2>
-            <Badge variant="outline" className="font-mono text-xs">
+            <h2 className="text-sm font-semibold text-foreground">Git Status</h2>
+            <Badge variant="outline" className="font-mono text-metadata">
               {status.branch ?? "HEAD"}
             </Badge>
             {status.headCommit && (
-              <span className="text-xs text-muted-foreground font-mono">{status.headCommit}</span>
+              <span className="text-metadata text-muted-foreground font-mono">
+                {status.headCommit}
+              </span>
             )}
           </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 text-metadata tabular-nums text-muted-foreground">
             {status.ahead != null && status.ahead > 0 && (
               <span className="flex items-center gap-0.5">
                 <ArrowUp className="h-3 w-3" />
@@ -213,8 +215,8 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
           </div>
         </div>
         {projectId && (
-          <div className="px-6 py-2 bg-muted/20 flex items-center justify-between">
-            <span className="text-xs text-muted-foreground flex items-center gap-2">
+          <div className="px-6 py-2 bg-sidebar flex items-center justify-between">
+            <span className="text-metadata text-muted-foreground flex items-center gap-2">
               <ArrowUp className="h-3.5 w-3.5" /> Migration Sync
             </span>
             <div className="flex gap-2">
@@ -222,7 +224,7 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 size="sm"
                 variant="outline"
                 onClick={() => setSchemaDiffDialogOpen(true)}
-                className="h-7 text-xs gap-1"
+                className="h-7 text-ui gap-1"
               >
                 <Sparkles className="h-3 w-3" />
                 Generate Migration from Diff
@@ -232,7 +234,7 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 variant="outline"
                 onClick={handleSync}
                 disabled={syncing}
-                className="h-7 text-xs"
+                className="h-7 text-ui"
               >
                 {syncing ? (
                   <Spinner className="h-3 w-3 mr-1" />
@@ -246,7 +248,7 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 onClick={handleRevertLatest}
                 disabled={revertMutation.isPending}
                 variant="destructive"
-                className="h-7 text-xs"
+                className="h-7 text-ui"
               >
                 {revertMutation.isPending ? (
                   <Spinner className="h-3 w-3 mr-1" />
@@ -262,25 +264,40 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
 
       {/* Tabs */}
       <Tabs defaultValue="changes" className="flex-1 flex flex-col min-h-0">
-        <TabsList className="shrink-0 mx-4 mt-3 w-auto justify-start bg-muted/30">
-          <TabsTrigger value="changes" className="text-xs gap-1.5">
+        <TabsList className="shrink-0 mx-4 mt-2 w-auto justify-start bg-transparent border-b border-border rounded-none h-8 gap-4">
+          <TabsTrigger
+            value="changes"
+            className="text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+          >
             <FileDiff className="h-3.5 w-3.5" />
             Changes
             {(changes?.length ?? 0) > 0 && (
-              <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] ml-1">
+              <Badge
+                variant="secondary"
+                className="h-4 min-w-4 px-1 text-metadata tabular-nums ml-1"
+              >
                 {changes!.length}
               </Badge>
             )}
           </TabsTrigger>
-          <TabsTrigger value="history" className="text-xs gap-1.5">
+          <TabsTrigger
+            value="history"
+            className="text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+          >
             <Clock className="h-3.5 w-3.5" />
             History
           </TabsTrigger>
-          <TabsTrigger value="branches" className="text-xs gap-1.5">
+          <TabsTrigger
+            value="branches"
+            className="text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+          >
             <GitBranch className="h-3.5 w-3.5" />
             Branches
             {branches && (
-              <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] ml-1">
+              <Badge
+                variant="secondary"
+                className="h-4 min-w-4 px-1 text-metadata tabular-nums ml-1"
+              >
                 {branches.length}
               </Badge>
             )}
@@ -300,9 +317,12 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 {/* Staged */}
                 {staged.length > 0 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-green-500 uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
+                    <h3 className="text-metadata font-semibold text-success uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
                       Staged Changes
-                      <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px]">
+                      <Badge
+                        variant="secondary"
+                        className="h-4 min-w-4 px-1 text-metadata tabular-nums"
+                      >
                         {staged.length}
                       </Badge>
                     </h3>
@@ -321,9 +341,12 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 {/* Unstaged */}
                 {unstaged.length > 0 && (
                   <section>
-                    <h3 className="text-xs font-semibold text-yellow-500 uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
+                    <h3 className="text-metadata font-semibold text-warning uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
                       Unstaged Changes
-                      <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px]">
+                      <Badge
+                        variant="secondary"
+                        className="h-4 min-w-4 px-1 text-metadata tabular-nums"
+                      >
                         {unstaged.length}
                       </Badge>
                     </h3>
@@ -353,7 +376,7 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
           ) : (
             <GitHistoryGraph
               log={logGraph}
-              className="border-t border-border/5"
+              className="border-t border-border rounded-none border-x-0 border-b-0"
               onRevert={handleRevert}
               reverting={revertMutation.isPending}
             />
@@ -373,23 +396,23 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 {branches.map((b) => (
                   <div
                     key={b.name}
-                    className={`flex items-center gap-3 px-3 py-2 rounded-md text-sm ${
+                    className={`flex items-center gap-3 px-3 py-2 rounded-md text-ui ${
                       b.current
-                        ? "bg-primary/10 text-primary font-medium"
-                        : "text-foreground hover:bg-muted/50"
+                        ? "bg-selection text-foreground font-medium"
+                        : "text-foreground hover:bg-accent"
                     }`}
                   >
                     <GitBranch
                       className={`h-4 w-4 shrink-0 ${b.current ? "text-primary" : "text-muted-foreground"}`}
                     />
-                    <span className="font-mono text-xs truncate flex-1">{b.name}</span>
+                    <span className="font-mono text-ui truncate flex-1">{b.name}</span>
                     {b.current && (
-                      <Badge variant="default" className="text-[10px] h-4 px-1.5">
+                      <Badge variant="default" className="text-metadata h-4 px-1.5">
                         current
                       </Badge>
                     )}
                     {b.upstream && (
-                      <span className="text-[10px] text-muted-foreground font-mono truncate max-w-[150px]">
+                      <span className="text-metadata text-muted-foreground font-mono truncate max-w-[150px]">
                         → {b.upstream}
                       </span>
                     )}
@@ -416,15 +439,15 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
                 <Spinner className="h-5 w-5" />
               </div>
             ) : (
-              <ScrollArea className="h-full w-full rounded-md border">
+              <ScrollArea className="h-full w-full rounded-md border border-border bg-card">
                 <pre className="text-xs font-mono p-4 leading-relaxed whitespace-pre">
                   {diffContent.split("\n").map((line, i) => {
                     let color = "text-foreground/80";
 
-                    if (line.startsWith("+") && !line.startsWith("+++")) color = "text-green-500";
+                    if (line.startsWith("+") && !line.startsWith("+++")) color = "text-success";
                     else if (line.startsWith("-") && !line.startsWith("---"))
-                      color = "text-red-500";
-                    else if (line.startsWith("@@")) color = "text-blue-400";
+                      color = "text-destructive";
+                    else if (line.startsWith("@@")) color = "text-primary";
 
                     return (
                       <div key={i} className={color}>
@@ -465,18 +488,18 @@ function FileRow({ file, onViewDiff }: { file: GitFileChange; onViewDiff: () => 
   const dir = parts.length > 0 ? parts.join("/") + "/" : "";
 
   return (
-    <div className="group flex items-center gap-2 px-3 py-1.5 rounded-md hover:bg-muted/50 transition-colors">
+    <div className="group flex items-center gap-2 px-3 py-1.5 rounded-md hover:bg-accent transition-colors">
       {statusIcon(file.status, file.staged)}
       <div className="flex-1 min-w-0 flex items-center gap-1.5">
-        <span className="text-sm font-mono truncate">{fileName}</span>
-        {dir && <span className="text-[10px] text-muted-foreground font-mono truncate">{dir}</span>}
+        <span className="text-ui font-mono truncate">{fileName}</span>
+        {dir && (
+          <span className="text-metadata text-muted-foreground font-mono truncate">{dir}</span>
+        )}
       </div>
       <Badge
         variant="outline"
-        className={`text-[10px] h-4 px-1.5 shrink-0 ${
-          file.staged
-            ? "border-green-500/30 text-green-500"
-            : "border-yellow-500/30 text-yellow-500"
+        className={`text-metadata h-4 px-1.5 shrink-0 ${
+          file.staged ? "border-success/30 text-success" : "border-warning/30 text-warning"
         }`}
       >
         {statusLabel(file.status)}
@@ -486,7 +509,7 @@ function FileRow({ file, onViewDiff }: { file: GitFileChange; onViewDiff: () => 
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-opacity"
+            className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity"
             onClick={onViewDiff}
           >
             <Eye className="h-3.5 w-3.5" />

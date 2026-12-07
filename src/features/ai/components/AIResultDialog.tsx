@@ -64,8 +64,8 @@ export function AIResultDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-sm">
-            <div className="p-1.5 rounded-md bg-primary/10 ring-1 ring-primary/20">
+          <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
+            <div className="p-1.5 rounded-md bg-primary/10 border border-primary/20">
               <Bot className="h-3.5 w-3.5 text-primary" />
             </div>
             {title}
@@ -74,10 +74,10 @@ export function AIResultDialog({
               <Badge
                 variant="outline"
                 className={cn(
-                  "ml-auto text-[10px] font-medium px-1.5 py-0",
+                  "ml-auto text-metadata font-medium px-1.5 py-0",
                   cached
-                    ? "border-emerald-500/30 text-emerald-600 bg-emerald-500/8"
-                    : "border-blue-500/30 text-blue-600 bg-blue-500/8",
+                    ? "border-success/30 text-success bg-success/10"
+                    : "border-primary/30 text-primary bg-primary/10",
                 )}
               >
                 {cached ? "Cached" : "Fresh"}
@@ -88,18 +88,17 @@ export function AIResultDialog({
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
               {description && (
-                <DialogDescription className="text-xs flex-1">{description}</DialogDescription>
+                <DialogDescription className="text-ui flex-1">{description}</DialogDescription>
               )}
               {markdown && !loading && cached && createdAt && (
-                <span className="text-[10px] text-muted-foreground/60 whitespace-nowrap">
+                <span className="text-metadata text-muted-foreground whitespace-nowrap tabular-nums">
                   Generated {timeAgo(createdAt)}
                 </span>
               )}
               {markdown && !loading && cached && onReanalyze && (
                 <Button
-                  variant="ghost"
                   size="sm"
-                  className="h-6 px-2 text-[10px] gap-1 text-muted-foreground hover:text-foreground"
+                  className="h-7 px-2.5 text-metadata gap-1 bg-action text-action-foreground hover:bg-[var(--action-hover)]"
                   onClick={onReanalyze}
                 >
                   <RefreshCw className="h-3 w-3" />
@@ -107,7 +106,7 @@ export function AIResultDialog({
                 </Button>
               )}
             </div>
-            <p className="text-[10px] text-muted-foreground/60">
+            <p className="text-metadata text-muted-foreground">
               Note: AI can make mistakes. Please verify responses and generated queries.
             </p>
           </div>
@@ -116,33 +115,33 @@ export function AIResultDialog({
         <div className="flex-1 min-h-0 overflow-y-auto">
           {loading ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
-              <div className="p-3 rounded-2xl bg-primary/8 ring-1 ring-primary/20">
+              <div className="p-3 rounded-xl bg-primary/10 border border-primary/20">
                 <Loader2 className="h-5 w-5 text-primary animate-spin" />
               </div>
-              <p className="text-xs text-muted-foreground/70">Analyzing with AI…</p>
+              <p className="text-ui text-muted-foreground">Analyzing with AI…</p>
             </div>
           ) : error ? (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
-              <div className="p-3 rounded-2xl bg-destructive/8 ring-1 ring-destructive/20">
-                <AlertCircle className="h-5 w-5 text-destructive/70" />
+              <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/20">
+                <AlertCircle className="h-5 w-5 text-destructive" />
               </div>
-              <p className="text-xs font-semibold text-destructive/80">Analysis failed</p>
-              <p className="text-[11px] text-muted-foreground/60 text-center max-w-sm leading-relaxed">
+              <p className="text-ui font-semibold text-destructive">Analysis failed</p>
+              <p className="text-metadata text-muted-foreground text-center max-w-sm leading-relaxed">
                 {error}
               </p>
-              <p className="text-[11px] text-muted-foreground/50 text-center max-w-sm">
+              <p className="text-metadata text-muted-foreground text-center max-w-sm">
                 Make sure your AI provider is configured in{" "}
-                <span className="font-semibold text-primary/70">Settings → AI Settings</span>.
+                <span className="font-semibold text-primary">Settings → AI Settings</span>.
               </p>
             </div>
           ) : markdown ? (
             <MarkdownRenderer content={markdown} />
           ) : (
             <div className="flex flex-col items-center justify-center py-16 gap-3">
-              <div className="p-3 rounded-2xl bg-muted/50 ring-1 ring-border/30">
-                <Sparkles className="h-5 w-5 text-muted-foreground/40" />
+              <div className="p-3 rounded-xl bg-card border border-border">
+                <Sparkles className="h-5 w-5 text-muted-foreground" />
               </div>
-              <p className="text-xs text-muted-foreground/60">No content yet.</p>
+              <p className="text-ui text-muted-foreground">No content yet.</p>
             </div>
           )}
         </div>
@@ -185,7 +184,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
     const h1 = line.match(/^#\s+(.+)$/);
     if (h1) {
       elements.push(
-        <h3 key={i} className="text-sm font-bold mt-4 mb-1.5 text-foreground/90">
+        <h3 key={i} className="text-sm font-bold mt-4 mb-1.5 text-foreground">
           {renderInline(h1[1])}
         </h3>,
       );
@@ -196,7 +195,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
       elements.push(
         <h4
           key={i}
-          className="text-[13px] font-semibold mt-3 mb-1 text-foreground/85 border-b border-border/20 pb-1"
+          className="text-ui font-semibold mt-3 mb-1 text-foreground border-b border-border pb-1"
         >
           {renderInline(h2[1])}
         </h4>,
@@ -206,7 +205,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
     }
     if (h3) {
       elements.push(
-        <h5 key={i} className="text-xs font-semibold mt-2 mb-1 text-foreground/80">
+        <h5 key={i} className="text-xs font-semibold mt-2 mb-1 text-foreground">
           {renderInline(h3[1])}
         </h5>,
       );
@@ -226,7 +225,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
       elements.push(
         <ul key={i} className="my-2 list-disc pl-5 space-y-1">
           {items.map((item, idx) => (
-            <li key={idx} className="text-xs text-foreground/80 leading-relaxed">
+            <li key={idx} className="text-ui text-foreground/90 leading-relaxed">
               {renderInline(item)}
             </li>
           ))}
@@ -254,14 +253,14 @@ export function MarkdownRenderer({ content }: { content: string }) {
       const bodyLines = tableLines.length > 2 ? tableLines.slice(2) : [];
 
       elements.push(
-        <div key={i} className="overflow-x-auto my-3 border border-border/30 rounded-md">
-          <table className="w-full text-xs text-left border-collapse">
+        <div key={i} className="overflow-x-auto my-3 border border-border rounded-md">
+          <table className="w-full text-ui text-left border-collapse">
             <thead>
-              <tr className="border-b border-border/50 bg-muted/30">
+              <tr className="border-b border-border bg-grid-header">
                 {headerCells.map((cell, idx) => (
                   <th
                     key={idx}
-                    className="px-3 py-2 font-semibold text-foreground/80 whitespace-nowrap"
+                    className="px-3 py-2 font-semibold text-foreground whitespace-nowrap"
                   >
                     {renderInline(cell.trim())}
                   </th>
@@ -270,12 +269,9 @@ export function MarkdownRenderer({ content }: { content: string }) {
             </thead>
             <tbody>
               {bodyLines.map((rowLine, rowIdx) => (
-                <tr
-                  key={rowIdx}
-                  className="border-b border-border/20 last:border-0 hover:bg-muted/10"
-                >
+                <tr key={rowIdx} className="border-b border-border last:border-0 hover:bg-accent">
                   {parseRow(rowLine).map((cell, idx) => (
-                    <td key={idx} className="px-3 py-2 text-foreground/70">
+                    <td key={idx} className="px-3 py-2 text-muted-foreground">
                       {renderInline(cell.trim())}
                     </td>
                   ))}
@@ -296,7 +292,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
 
     // Paragraph
     elements.push(
-      <p key={i} className="text-xs text-foreground/80 leading-relaxed my-1">
+      <p key={i} className="text-ui text-foreground/90 leading-relaxed my-1">
         {renderInline(line)}
       </p>,
     );
@@ -321,7 +317,7 @@ function renderInline(text: string): React.ReactNode {
       return (
         <code
           key={i}
-          className="px-1 py-0.5 rounded bg-muted/60 text-[10px] font-mono text-primary/80"
+          className="px-1 py-0.5 rounded bg-grid-header border border-border text-metadata font-mono text-primary"
         >
           {part.slice(1, -1)}
         </code>
@@ -348,8 +344,8 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
     <div className="relative group my-3">
       <pre
         className={cn(
-          "rounded-md border border-border/30 bg-muted/40 pl-3 pr-10 py-2.5 text-[11px] font-mono leading-relaxed overflow-x-auto",
-          lang === "sql" && "text-primary/90",
+          "rounded-md border border-border bg-grid-header pl-3 pr-10 py-2.5 text-xs font-mono leading-relaxed overflow-x-auto text-foreground",
+          lang === "sql" && "text-primary",
         )}
       >
         <code>{code}</code>
@@ -357,14 +353,13 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
       <button
         onClick={handleCopy}
         className={cn(
-          "absolute top-2 right-2 p-1.5 rounded bg-muted/80 hover:bg-muted text-muted-foreground hover:text-foreground transition-all duration-150 border border-border/30 shadow-xs cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100",
-          copied &&
-            "opacity-100 text-emerald-500 border-emerald-500/20 bg-emerald-500/10 hover:bg-emerald-500/20",
+          "absolute top-2 right-2 p-1.5 rounded bg-card hover:bg-accent text-muted-foreground hover:text-foreground transition-all duration-150 border border-border shadow-xs cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100",
+          copied && "opacity-100 text-success border-success/30 bg-success/10 hover:bg-success/15",
         )}
         title="Copy code"
         type="button"
       >
-        {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+        {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
       </button>
     </div>
   );

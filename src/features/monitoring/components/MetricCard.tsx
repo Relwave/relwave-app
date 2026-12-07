@@ -18,20 +18,22 @@ export function MetricCard({
   children?: React.ReactNode;
 }) {
   return (
-    <Card className="rounded-lg border-border/50 bg-card/65 shadow-sm">
+    <Card className="rounded-lg border-border bg-card">
       <CardHeader className="flex flex-row items-start justify-between gap-3 pb-2">
         <div className="space-y-1">
-          <CardDescription className="text-xs">{label}</CardDescription>
-          <CardTitle className={cn("text-2xl font-semibold tracking-tight", valueClassName)}>
+          <CardDescription className="text-metadata text-muted-foreground">{label}</CardDescription>
+          <CardTitle
+            className={cn("text-2xl font-semibold tracking-tight tabular-nums", valueClassName)}
+          >
             {value}
           </CardTitle>
         </div>
-        <div className="rounded-md border border-border/50 bg-background/60 p-2">
+        <div className="rounded-md border border-border bg-background p-2">
           <Icon className="h-4 w-4 text-muted-foreground" />
         </div>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5 text-metadata text-muted-foreground">
           {label === "Throughput" ? (
             <TimerReset className="h-3.5 w-3.5" />
           ) : (

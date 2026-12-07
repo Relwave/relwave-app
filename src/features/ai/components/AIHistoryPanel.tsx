@@ -63,10 +63,10 @@ const FEATURE_LABELS: Record<string, string> = {
 };
 
 const FEATURE_COLORS: Record<string, string> = {
-  "schema-analysis": "border-violet-500/30 text-violet-600 bg-violet-500/8",
-  "query-explanation": "border-blue-500/30 text-blue-600 bg-blue-500/8",
-  "chart-recommendation": "border-amber-500/30 text-amber-600 bg-amber-500/8",
-  nl_to_sql: "border-emerald-500/30 text-emerald-600 bg-emerald-500/8",
+  "schema-analysis": "border-border text-foreground bg-secondary",
+  "query-explanation": "border-border text-foreground bg-secondary",
+  "chart-recommendation": "border-border text-foreground bg-secondary",
+  nl_to_sql: "border-primary/30 text-primary bg-primary/10",
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -171,16 +171,19 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
 
   return (
     <>
-      <Card className="border-none bg-transparent shadow-none">
+      <Card className="border-border bg-card shadow-none">
         <CardHeader className="pb-4">
           <div className="flex items-center justify-between">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <div className="p-1.5 rounded-md bg-primary/10 ring-1 ring-primary/20">
+              <div className="p-1.5 rounded-md bg-primary/10 border border-primary/20">
                 <History className="h-3.5 w-3.5 text-primary" />
               </div>
               AI History
               {total > 0 && (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0 font-normal">
+                <Badge
+                  variant="secondary"
+                  className="text-metadata px-1.5 py-0 font-normal tabular-nums"
+                >
                   {total}
                 </Badge>
               )}
@@ -192,7 +195,7 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-xs gap-1 text-destructive/60 hover:text-destructive hover:bg-destructive/8"
+                    className="h-7 px-2 text-metadata gap-1 text-destructive hover:text-destructive hover:bg-destructive/10"
                   >
                     <Trash2 className="h-3 w-3" />
                     Clear All
@@ -200,17 +203,19 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle className="text-sm">Clear all AI history?</AlertDialogTitle>
-                    <AlertDialogDescription className="text-xs">
+                    <AlertDialogTitle className="text-sm font-semibold">
+                      Clear all AI history?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription className="text-ui text-muted-foreground">
                       This will permanently delete all {total} AI analysis entries from your local
                       history. Cached results will no longer be available. This action cannot be
                       undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel className="text-xs h-8">Cancel</AlertDialogCancel>
+                    <AlertDialogCancel className="text-ui h-7">Cancel</AlertDialogCancel>
                     <AlertDialogAction
-                      className="text-xs h-8 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      className="text-ui h-7 bg-destructive text-destructive-foreground hover:bg-destructive/90"
                       onClick={handleClearAll}
                     >
                       Clear All History
@@ -224,24 +229,24 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
           {/* Filters */}
           <div className="flex items-center gap-2 mt-3">
             <Select value={featureFilter} onValueChange={setFeatureFilter}>
-              <SelectTrigger className="h-8 text-xs w-[160px]">
+              <SelectTrigger className="h-7 text-ui w-[160px] border-border">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {FEATURE_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  <SelectItem key={opt.value} value={opt.value} className="text-ui">
                     {opt.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Select value={providerFilter} onValueChange={setProviderFilter}>
-              <SelectTrigger className="h-8 text-xs w-[140px]">
+              <SelectTrigger className="h-7 text-ui w-[140px] border-border">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {PROVIDER_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  <SelectItem key={opt.value} value={opt.value} className="text-ui">
                     {opt.label}
                   </SelectItem>
                 ))}
@@ -257,33 +262,33 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
             </div>
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 gap-2">
-              <History className="h-6 w-6 text-muted-foreground/30" />
-              <p className="text-xs text-muted-foreground/50">No AI analysis history yet.</p>
-              <p className="text-[10px] text-muted-foreground/40">
+              <History className="h-6 w-6 text-muted-foreground/50" />
+              <p className="text-ui text-muted-foreground">No AI analysis history yet.</p>
+              <p className="text-metadata text-muted-foreground/70">
                 Results will appear here after you use AI features.
               </p>
             </div>
           ) : (
             <>
-              <ScrollArea className="max-h-[400px]">
+              <ScrollArea className="max-h-[400px] rounded-md border border-border">
                 <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="text-[10px] uppercase tracking-wider h-8">
+                  <TableHeader className="bg-grid-header">
+                    <TableRow className="border-border hover:bg-transparent">
+                      <TableHead className="text-metadata uppercase tracking-wider h-8 text-muted-foreground">
                         Feature
                       </TableHead>
                       {!dbId && (
-                        <TableHead className="text-[10px] uppercase tracking-wider h-8">
+                        <TableHead className="text-metadata uppercase tracking-wider h-8 text-muted-foreground">
                           Database
                         </TableHead>
                       )}
-                      <TableHead className="text-[10px] uppercase tracking-wider h-8">
+                      <TableHead className="text-metadata uppercase tracking-wider h-8 text-muted-foreground">
                         Provider
                       </TableHead>
-                      <TableHead className="text-[10px] uppercase tracking-wider h-8 text-right">
+                      <TableHead className="text-metadata uppercase tracking-wider h-8 text-right text-muted-foreground">
                         Tokens
                       </TableHead>
-                      <TableHead className="text-[10px] uppercase tracking-wider h-8 text-right">
+                      <TableHead className="text-metadata uppercase tracking-wider h-8 text-right text-muted-foreground">
                         Created
                       </TableHead>
                     </TableRow>
@@ -292,45 +297,45 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
                     {items.map((item) => (
                       <TableRow
                         key={item.id}
-                        className="cursor-pointer group"
+                        className="cursor-pointer group bg-card border-border hover:bg-accent transition-colors"
                         onClick={() => handleRowClick(item)}
                       >
                         <TableCell className="py-2">
                           <Badge
                             variant="outline"
                             className={cn(
-                              "text-[10px] font-medium px-1.5 py-0",
-                              FEATURE_COLORS[item.feature] ?? "border-border/40",
+                              "text-metadata font-medium px-1.5 py-0",
+                              FEATURE_COLORS[item.feature] ?? "border-border",
                             )}
                           >
                             {FEATURE_LABELS[item.feature] ?? item.feature}
                           </Badge>
                         </TableCell>
                         {!dbId && (
-                          <TableCell className="py-2 text-xs text-foreground/70 max-w-[140px] truncate">
+                          <TableCell className="py-2 text-ui text-foreground max-w-[140px] truncate">
                             {item.datasource_id ? (
                               <span title={item.datasource_id}>
                                 {databases?.find((d) => d.id === item.datasource_id)?.name ||
                                   `${item.datasource_id.slice(0, 8)}...`}
                               </span>
                             ) : (
-                              <span className="text-muted-foreground/40 italic">Global</span>
+                              <span className="text-muted-foreground italic">Global</span>
                             )}
                           </TableCell>
                         )}
-                        <TableCell className="py-2 text-xs text-foreground/70">
+                        <TableCell className="py-2 text-ui text-muted-foreground">
                           {PROVIDER_LABELS[item.provider] ?? item.provider}
                         </TableCell>
-                        <TableCell className="py-2 text-xs text-muted-foreground text-right font-mono text-[11px] whitespace-nowrap">
+                        <TableCell className="py-2 text-metadata text-muted-foreground text-right font-mono tabular-nums whitespace-nowrap">
                           {item.tokens_used != null ? (
                             <span title="Estimated tokens">
                               ~{item.tokens_used.toLocaleString()}
                             </span>
                           ) : (
-                            <span className="text-muted-foreground/40">—</span>
+                            <span className="text-muted-foreground/50">—</span>
                           )}
                         </TableCell>
-                        <TableCell className="py-2 text-xs text-muted-foreground text-right whitespace-nowrap">
+                        <TableCell className="py-2 text-metadata text-muted-foreground text-right tabular-nums whitespace-nowrap">
                           {timeAgo(item.created_at)}
                         </TableCell>
                       </TableRow>
@@ -341,8 +346,8 @@ export default function AIHistoryPanel({ dbId }: { dbId?: string }) {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between pt-3 border-t border-border/20 mt-3">
-                  <span className="text-[10px] text-muted-foreground/60">
+                <div className="flex items-center justify-between pt-3 border-t border-border mt-3">
+                  <span className="text-metadata text-muted-foreground tabular-nums">
                     Page {page + 1} of {totalPages} · {total} entries
                   </span>
                   <div className="flex items-center gap-1">

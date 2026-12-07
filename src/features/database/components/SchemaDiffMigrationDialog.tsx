@@ -52,17 +52,17 @@ export interface SchemaDiffMigrationDialogProps {
 }
 
 const SEVERITY_BADGE_STYLES: Record<DiffSeverity, string> = {
-  safe: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
-  warning: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+  safe: "bg-success/10 text-success border-success/30",
+  warning: "bg-warning/10 text-warning border-warning/30",
   destructive: "bg-destructive/10 text-destructive border-destructive/30",
 };
 
 function SeverityIcon({ severity }: { severity: DiffSeverity }) {
   if (severity === "safe") {
-    return <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />;
+    return <CheckCircle2 className="h-3.5 w-3.5 text-success shrink-0" />;
   }
   if (severity === "warning") {
-    return <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />;
+    return <AlertTriangle className="h-3.5 w-3.5 text-warning shrink-0" />;
   }
   return <ShieldAlert className="h-3.5 w-3.5 text-destructive shrink-0" />;
 }
@@ -242,12 +242,12 @@ export function SchemaDiffMigrationDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[92vw] max-w-[92vw] sm:max-w-[92vw] lg:max-w-6xl h-[85vh] max-h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
-        <DialogHeader className="px-5 py-4 border-b border-border/50 shrink-0">
+        <DialogHeader className="px-5 py-4 border-b border-border bg-background shrink-0">
           <DialogTitle className="text-base font-semibold flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" />
             Generate Migration from Schema Diff
             {diffResult?.dialect && (
-              <Badge variant="outline" className="font-mono text-[11px] ml-1">
+              <Badge variant="outline" className="font-mono text-metadata ml-1">
                 {diffResult.dialect}
               </Badge>
             )}
@@ -259,7 +259,7 @@ export function SchemaDiffMigrationDialog({
         </DialogHeader>
 
         {/* Top Configuration Bar */}
-        <div className="px-5 py-3 border-b border-border/40 bg-muted/20 flex flex-wrap items-end gap-3 shrink-0">
+        <div className="px-5 py-3 border-b border-border bg-sidebar flex flex-wrap items-end gap-3 shrink-0">
           <div className="flex flex-col gap-1 min-w-[180px]">
             <Label className="text-[11px] text-muted-foreground">Comparison Mode</Label>
             <Select value={mode} onValueChange={(v) => handleModeChange(v as SchemaDiffMode)}>
@@ -312,7 +312,7 @@ export function SchemaDiffMigrationDialog({
             type="button"
             variant="outline"
             size="sm"
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-ui gap-1.5"
             onClick={() => void runDiff()}
             disabled={!projectId || isScanning}
           >
@@ -335,8 +335,8 @@ export function SchemaDiffMigrationDialog({
         {/* Coverage Warnings Banner */}
         {diffResult?.coverageWarnings && diffResult.coverageWarnings.length > 0 && (
           <div className="px-5 pt-3 shrink-0">
-            <Alert className="py-2.5 border-amber-500/40 bg-amber-500/5">
-              <Info className="h-4 w-4 text-amber-500" />
+            <Alert className="py-2.5 border-warning/40 bg-warning/10">
+              <Info className="h-4 w-4 text-warning" />
               <AlertTitle className="text-xs font-semibold">Coverage Notice</AlertTitle>
               <AlertDescription className="text-xs space-y-1">
                 {diffResult.coverageWarnings.map((warning, idx) => (
@@ -348,44 +348,58 @@ export function SchemaDiffMigrationDialog({
         )}
 
         {/* Main Split Inspector & Preview */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,44%)_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border/50 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(360px,44%)_1fr] divide-y lg:divide-y-0 lg:divide-x divide-border overflow-hidden">
           {/* Left Pane: Diff Inspector */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-border/40 flex flex-wrap items-center justify-between gap-2 bg-background shrink-0">
+          <div className="flex flex-col min-h-0 overflow-hidden bg-background">
+            <div className="px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-grid-header shrink-0">
               <div className="flex items-center gap-1.5">
                 <Badge
                   variant="outline"
-                  className={cn("text-[10px] font-mono", SEVERITY_BADGE_STYLES.safe)}
+                  className={cn("text-metadata font-mono tabular-nums", SEVERITY_BADGE_STYLES.safe)}
                 >
                   Safe: {diffResult?.summary.safe ?? 0}
                 </Badge>
                 <Badge
                   variant="outline"
-                  className={cn("text-[10px] font-mono", SEVERITY_BADGE_STYLES.warning)}
+                  className={cn(
+                    "text-metadata font-mono tabular-nums",
+                    SEVERITY_BADGE_STYLES.warning,
+                  )}
                 >
                   Warning: {diffResult?.summary.warning ?? 0}
                 </Badge>
                 <Badge
                   variant="outline"
-                  className={cn("text-[10px] font-mono", SEVERITY_BADGE_STYLES.destructive)}
+                  className={cn(
+                    "text-metadata font-mono tabular-nums",
+                    SEVERITY_BADGE_STYLES.destructive,
+                  )}
                 >
                   Destructive: {diffResult?.summary.destructive ?? 0}
                 </Badge>
               </div>
 
               <div className="flex items-center gap-1">
-                {(["all", "safe", "warning", "destructive"] as DiffSeverityFilter[]).map((f) => (
-                  <Button
-                    key={f}
-                    type="button"
-                    size="sm"
-                    variant={severityFilter === f ? "secondary" : "ghost"}
-                    className="h-6 px-2 text-[11px] capitalize"
-                    onClick={() => setSeverityFilter(f)}
-                  >
-                    {f}
-                  </Button>
-                ))}
+                {(["all", "safe", "warning", "destructive"] as DiffSeverityFilter[]).map((f) => {
+                  const active = severityFilter === f;
+                  return (
+                    <Button
+                      key={f}
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className={cn(
+                        "h-7 px-2 text-metadata capitalize",
+                        active
+                          ? "bg-selection text-foreground hover:bg-selection"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                      onClick={() => setSeverityFilter(f)}
+                    >
+                      {f}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
 
@@ -407,9 +421,9 @@ export function SchemaDiffMigrationDialog({
                 ) : noChangesCopy ? (
                   <div className="flex flex-col items-center justify-center py-12 text-center gap-2">
                     {noChangesCopy.hasCoverageWarnings ? (
-                      <Info className="h-8 w-8 text-amber-500/80" />
+                      <Info className="h-8 w-8 text-warning" />
                     ) : (
-                      <CheckCircle2 className="h-8 w-8 text-emerald-500/70" />
+                      <CheckCircle2 className="h-8 w-8 text-success" />
                     )}
                     <p className="text-sm font-medium">{noChangesCopy.inspectorTitle}</p>
                     <p className="text-xs text-muted-foreground">
@@ -424,17 +438,17 @@ export function SchemaDiffMigrationDialog({
                   groupedItems.map((group) => (
                     <div
                       key={group.target}
-                      className="border border-border/50 rounded-md overflow-hidden"
+                      className="border border-border rounded-md overflow-hidden bg-card"
                     >
-                      <div className="px-3 py-1.5 bg-muted/40 border-b border-border/40 flex items-center justify-between">
+                      <div className="px-3 py-1.5 bg-grid-header border-b border-border flex items-center justify-between">
                         <span className="font-mono text-xs font-semibold truncate">
                           {group.target}
                         </span>
-                        <Badge variant="outline" className="text-[10px] font-mono">
+                        <Badge variant="outline" className="text-metadata font-mono tabular-nums">
                           {group.items.length}
                         </Badge>
                       </div>
-                      <div className="divide-y divide-border/30">
+                      <div className="divide-y divide-border">
                         {group.items.map((item) => {
                           const isRenameAccepted = acceptRenameIds.includes(item.id);
                           return (
@@ -496,7 +510,7 @@ export function SchemaDiffMigrationDialog({
 
           {/* Right Pane: Migration Preview */}
           <div className="flex flex-col min-h-0 overflow-hidden bg-background">
-            <div className="px-4 py-2.5 border-b border-border/40 flex items-center justify-between gap-2 shrink-0">
+            <div className="px-4 py-2.5 border-b border-border bg-grid-header flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <FileCode2 className="h-4 w-4 text-muted-foreground shrink-0" />
                 <span className="text-xs font-mono truncate">
@@ -505,7 +519,7 @@ export function SchemaDiffMigrationDialog({
               </div>
 
               {generated?.format === "sql" && (
-                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer select-none shrink-0">
+                <label className="flex items-center gap-1.5 text-metadata text-muted-foreground cursor-pointer select-none shrink-0">
                   <Checkbox
                     checked={concurrentIndexes}
                     onCheckedChange={(checked) => toggleConcurrentIndexes(checked === true)}
@@ -521,10 +535,10 @@ export function SchemaDiffMigrationDialog({
               !isScanning &&
               diffResult?.hasChanges && (
                 <div className="px-4 pt-3 shrink-0">
-                  <Alert className="py-2 border-amber-500/40 bg-amber-500/5">
-                    <Info className="h-4 w-4 text-amber-500" />
+                  <Alert className="py-2 border-warning/40 bg-warning/10">
+                    <Info className="h-4 w-4 text-warning" />
                     <AlertTitle className="text-xs font-semibold">Preview Out of Date</AlertTitle>
-                    <AlertDescription className="text-[11px] flex items-center justify-between gap-3 w-full">
+                    <AlertDescription className="text-metadata flex items-center justify-between gap-3 w-full">
                       <span>
                         Migration inputs changed since the last preview. Regenerate preview before
                         saving.
@@ -533,7 +547,7 @@ export function SchemaDiffMigrationDialog({
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-6 px-2 text-[11px] shrink-0"
+                        className="h-7 px-2 text-metadata shrink-0"
                         onClick={() => void generatePreview()}
                       >
                         Regenerate Preview
@@ -545,10 +559,10 @@ export function SchemaDiffMigrationDialog({
 
             {generated && generated.warnings.length > 0 && (
               <div className="px-4 pt-3 shrink-0 space-y-2">
-                <Alert className="py-2 border-amber-500/40 bg-amber-500/5">
-                  <Info className="h-4 w-4 text-amber-500" />
+                <Alert className="py-2 border-warning/40 bg-warning/10">
+                  <Info className="h-4 w-4 text-warning" />
                   <AlertTitle className="text-xs font-semibold">Warnings</AlertTitle>
-                  <AlertDescription className="text-[11px] space-y-1">
+                  <AlertDescription className="text-metadata space-y-1">
                     {generated.warnings.map((w, idx) => (
                       <div key={idx}>• {w}</div>
                     ))}
@@ -571,20 +585,29 @@ export function SchemaDiffMigrationDialog({
                 </div>
               ) : generated.format === "sql" ? (
                 <Tabs defaultValue="up" className="flex-1 flex flex-col min-h-0">
-                  <TabsList className="w-fit h-8 mb-2 shrink-0">
-                    <TabsTrigger value="up" className="text-xs h-6">
+                  <TabsList className="w-full justify-start h-8 mb-2 shrink-0 bg-transparent border-b border-border rounded-none gap-3">
+                    <TabsTrigger
+                      value="up"
+                      className="text-ui h-8 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+                    >
                       +up SQL
                     </TabsTrigger>
-                    <TabsTrigger value="down" className="text-xs h-6">
+                    <TabsTrigger
+                      value="down"
+                      className="text-ui h-8 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+                    >
                       +down SQL
                     </TabsTrigger>
-                    <TabsTrigger value="full" className="text-xs h-6">
+                    <TabsTrigger
+                      value="full"
+                      className="text-ui h-8 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
+                    >
                       Full File
                     </TabsTrigger>
                   </TabsList>
 
                   <TabsContent value="up" className="flex-1 min-h-0 mt-0">
-                    <ScrollArea className="h-full border border-border/50 rounded-md bg-muted/30">
+                    <ScrollArea className="h-full border border-border rounded-md bg-card">
                       <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">
                         {generated.upSql ?? generated.content}
                       </pre>
@@ -592,7 +615,7 @@ export function SchemaDiffMigrationDialog({
                   </TabsContent>
 
                   <TabsContent value="down" className="flex-1 min-h-0 mt-0">
-                    <ScrollArea className="h-full border border-border/50 rounded-md bg-muted/30">
+                    <ScrollArea className="h-full border border-border rounded-md bg-card">
                       <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">
                         {generated.downSql ?? "-- No down SQL generated"}
                       </pre>
@@ -600,7 +623,7 @@ export function SchemaDiffMigrationDialog({
                   </TabsContent>
 
                   <TabsContent value="full" className="flex-1 min-h-0 mt-0">
-                    <ScrollArea className="h-full border border-border/50 rounded-md bg-muted/30">
+                    <ScrollArea className="h-full border border-border rounded-md bg-card">
                       <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">
                         {generated.content}
                       </pre>
@@ -608,7 +631,7 @@ export function SchemaDiffMigrationDialog({
                   </TabsContent>
                 </Tabs>
               ) : (
-                <ScrollArea className="flex-1 min-h-0 border border-border/50 rounded-md bg-muted/30">
+                <ScrollArea className="flex-1 min-h-0 border border-border rounded-md bg-card">
                   <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words">
                     {formattedManifest}
                   </pre>
@@ -619,7 +642,7 @@ export function SchemaDiffMigrationDialog({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="px-5 py-3 border-t border-border/50 bg-muted/10 flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
+        <DialogFooter className="px-5 py-3 border-t border-border bg-sidebar flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2">
             {generated?.hasDestructive && (
               <label className="flex items-center gap-2 text-xs text-destructive cursor-pointer select-none">
@@ -639,7 +662,7 @@ export function SchemaDiffMigrationDialog({
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 text-xs"
+              className="h-7 text-ui"
               onClick={() => onOpenChange(false)}
               disabled={isSaving}
             >
@@ -650,7 +673,7 @@ export function SchemaDiffMigrationDialog({
               type="button"
               variant="secondary"
               size="sm"
-              className="h-8 text-xs gap-1.5"
+              className="h-7 text-ui gap-1.5"
               onClick={() => void saveMigration(false)}
               disabled={!canSave}
             >
@@ -666,7 +689,7 @@ export function SchemaDiffMigrationDialog({
               <Button
                 type="button"
                 size="sm"
-                className="h-8 text-xs gap-1.5"
+                className="h-7 text-ui gap-1.5 bg-action text-action-foreground hover:bg-[var(--action-hover)]"
                 onClick={() => void saveMigration(true)}
                 disabled={isSaving || (!canSave && !hasPendingStageRetry)}
               >

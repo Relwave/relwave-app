@@ -35,26 +35,26 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
 
   return (
     <div
-      className={`rounded-xl border border-border/70 bg-card/60 p-4 shadow-xs backdrop-blur-md space-y-3 ${className}`}
+      className={`rounded-lg border border-border bg-card p-4 space-y-3 ${className}`}
       data-testid={`bulk-progress-${operation.operationId}`}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 overflow-hidden">
           {isImport ? (
-            <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+            <div className="rounded-md bg-selection p-1.5 text-primary">
               <Upload className="h-4 w-4" />
             </div>
           ) : (
-            <div className="rounded-md bg-emerald-500/10 p-1.5 text-emerald-500">
+            <div className="rounded-md bg-success/10 p-1.5 text-success">
               <Download className="h-4 w-4" />
             </div>
           )}
           <div className="truncate">
-            <div className="text-sm font-semibold truncate">
+            <div className="text-ui font-semibold truncate text-foreground">
               {isImport ? "Importing" : "Exporting"} '{operation.collection}'
             </div>
-            <div className="text-[11px] font-mono text-muted-foreground truncate">
+            <div className="text-metadata font-mono text-muted-foreground truncate">
               {operation.operationId}
             </div>
           </div>
@@ -62,13 +62,13 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
 
         <div className="flex items-center gap-1.5">
           {operation.format && (
-            <Badge variant="outline" className="text-[10px] uppercase">
+            <Badge variant="outline" className="text-metadata uppercase">
               {operation.format}
             </Badge>
           )}
           <Badge
             variant={operation.status === "in_progress" ? "default" : "secondary"}
-            className="text-[10px] capitalize"
+            className="text-metadata capitalize"
           >
             {operation.status === "in_progress" && (
               <Loader2 className="h-2.5 w-2.5 animate-spin mr-1 inline" />
@@ -80,7 +80,7 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
 
       {/* Unreachable Warning */}
       {operation.isUnreachable && (
-        <div className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-500">
+        <div className="flex items-center gap-1.5 rounded-md border border-warning/30 bg-warning/10 p-2 text-xs text-warning">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span>Connection unreachable. Retrying in background...</span>
         </div>
@@ -88,7 +88,7 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
 
       {/* Progress Bar */}
       <div className="space-y-1">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex items-center justify-between text-metadata text-muted-foreground tabular-nums">
           <span>Processed: {operation.processedDocuments.toLocaleString()}</span>
           <span>{percent}%</span>
         </div>
@@ -97,21 +97,21 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
 
       {/* Live Metrics */}
       <div className="grid grid-cols-3 gap-2 text-center text-xs">
-        <div className="rounded-md border border-border/50 bg-background/50 p-1.5">
-          <div className="text-muted-foreground text-[10px]">Inserted / OK</div>
-          <div className="font-semibold text-emerald-500">
+        <div className="rounded-md border border-border bg-background p-1.5">
+          <div className="text-muted-foreground text-metadata">Inserted / OK</div>
+          <div className="font-semibold text-success tabular-nums">
             {operation.successfulDocuments.toLocaleString()}
           </div>
         </div>
-        <div className="rounded-md border border-border/50 bg-background/50 p-1.5">
-          <div className="text-muted-foreground text-[10px]">Failed</div>
-          <div className="font-semibold text-rose-500">
+        <div className="rounded-md border border-border bg-background p-1.5">
+          <div className="text-muted-foreground text-metadata">Failed</div>
+          <div className="font-semibold text-destructive tabular-nums">
             {operation.failedDocuments.toLocaleString()}
           </div>
         </div>
-        <div className="rounded-md border border-border/50 bg-background/50 p-1.5">
-          <div className="text-muted-foreground text-[10px]">Size</div>
-          <div className="font-semibold text-primary">
+        <div className="rounded-md border border-border bg-background p-1.5">
+          <div className="text-muted-foreground text-metadata">Size</div>
+          <div className="font-semibold text-primary tabular-nums">
             {formatBytes(operation.fileSizeBytes ?? 0)}
           </div>
         </div>
@@ -123,7 +123,7 @@ export function MongoBulkProgress({ operation, onCancel, className = "" }: Mongo
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-xs text-destructive hover:bg-destructive/10"
+            className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
             onClick={() => onCancel(operation.operationId)}
           >
             <XCircle className="h-3.5 w-3.5 mr-1" />

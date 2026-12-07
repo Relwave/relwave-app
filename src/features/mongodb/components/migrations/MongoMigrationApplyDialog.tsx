@@ -58,7 +58,7 @@ export function MongoMigrationApplyDialog({
       <DialogContent className="max-w-lg p-5 gap-4">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <Play className="h-4 w-4 text-emerald-500 fill-emerald-500" />
+            <Play className="h-4 w-4 text-primary fill-primary" />
             {migrationId ? "Apply Migration" : "Apply All Pending Migrations"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
@@ -77,8 +77,8 @@ export function MongoMigrationApplyDialog({
         </DialogHeader>
 
         <div className="space-y-3.5 py-1 text-xs">
-          <Alert className="py-2.5 bg-muted/40 border-border/60">
-            <Info className="h-4 w-4 text-blue-500 shrink-0" />
+          <Alert className="py-2.5 bg-card border-border">
+            <Info className="h-4 w-4 text-primary shrink-0" />
             <AlertDescription className="text-xs text-muted-foreground leading-relaxed">
               Applying acquires a fencing lease on{" "}
               <code className="font-mono text-foreground font-semibold">
@@ -112,7 +112,7 @@ export function MongoMigrationApplyDialog({
             </div>
 
             {dryRun && (
-              <div className="mt-2 pt-2 border-t border-border/40 flex items-center gap-1.5 text-[11px] text-blue-500 font-medium">
+              <div className="mt-2 pt-2 border-t border-border flex items-center gap-1.5 text-metadata text-primary font-medium">
                 <ShieldCheck className="h-3.5 w-3.5" />
                 Locks will NOT be acquired; live cluster collections will NOT be modified.
               </div>
@@ -134,9 +134,7 @@ export function MongoMigrationApplyDialog({
             size="sm"
             onClick={handleApply}
             disabled={isPending}
-            className={`gap-2 text-white ${
-              dryRun ? "bg-blue-600 hover:bg-blue-700" : "bg-emerald-600 hover:bg-emerald-700"
-            }`}
+            className="gap-2 bg-action text-action-foreground"
           >
             {isPending ? (
               <>

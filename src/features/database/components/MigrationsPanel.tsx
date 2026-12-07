@@ -62,21 +62,21 @@ export default function MigrationsPanel({
 
   return (
     <>
-      <Card className="h-full flex flex-col border-border/50">
-        <CardHeader className="border-b border-border/50 pb-4">
+      <Card className="h-full flex flex-col border-border bg-background">
+        <CardHeader className="border-b border-border bg-sidebar pb-4">
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-base font-semibold flex items-center gap-2">
               <Database className="h-4 w-4" />
               Migrations
             </CardTitle>
             <div className="flex items-center gap-2">
-              <Badge variant={baselined ? "default" : "secondary"} className="text-xs">
+              <Badge variant={baselined ? "default" : "secondary"} className="text-metadata">
                 {baselined ? "Baselined" : "Not Baselined"}
               </Badge>
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs gap-1.5"
+                className="h-7 text-ui gap-1.5"
                 onClick={() => setDiffDialogOpen(true)}
                 disabled={!effectiveProjectId}
                 title={
@@ -104,18 +104,20 @@ export default function MigrationsPanel({
           </p>
         </CardHeader>
 
-        <CardContent className="flex-1 p-0 overflow-hidden">
+        <CardContent className="flex-1 p-0 overflow-hidden bg-background">
           <ScrollArea className="h-full">
             <div className="p-4 space-y-3">
               {/* Summary Stats */}
               <div className="grid grid-cols-2 gap-3 mb-4">
-                <div className="bg-muted/30 rounded-lg p-3 border border-border/30">
-                  <div className="text-xs text-muted-foreground mb-1">Applied</div>
-                  <div className="text-2xl font-bold text-foreground">{applied.length}</div>
+                <div className="bg-card rounded-lg p-3 border border-border">
+                  <div className="text-metadata text-muted-foreground mb-1">Applied</div>
+                  <div className="text-2xl font-bold tabular-nums text-foreground">
+                    {applied.length}
+                  </div>
                 </div>
-                <div className="bg-muted/30 rounded-lg p-3 border border-border/30">
-                  <div className="text-xs text-muted-foreground mb-1">Pending</div>
-                  <div className="text-2xl font-bold text-foreground">
+                <div className="bg-card rounded-lg p-3 border border-border">
+                  <div className="text-metadata text-muted-foreground mb-1">Pending</div>
+                  <div className="text-2xl font-bold tabular-nums text-foreground">
                     {allMigrations.filter((m) => m.status === "pending").length}
                   </div>
                 </div>
@@ -162,15 +164,19 @@ export default function MigrationsPanel({
             <h3 className="text-lg font-semibold mb-4">Migration SQL: {selectedMigration.name}</h3>
             <div className="space-y-4">
               <div>
-                <h4 className="text-sm font-medium mb-2 text-green-600">↑ UP (Apply)</h4>
-                <pre className="bg-muted p-3 rounded text-xs overflow-auto">{sqlContent.up}</pre>
+                <h4 className="text-ui font-medium mb-2 text-success">↑ UP (Apply)</h4>
+                <pre className="bg-card border border-border p-3 rounded text-xs font-mono overflow-auto">
+                  {sqlContent.up}
+                </pre>
               </div>
               <div>
-                <h4 className="text-sm font-medium mb-2 text-orange-600">↓ DOWN (Rollback)</h4>
-                <pre className="bg-muted p-3 rounded text-xs overflow-auto">{sqlContent.down}</pre>
+                <h4 className="text-ui font-medium mb-2 text-warning">↓ DOWN (Rollback)</h4>
+                <pre className="bg-card border border-border p-3 rounded text-xs font-mono overflow-auto">
+                  {sqlContent.down}
+                </pre>
               </div>
             </div>
-            <Button className="mt-4" onClick={() => setShowSQLDialog(false)}>
+            <Button size="sm" className="mt-4 h-7" onClick={() => setShowSQLDialog(false)}>
               Close
             </Button>
           </div>
@@ -214,10 +220,8 @@ function MigrationItem({
   return (
     <div
       className={cn(
-        "border rounded-lg p-3 transition-colors",
-        migration.status === "applied"
-          ? "border-green-500/30 bg-green-500/5"
-          : "border-orange-500/30 bg-orange-500/5",
+        "border rounded-lg p-3 transition-colors bg-card",
+        migration.status === "applied" ? "border-success/30" : "border-warning/30",
       )}
     >
       <div className="flex items-start justify-between gap-3 mb-2">
@@ -225,20 +229,20 @@ function MigrationItem({
           {/* Status Icon */}
           <div className="mt-0.5 shrink-0">
             {migration.status === "applied" ? (
-              <CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
+              <CheckCircle2 className="h-4 w-4 text-success" />
             ) : (
-              <Clock className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <Clock className="h-4 w-4 text-warning" />
             )}
           </div>
 
           {/* Migration Info */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1">
-              <span className="font-mono text-xs font-semibold text-foreground">
+              <span className="font-mono text-ui font-semibold text-foreground">
                 {migration.version}
               </span>
               {isBaseline && (
-                <Badge variant="outline" className="text-xs px-1.5 py-0">
+                <Badge variant="outline" className="text-metadata px-1.5 py-0">
                   <AlertCircle className="h-3 w-3 mr-1" />
                   Baseline
                 </Badge>
@@ -246,7 +250,7 @@ function MigrationItem({
             </div>
             <p className="text-xs text-muted-foreground truncate">{migration.name}</p>
             {migration.appliedAt && (
-              <p className="text-xs text-muted-foreground/70 mt-1">
+              <p className="text-metadata tabular-nums text-muted-foreground mt-1">
                 Applied: {formatTimestamp(migration.appliedAt)}
               </p>
             )}
@@ -255,12 +259,12 @@ function MigrationItem({
 
         {/* Status Badge */}
         <Badge
-          variant={migration.status === "applied" ? "default" : "secondary"}
+          variant="outline"
           className={cn(
-            "text-xs shrink-0",
+            "text-metadata shrink-0",
             migration.status === "applied"
-              ? "bg-green-600 dark:bg-green-700"
-              : "bg-orange-600 dark:bg-orange-700 text-white",
+              ? "border-success/30 bg-success/10 text-success"
+              : "border-warning/30 bg-warning/10 text-warning",
           )}
         >
           {migration.status === "applied" ? "Applied" : "Pending"}
@@ -274,7 +278,7 @@ function MigrationItem({
             <Button
               size="sm"
               variant="default"
-              className="h-7 text-xs gap-1 bg-green-600 hover:bg-green-700"
+              className="h-7 text-ui gap-1 bg-action text-action-foreground hover:bg-[var(--action-hover)]"
               onClick={() => onApply(migration.version, migration.name)}
             >
               <Play className="h-3 w-3" />
@@ -283,7 +287,7 @@ function MigrationItem({
             <Button
               size="sm"
               variant="outline"
-              className="h-7 text-xs gap-1"
+              className="h-7 text-ui gap-1"
               onClick={() => onViewSQL(migration.version, migration.name)}
             >
               <Eye className="h-3 w-3" />
@@ -292,7 +296,7 @@ function MigrationItem({
             <Button
               size="sm"
               variant="destructive"
-              className="h-7 text-xs gap-1"
+              className="h-7 text-ui gap-1"
               onClick={() => onDelete(migration.version, migration.name)}
             >
               <Trash2 className="h-3 w-3" />
@@ -304,7 +308,7 @@ function MigrationItem({
             <Button
               size="sm"
               variant="outline"
-              className="h-7 text-xs gap-1"
+              className="h-7 text-ui gap-1"
               onClick={() => onViewSQL(migration.version, migration.name)}
             >
               <Eye className="h-3 w-3" />
@@ -314,7 +318,7 @@ function MigrationItem({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs gap-1 text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950"
+                className="h-7 text-ui gap-1 text-warning border-warning/40 hover:bg-warning/10 hover:text-warning"
                 onClick={() => onRollback(migration.version, migration.name)}
               >
                 <Undo2 className="h-3 w-3" />

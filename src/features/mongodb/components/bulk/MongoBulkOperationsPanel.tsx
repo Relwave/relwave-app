@@ -85,18 +85,26 @@ export function MongoBulkOperationsPanel({
   }, [dbOperations]);
 
   return (
-    <div className="space-y-6 p-6" data-testid="mongo-bulk-operations-panel">
+    <div
+      className="space-y-6 p-6 bg-background text-foreground"
+      data-testid="mongo-bulk-operations-panel"
+    >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-border bg-background">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">Bulk Operations</h1>
-            <Badge variant="outline" className="flex items-center gap-1 font-mono text-xs">
+            <h1 className="text-[21px] leading-[28px] font-[540] tracking-[-0.35px] text-foreground">
+              Bulk Operations
+            </h1>
+            <Badge
+              variant="outline"
+              className="flex items-center gap-1 font-mono text-metadata border-border bg-muted text-foreground"
+            >
               <Database className="h-3 w-3 text-primary" />
               {databaseName}
             </Badge>
           </div>
-          <p className="text-sm text-muted-foreground mt-1">
+          <p className="text-ui text-muted-foreground mt-1 tabular-nums">
             Showing {totalCount} bulk operations for database {databaseName}.
           </p>
         </div>
@@ -105,29 +113,32 @@ export function MongoBulkOperationsPanel({
           <Button
             onClick={() => setIsMutationOpen(true)}
             variant="outline"
-            className="text-xs h-9"
+            size="sm"
+            className="h-7 text-xs gap-1.5"
             data-testid="panel-mutation-button"
           >
-            <FileEdit className="h-4 w-4 mr-1.5 text-amber-500" />
+            <FileEdit className="h-3.5 w-3.5 text-warning" />
             Bulk Mutation
           </Button>
 
           <Button
             onClick={() => setIsImportOpen(true)}
-            className="text-xs h-9"
+            size="sm"
+            className="h-7 text-xs gap-1.5 bg-action text-action-foreground"
             data-testid="panel-import-button"
           >
-            <Upload className="h-4 w-4 mr-1.5" />
+            <Upload className="h-3.5 w-3.5" />
             Import Documents
           </Button>
 
           <Button
             onClick={() => setIsExportOpen(true)}
             variant="outline"
-            className="text-xs h-9"
+            size="sm"
+            className="h-7 text-xs gap-1.5"
             data-testid="panel-export-button"
           >
-            <Download className="h-4 w-4 mr-1.5" />
+            <Download className="h-3.5 w-3.5" />
             Export Documents
           </Button>
         </div>
@@ -142,45 +153,57 @@ export function MongoBulkOperationsPanel({
       {/* Summary Cards (Approach A: 4 Mutually Exclusive Cards) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {/* 1. Active */}
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 shadow-xs backdrop-blur-md">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="rounded-lg border border-border bg-card p-4">
+          <div className="flex items-center justify-between text-metadata text-muted-foreground">
             <span>Active</span>
-            <Activity className="h-4 w-4 text-blue-500 animate-pulse" />
+            <Activity className="h-4 w-4 text-primary animate-pulse" />
           </div>
-          <div className="text-2xl font-bold text-blue-500 mt-2" data-testid="metric-active">
+          <div
+            className="text-2xl font-semibold text-primary tabular-nums mt-2"
+            data-testid="metric-active"
+          >
             {activeCount}
           </div>
         </div>
 
         {/* 2. Completed */}
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 shadow-xs backdrop-blur-md">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="rounded-lg border border-border bg-card p-4">
+          <div className="flex items-center justify-between text-metadata text-muted-foreground">
             <span>Completed</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            <CheckCircle2 className="h-4 w-4 text-success" />
           </div>
-          <div className="text-2xl font-bold text-emerald-500 mt-2" data-testid="metric-completed">
+          <div
+            className="text-2xl font-semibold text-success tabular-nums mt-2"
+            data-testid="metric-completed"
+          >
             {completedCount}
           </div>
         </div>
 
         {/* 3. Partial Success */}
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 shadow-xs backdrop-blur-md">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="rounded-lg border border-border bg-card p-4">
+          <div className="flex items-center justify-between text-metadata text-muted-foreground">
             <span>Partial Success</span>
-            <AlertCircle className="h-4 w-4 text-amber-500" />
+            <AlertCircle className="h-4 w-4 text-warning" />
           </div>
-          <div className="text-2xl font-bold text-amber-500 mt-2" data-testid="metric-partial">
+          <div
+            className="text-2xl font-semibold text-warning tabular-nums mt-2"
+            data-testid="metric-partial"
+          >
             {partialSuccessCount}
           </div>
         </div>
 
         {/* 4. Failed / Cancelled */}
-        <div className="rounded-xl border border-border/70 bg-card/60 p-4 shadow-xs backdrop-blur-md">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="rounded-lg border border-border bg-card p-4">
+          <div className="flex items-center justify-between text-metadata text-muted-foreground">
             <span>Failed / Cancelled</span>
-            <XCircle className="h-4 w-4 text-rose-500" />
+            <XCircle className="h-4 w-4 text-destructive" />
           </div>
-          <div className="text-2xl font-bold text-rose-500 mt-2" data-testid="metric-failed">
+          <div
+            className="text-2xl font-semibold text-destructive tabular-nums mt-2"
+            data-testid="metric-failed"
+          >
             {failedOrCancelledCount}
           </div>
         </div>
@@ -189,10 +212,10 @@ export function MongoBulkOperationsPanel({
       {/* Active Operations Highlight Section */}
       {activeCount > 0 && (
         <div className="space-y-3" data-testid="active-operations-highlight">
-          <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+          <h2 className="text-sm font-[530] text-foreground flex items-center gap-2 tabular-nums">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
             </span>
             Active Operations ({activeCount})
           </h2>
@@ -215,7 +238,7 @@ export function MongoBulkOperationsPanel({
 
       {/* History Section */}
       <div className="space-y-3">
-        <h2 className="text-sm font-semibold text-foreground">Operation History</h2>
+        <h2 className="text-sm font-[530] text-foreground">Operation History</h2>
         <MongoBulkOperationsHistory
           operations={dbOperations}
           onCancel={(id) => store.cancelOperation(id)}

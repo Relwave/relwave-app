@@ -118,7 +118,7 @@ export function MongoMigrationValidateDialog({
       <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-5 gap-4">
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <FileCheck className="h-5 w-5 text-emerald-500" />
+            <FileCheck className="h-5 w-5 text-primary" />
             Validate Migration Manifest
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
@@ -167,7 +167,7 @@ export function MongoMigrationValidateDialog({
                     {result.valid ? (
                       <Badge
                         variant="outline"
-                        className="bg-emerald-500/10 text-emerald-500 border-emerald-500/30 gap-1 text-xs"
+                        className="bg-success/10 text-success border-success/30 gap-1 text-xs"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Valid Manifest Structure
@@ -182,22 +182,22 @@ export function MongoMigrationValidateDialog({
 
                   {/* Step Breakdown */}
                   {result.stepsBreakdown && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <Badge variant="outline" className="text-[10px] bg-muted/40 font-mono">
+                    <div className="flex flex-wrap items-center gap-1.5 text-metadata tabular-nums">
+                      <Badge variant="outline" className="text-metadata bg-muted font-mono">
                         DDL: {result.stepsBreakdown.ddlCount}
                       </Badge>
-                      <Badge variant="outline" className="text-[10px] bg-muted/40 font-mono">
+                      <Badge variant="outline" className="text-metadata bg-muted font-mono">
                         Transforms: {result.stepsBreakdown.dataTransformCount}
                       </Badge>
                       <Badge
                         variant="outline"
-                        className="text-[10px] bg-emerald-500/10 text-emerald-500 border-emerald-500/30 font-mono"
+                        className="text-metadata bg-success/10 text-success border-success/30 font-mono"
                       >
                         Reversible: {result.stepsBreakdown.reversibleCount}
                       </Badge>
                       <Badge
                         variant="outline"
-                        className="text-[10px] bg-amber-500/10 text-amber-500 border-amber-500/30 font-mono"
+                        className="text-metadata bg-warning/10 text-warning border-warning/30 font-mono"
                       >
                         Irreversible: {result.stepsBreakdown.irreversibleCount}
                       </Badge>
@@ -224,8 +224,8 @@ export function MongoMigrationValidateDialog({
 
                 {/* Warnings List */}
                 {result.warnings && result.warnings.length > 0 && (
-                  <Alert className="py-2 text-xs border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                  <Alert className="py-2 text-xs border-warning/40 bg-warning/10 text-warning">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
                     <AlertTitle className="text-xs font-semibold">
                       Warnings ({result.warnings.length})
                     </AlertTitle>
@@ -243,7 +243,7 @@ export function MongoMigrationValidateDialog({
           )}
         </div>
 
-        <DialogFooter className="shrink-0 flex items-center justify-between sm:justify-between gap-2 pt-2 border-t border-border/40">
+        <DialogFooter className="shrink-0 flex items-center justify-between sm:justify-between gap-2 pt-2 border-t border-border">
           <Button
             variant="outline"
             size="sm"
@@ -256,7 +256,7 @@ export function MongoMigrationValidateDialog({
             size="sm"
             onClick={handleValidate}
             disabled={validateMutation.isPending || !manifestText.trim()}
-            className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+            className="gap-2 bg-action text-action-foreground"
           >
             {validateMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             Validate Manifest

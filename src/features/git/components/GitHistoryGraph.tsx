@@ -33,6 +33,16 @@ const LANE_W = 18;
 const DOT_R = 5;
 const GUTTER = 14;
 
+function getAuthorInitials(author: string): string {
+  const parts = author
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 const LANE_COLORS = [
   "#6366f1",
   "#10b981",
@@ -175,10 +185,10 @@ function RefBadge({ label, isHead }: { label: string; isHead: boolean }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold tracking-[0.04em] border shrink-0 shadow-sm",
+        "inline-flex items-center rounded-sm px-1.5 py-0.5 text-[10px] font-semibold tracking-[0.04em] border shrink-0",
         isHead
-          ? "bg-primary/12 text-primary border-primary/20"
-          : "bg-background/90 text-muted-foreground/75 border-border/70",
+          ? "bg-selection text-foreground border-primary/40"
+          : "bg-card text-muted-foreground border-border",
       )}
       title={label}
     >
@@ -203,12 +213,12 @@ function CopyHash({ hash }: { hash: string }) {
   return (
     <button
       onClick={copy}
-      className="group/hash inline-flex items-center gap-1 rounded-full border border-border/0 bg-transparent px-1 py-0.5 font-mono text-[11px] text-primary/60 transition-colors hover:border-border/50 hover:bg-background/70 hover:text-primary"
+      className="group/hash inline-flex items-center gap-1 rounded-sm border border-transparent bg-transparent px-1 py-0.5 font-mono text-metadata text-primary/80 transition-colors hover:border-border hover:bg-card hover:text-primary"
       title="Copy full hash"
     >
       {hash.slice(0, 7)}
       {copied ? (
-        <Check className="h-2.5 w-2.5 text-emerald-500" />
+        <Check className="h-2.5 w-2.5 text-success" />
       ) : (
         <Copy className="h-2.5 w-2.5 opacity-0 transition-opacity group-hover/hash:opacity-100" />
       )}
@@ -259,19 +269,19 @@ export function GitHistoryGraph({
     <TooltipProvider delayDuration={300}>
       <div
         className={cn(
-          "flex h-full flex-col overflow-hidden rounded-2xl border border-border/60 bg-card/80 shadow-sm backdrop-blur-sm",
+          "flex h-full flex-col overflow-hidden rounded-lg border border-border bg-background",
           className,
         )}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border/50 bg-background/45 px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-sidebar px-4 py-3">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-foreground">Commit history</div>
-            <div className="text-xs text-muted-foreground">
+            <div className="text-ui font-semibold text-foreground">Commit history</div>
+            <div className="text-metadata tabular-nums text-muted-foreground">
               {log.length} commits, {maxLane + 1} lane{maxLane === 0 ? "" : "s"}
             </div>
           </div>
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-            <span className="rounded-full border border-border/60 bg-background/70 px-2.5 py-1">
+          <div className="flex items-center gap-2 text-metadata text-muted-foreground">
+            <span className="rounded-md border border-border bg-card px-2.5 py-1">
               {compact ? "Compact view" : "Latest first"}
             </span>
           </div>
@@ -357,7 +367,7 @@ export function GitHistoryGraph({
                       cx={cx}
                       cy={cy}
                       r={dotRadius}
-                      fill={isLatest ? node.color : "var(--background, #09090b)"}
+                      fill={isLatest ? node.color : "var(--background)"}
                       stroke="rgba(255,255,255,0.92)"
                       strokeWidth={isLatest ? 0 : compact ? 1.25 : 1.5}
                     />
@@ -389,18 +399,17 @@ export function GitHistoryGraph({
                     key={node.commit.hash}
                     style={{ minHeight: rowHeight }}
                     className={cn(
-                      "group flex items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 transition-all",
-                      compact && "px-2.5 py-2",
-                      "hover:border-border/60 hover:bg-accent/20 hover:shadow-[0_1px_0_rgba(255,255,255,0.04)_inset]",
+                      "group flex items-center gap-3 rounded-md border border-transparent px-3 py-2 transition-colors",
+                      compact && "px-2.5 py-1.5",
+                      "hover:border-border hover:bg-accent",
                     )}
                   >
                     <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
                       <div className="flex min-w-0 items-center gap-2">
                         <span
                           className={cn(
-                            "truncate text-[13px] font-medium leading-snug tracking-[-0.01em]",
-                            compact && "text-[12.5px]",
-                            isLatest ? "text-foreground" : "text-foreground/80",
+                            "truncate text-ui font-medium leading-snug tracking-[-0.01em]",
+                            isLatest ? "text-foreground" : "text-foreground/85",
                           )}
                         >
                           {node.commit.subject}
@@ -409,7 +418,7 @@ export function GitHistoryGraph({
                           <RefBadge key={label} label={label} isHead={isHead} />
                         ))}
                         {refs.length > (compact ? 2 : 4) && (
-                          <span className="inline-flex shrink-0 items-center rounded-full border border-border/60 bg-muted/60 px-1.5 py-0.5 text-[9px] font-semibold text-muted-foreground">
+                          <span className="inline-flex shrink-0 items-center rounded-sm border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
                             +{refs.length - (compact ? 2 : 4)}
                           </span>
                         )}
@@ -417,12 +426,20 @@ export function GitHistoryGraph({
 
                       <div className="flex items-center gap-2">
                         <CopyHash hash={node.commit.fullHash ?? node.commit.hash} />
-                        <span className="select-none text-[10px] text-muted-foreground/35">·</span>
-                        <span className="truncate text-[11px] text-muted-foreground/60">
-                          {node.commit.author}
+                        <span className="select-none text-[10px] text-muted-foreground/45">·</span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-[9px] font-semibold leading-none text-foreground select-none"
+                          >
+                            {getAuthorInitials(node.commit.author)}
+                          </span>
+                          <span className="truncate text-metadata text-muted-foreground">
+                            {node.commit.author}
+                          </span>
                         </span>
-                        <span className="select-none text-[10px] text-muted-foreground/35">·</span>
-                        <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/50">
+                        <span className="select-none text-[10px] text-muted-foreground/45">·</span>
+                        <span className="shrink-0 tabular-nums text-metadata text-muted-foreground">
                           {format(new Date(node.commit.date), "MMM d, HH:mm")}
                         </span>
                       </div>
@@ -441,8 +458,8 @@ export function GitHistoryGraph({
                               }
                               disabled={reverting}
                               className={cn(
-                                "flex h-7 items-center gap-1.5 rounded-full border border-border/60 px-2.5 text-[11.5px] font-medium text-muted-foreground",
-                                "transition-colors hover:border-destructive/40 hover:bg-destructive/5 hover:text-destructive",
+                                "flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-metadata font-medium text-muted-foreground",
+                                "transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
                                 "disabled:cursor-not-allowed disabled:opacity-40",
                               )}
                             >

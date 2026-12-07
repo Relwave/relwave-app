@@ -90,16 +90,16 @@ export function MonitoringDashboard({
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(360px,0.8fr)]">
-        <Card className="overflow-hidden rounded-lg border-border/50 bg-card/65 shadow-sm">
-          <CardHeader className="border-b border-border/30 pb-3">
+        <Card className="overflow-hidden rounded-lg border-border bg-card">
+          <CardHeader className="border-b border-border pb-3">
             <div className="flex items-center justify-between">
               <div>
                 <CardTitle className="text-sm font-semibold">Throughput Timeline</CardTitle>
-                <CardDescription className="text-xs">
+                <CardDescription className="text-metadata text-muted-foreground">
                   Queries per second and active connections
                 </CardDescription>
               </div>
-              <Badge variant="secondary" className="font-mono text-[11px]">
+              <Badge variant="secondary" className="font-mono text-metadata tabular-nums">
                 {history.length} samples
               </Badge>
             </div>
@@ -107,7 +107,7 @@ export function MonitoringDashboard({
           <CardContent className="h-72 p-4">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={history} margin={{ left: 0, right: 10, top: 10, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.35} />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.5} />
                 <XAxis dataKey="time" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
                 <YAxis tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={36} />
                 <Tooltip
@@ -127,7 +127,7 @@ export function MonitoringDashboard({
                 <Line
                   type="monotone"
                   dataKey="connections"
-                  stroke="#22c55e"
+                  stroke="var(--success)"
                   strokeWidth={2}
                   dot={false}
                 />
@@ -136,10 +136,10 @@ export function MonitoringDashboard({
           </CardContent>
         </Card>
 
-        <Card className="overflow-hidden rounded-lg border-border/50 bg-card/65 shadow-sm">
-          <CardHeader className="border-b border-border/30 pb-3">
+        <Card className="overflow-hidden rounded-lg border-border bg-card">
+          <CardHeader className="border-b border-border pb-3">
             <CardTitle className="text-sm font-semibold">Active Queries</CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription className="text-metadata text-muted-foreground">
               Non-idle requests currently reported by the database
             </CardDescription>
           </CardHeader>
@@ -147,11 +147,19 @@ export function MonitoringDashboard({
             <ScrollArea className="h-72">
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-muted/35 hover:bg-muted/35">
-                    <TableHead className="w-18">Time</TableHead>
-                    <TableHead>User</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead>Query</TableHead>
+                  <TableRow className="border-b border-border bg-grid-header hover:bg-grid-header">
+                    <TableHead className="w-18 text-metadata font-medium text-muted-foreground">
+                      Time
+                    </TableHead>
+                    <TableHead className="text-metadata font-medium text-muted-foreground">
+                      User
+                    </TableHead>
+                    <TableHead className="text-metadata font-medium text-muted-foreground">
+                      State
+                    </TableHead>
+                    <TableHead className="text-metadata font-medium text-muted-foreground">
+                      Query
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -159,7 +167,7 @@ export function MonitoringDashboard({
                     <TableRow>
                       <TableCell
                         colSpan={4}
-                        className="h-36 text-center text-xs text-muted-foreground"
+                        className="h-36 text-center text-ui text-muted-foreground"
                       >
                         No active database requests
                       </TableCell>
@@ -167,19 +175,19 @@ export function MonitoringDashboard({
                   ) : (
                     data.activeQueries.map((query) => (
                       <TableRow key={`${query.id}-${query.durationSeconds}`}>
-                        <TableCell className="text-xs font-mono">
+                        <TableCell className="font-mono text-ui tabular-nums">
                           {formatDuration(query.durationSeconds)}
                         </TableCell>
-                        <TableCell className="max-w-24 truncate text-xs">
+                        <TableCell className="max-w-24 truncate text-ui">
                           {query.user || "-"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-metadata">
                             {query.state || "active"}
                           </Badge>
                         </TableCell>
                         <TableCell
-                          className="max-w-80 truncate font-mono text-xs"
+                          className="max-w-80 truncate font-mono text-ui"
                           title={query.query}
                         >
                           {query.query || "-"}
