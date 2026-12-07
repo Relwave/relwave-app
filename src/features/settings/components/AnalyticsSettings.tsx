@@ -25,19 +25,21 @@ export default function AnalyticsSettings() {
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
       <div>
-        <h3 className="text-lg font-medium text-foreground tracking-tight">Privacy & Analytics</h3>
-        <p className="text-sm text-muted-foreground mt-1.5">
+        <h3 className="text-sm font-semibold text-foreground tracking-tight">
+          Privacy & Analytics
+        </h3>
+        <p className="text-metadata text-muted-foreground mt-1">
           Manage how anonymous usage data is collected.
         </p>
       </div>
 
-      <div className="space-y-6 bg-card border border-border/50 rounded-xl p-5 shadow-sm">
+      <div className="space-y-6 bg-card border border-border rounded-lg p-5">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <Label htmlFor="analytics-toggle" className="text-base font-medium">
+            <Label htmlFor="analytics-toggle" className="text-ui font-medium">
               Enable Anonymous Analytics
             </Label>
-            <p className="text-[13px] text-muted-foreground leading-relaxed max-w-[90%]">
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
               Help us improve RelWave by sharing completely anonymous usage statistics. Analytics
               are <strong className="font-semibold text-foreground">disabled by default</strong> and
               strictly respect your privacy.
@@ -51,12 +53,12 @@ export default function AnalyticsSettings() {
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-border/50">
-          <div className="flex gap-3 text-sm">
-            <Info className="h-4 w-4 mt-0.5 text-blue-500 shrink-0" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-border">
+          <div className="flex gap-3 text-ui">
+            <Info className="h-4 w-4 mt-0.5 text-primary shrink-0" />
             <div className="space-y-1">
               <span className="font-medium block text-foreground">What we collect</span>
-              <ul className="text-muted-foreground text-[13px] list-disc list-inside space-y-1">
+              <ul className="text-muted-foreground text-ui list-disc list-inside space-y-1">
                 <li>App launches & updates</li>
                 <li>Database driver types (e.g. Postgres)</li>
                 <li>Feature usage (e.g. "Query Executed")</li>
@@ -64,11 +66,11 @@ export default function AnalyticsSettings() {
               </ul>
             </div>
           </div>
-          <div className="flex gap-3 text-sm">
-            <ShieldAlert className="h-4 w-4 mt-0.5 text-emerald-500 shrink-0" />
+          <div className="flex gap-3 text-ui">
+            <ShieldAlert className="h-4 w-4 mt-0.5 text-success shrink-0" />
             <div className="space-y-1">
               <span className="font-medium block text-foreground">What we NEVER collect</span>
-              <ul className="text-muted-foreground text-[13px] list-disc list-inside space-y-1">
+              <ul className="text-muted-foreground text-ui list-disc list-inside space-y-1">
                 <li>SQL queries or schema data</li>
                 <li>Database credentials or hosts</li>
                 <li>Table/Column names</li>

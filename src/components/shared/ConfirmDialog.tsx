@@ -38,13 +38,13 @@ export default function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="text-xs">{cancelLabel}</AlertDialogCancel>
+          <AlertDialogCancel className="h-7 text-ui">{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
             className={
               variant === "destructive"
-                ? "bg-destructive text-destructive-foreground hover:bg-destructive/90 text-xs"
-                : "text-xs"
+                ? "h-7 bg-destructive text-destructive-foreground hover:bg-destructive/90 active:bg-destructive/85 text-ui"
+                : "h-7 bg-action text-action-foreground hover:bg-[var(--action-hover)] active:bg-[var(--action-pressed)] text-ui"
             }
           >
             {confirmLabel}
