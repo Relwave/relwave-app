@@ -7,6 +7,8 @@ import {
   getExplainDisabledReason,
   EXPLAIN_SUPPORTED_OPERATIONS,
   MongoWorkspaceOpType,
+  formatMongoshCollectionRef,
+  replaceMongoshCollection,
 } from "../components/workspace/MongoWorkspacePanel";
 import { parseMongoshQuery } from "../parser";
 import { isExplainResult, analyzeExplainPlan } from "../components/results";
@@ -94,6 +96,32 @@ describe("MongoWorkspacePanel — Step 4 Integration Tests", () => {
       );
 
       assert.strictEqual(EXPLAIN_SUPPORTED_OPERATIONS.size, 2);
+    });
+
+    it("updates mongosh collection target when switching collections", () => {
+      assert.strictEqual(formatMongoshCollectionRef("king"), "db.king");
+      assert.strictEqual(
+        formatMongoshCollectionRef("audit.events"),
+        'db.getCollection("audit.events")',
+      );
+
+      assert.strictEqual(
+        replaceMongoshCollection("db.queens.find({})", "king"),
+        "db.king.find({})",
+      );
+      assert.strictEqual(
+        replaceMongoshCollection("db.queens.find({ active: true }).limit(10)", "king"),
+        "db.king.find({ active: true }).limit(10)",
+      );
+      assert.strictEqual(
+        replaceMongoshCollection('db.getCollection("audit.events").find({})', "king"),
+        "db.king.find({})",
+      );
+      assert.strictEqual(
+        replaceMongoshCollection('db["audit.events"].aggregate([{ $match: {} }])', "orders-2026"),
+        'db.getCollection("orders-2026").aggregate([{ $match: {} }])',
+      );
+      assert.strictEqual(replaceMongoshCollection("", "king"), "db.king.find({})");
     });
   });
 

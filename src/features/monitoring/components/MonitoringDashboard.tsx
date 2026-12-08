@@ -90,7 +90,7 @@ export function MonitoringDashboard({
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(360px,0.8fr)]">
-        <Card className="overflow-hidden rounded-lg border-border bg-card">
+        <Card className="min-w-0 overflow-hidden rounded-lg border-border bg-card">
           <CardHeader className="border-b border-border pb-3">
             <div className="flex items-center justify-between">
               <div>
@@ -136,15 +136,15 @@ export function MonitoringDashboard({
           </CardContent>
         </Card>
 
-        <Card className="overflow-hidden rounded-lg border-border bg-card">
+        <Card className="min-w-0 overflow-hidden rounded-lg border-border bg-card">
           <CardHeader className="border-b border-border pb-3">
             <CardTitle className="text-sm font-semibold">Active Queries</CardTitle>
             <CardDescription className="text-metadata text-muted-foreground">
               Non-idle requests currently reported by the database
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-0">
-            <ScrollArea className="h-72">
+          <CardContent className="min-w-0 p-0">
+            <ScrollArea className="h-72 w-full [&_[data-radix-scroll-area-viewport]>div]:!block">
               <Table>
                 <TableHeader>
                   <TableRow className="border-b border-border bg-grid-header hover:bg-grid-header">
@@ -187,7 +187,7 @@ export function MonitoringDashboard({
                           </Badge>
                         </TableCell>
                         <TableCell
-                          className="max-w-80 truncate font-mono text-ui"
+                          className="whitespace-nowrap font-mono text-ui"
                           title={query.query}
                         >
                           {query.query || "-"}

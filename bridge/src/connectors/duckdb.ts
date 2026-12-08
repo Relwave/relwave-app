@@ -366,14 +366,30 @@ export async function getDBStats(cfg: DuckDBConfig): Promise<DBStats> {
   const tableRows = await runQuery(cfg, DUCKDB_COUNT_TABLES);
   const totalTables = Number(tableRows[0]?.total_tables || 0);
 
-  let totalDbSizeMb = 0;
+  let memoryBytes = 0;
   try {
     const sizeRows = await runQuery(cfg, DUCKDB_DATABASE_SIZE);
-    const memoryUsage = Number(sizeRows[0]?.memory_usage || 0);
-    totalDbSizeMb = memoryUsage / (1024 * 1024);
+    memoryBytes = Number(sizeRows[0]?.memory_usage || 0);
   } catch {
-    // duckdb_memory_usage() may not be available in all contexts (e.g. attached SQLite)
+    // duckdb_memory() may not be available in all contexts (e.g. attached SQLite)
   }
+
+  let diskBytes = 0;
+  if (cfg.path && cfg.path !== ":memory:") {
+    try {
+      const stat = await fs.promises.stat(cfg.path);
+      diskBytes = stat.size;
+      const walPath = `${cfg.path}.wal`;
+      if (fs.existsSync(walPath)) {
+        const walStat = await fs.promises.stat(walPath);
+        diskBytes += walStat.size;
+      }
+    } catch {
+      // File may not exist yet or be inaccessible
+    }
+  }
+
+  const totalDbSizeMb = Math.max(diskBytes, memoryBytes) / (1024 * 1024);
 
   const result = { total_tables: totalTables, total_rows: -1, total_db_size_mb: totalDbSizeMb };
   duckdbCache.setDBStats(cfg, result);

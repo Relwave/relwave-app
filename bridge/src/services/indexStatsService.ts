@@ -249,7 +249,7 @@ async function collectPostgresIndexHealth(
           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
           LEFT JOIN unnest(i.indcollation) WITH ORDINALITY AS col(colloid, cord) ON col.cord = k.ord
           LEFT JOIN pg_collation c ON c.oid = col.colloid
-          LEFT JOIN pg_namespace cn ON cn.oid = c.colnamespace
+          LEFT JOIN pg_namespace cn ON cn.oid = c.collnamespace
           WHERE k.ord <= i.indnkeyatts
           ORDER BY k.ord
         ) AS collations

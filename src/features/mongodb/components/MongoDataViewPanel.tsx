@@ -149,7 +149,7 @@ export function MongoDataViewPanel({
           isReadOnly={isEffectiveReadOnly}
         />
 
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 min-w-0 flex overflow-hidden">
           {!selectedCollection ? (
             <div className="flex-1 flex items-center justify-center text-center p-8 text-muted-foreground">
               Select a collection from the sidebar to view documents.

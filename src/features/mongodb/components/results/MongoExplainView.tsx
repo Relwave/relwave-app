@@ -151,9 +151,14 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
   }, [explainResult]);
 
   return (
-    <div className={cn("flex flex-col h-full overflow-auto p-4 gap-4 bg-background", className)}>
+    <div
+      className={cn(
+        "flex flex-col h-full min-h-0 overflow-auto p-4 gap-3 bg-background",
+        className,
+      )}
+    >
       {onCancel && (
-        <div className="flex justify-end">
+        <div className="flex justify-end shrink-0">
           <Button
             variant="destructive"
             size="sm"
@@ -170,7 +175,7 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
       )}
       {/* 1. COLLSCAN Warning Banner if unindexed */}
       {analysis.isCollScan && !analysis.isIxScan && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-3">
+        <div className="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-3">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500 mt-0.5" />
           <div className="space-y-1">
             <p className="font-semibold text-sm text-foreground">
@@ -189,7 +194,7 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
 
       {/* 2. High Scan-to-Return Ratio Warning */}
       {analysis.highScanRatio && !analysis.isCollScan && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-2.5">
+        <div className="shrink-0 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-start gap-2.5">
           <Info className="h-4 w-4 shrink-0 mt-0.5" />
           <div className="space-y-0.5">
             <span className="font-semibold">Inefficient Index Filtering: </span>
@@ -202,7 +207,7 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
       )}
 
       {/* 3. Summary Metrics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Winning Stage Card */}
         <Card className="bg-muted/20 border-border/50">
           <CardHeader className="p-3 pb-1">
@@ -319,7 +324,7 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
 
       {/* 4. Notice if executionStats were omitted */}
       {!analysis.hasExecutionStats && (
-        <div className="rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
+        <div className="shrink-0 rounded-md border border-border/50 bg-muted/20 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
           <Info className="h-3.5 w-3.5 shrink-0" />
           <span>
             Execution statistics were not returned (queryPlanner verbosity). Run explain with
@@ -329,7 +334,7 @@ export const MongoExplainView: React.FC<MongoExplainViewProps> = ({
       )}
 
       {/* 5. Collapsible Raw Explain Document */}
-      <div className="border border-border/50 rounded-lg overflow-hidden bg-card mt-2">
+      <div className="shrink-0 border border-border/50 rounded-lg overflow-hidden bg-card">
         <button
           onClick={() => setShowRawTree(!showRawTree)}
           className="w-full flex items-center justify-between px-4 py-2.5 bg-muted/30 hover:bg-muted/50 transition-colors text-xs font-semibold text-foreground select-none"

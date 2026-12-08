@@ -68,6 +68,9 @@ export interface GitLogEntry {
   /** Author name */
   author: string;
 
+  /** Author email */
+  authorEmail?: string;
+
   /** Commit date as ISO string */
   date: string;
 
@@ -349,29 +352,32 @@ export class GitService {
   async log(dir: string, count = 20): Promise<GitLogEntry[]> {
     try {
       const SEP = "<<SEP>>";
-      const format = ["%h", "%H", "%p", "%an", "%aI", "%s", "%D"].join(SEP);
+      const format = ["%h", "%H", "%p", "%an", "%ae", "%aI", "%s", "%D"].join(SEP);
       const output = await this.git(dir, "log", `--max-count=${count}`, `--format=${format}`);
-
-      if (!output) return [];
-
-      return output
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const [hash, fullHash, parents, author, date, subject, refs] = line.split(SEP);
-          return {
-            hash,
-            fullHash,
-            parents: parents ? parents.split(" ") : [],
-            author,
-            date,
-            subject,
-            refs: refs || "",
-          };
-        });
+      return this.parseLogEntries(output, SEP);
     } catch {
       return []; // No commits yet
     }
+  }
+
+  private parseLogEntries(output: string, sep: string): GitLogEntry[] {
+    if (!output) return [];
+    return output
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [hash, fullHash, parents, author, authorEmail, date, subject, refs] = line.split(sep);
+        return {
+          hash,
+          fullHash,
+          parents: parents ? parents.split(" ") : [],
+          author,
+          authorEmail: authorEmail || undefined,
+          date,
+          subject,
+          refs: refs || "",
+        };
+      });
   }
 
   /**
@@ -379,9 +385,9 @@ export class GitService {
    */
   async logGraph(dir: string, count = 100): Promise<GitLogEntry[]> {
     try {
-      // %h: short hash, %H: full hash, %p: abbreviated parent hashes, %an: author name, %aI: author date ISO, %s: subject, %D: ref names
+      // %h: short hash, %H: full hash, %p: abbreviated parent hashes, %an: author name, %ae: author email, %aI: author date ISO, %s: subject, %D: ref names
       const SEP = "<<SEP>>";
-      const format = ["%h", "%H", "%p", "%an", "%aI", "%s", "%D"].join(SEP);
+      const format = ["%h", "%H", "%p", "%an", "%ae", "%aI", "%s", "%D"].join(SEP);
       const output = await this.git(
         dir,
         "log",
@@ -390,23 +396,7 @@ export class GitService {
         "--all", // Include all branches
       );
 
-      if (!output) return [];
-
-      return output
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const [hash, fullHash, parents, author, date, subject, refs] = line.split(SEP);
-          return {
-            hash,
-            fullHash,
-            parents: parents ? parents.split(" ") : [],
-            author,
-            date,
-            subject,
-            refs: refs || "",
-          };
-        });
+      return this.parseLogEntries(output, SEP);
     } catch {
       return [];
     }
@@ -569,7 +559,7 @@ export class GitService {
   async fileLog(dir: string, filePath: string, count = 20): Promise<GitLogEntry[]> {
     try {
       const SEP = "<<SEP>>";
-      const format = ["%h", "%H", "%p", "%an", "%aI", "%s", "%D"].join(SEP);
+      const format = ["%h", "%H", "%p", "%an", "%ae", "%aI", "%s", "%D"].join(SEP);
       const output = await this.git(
         dir,
         "log",
@@ -579,22 +569,7 @@ export class GitService {
         "--",
         filePath,
       );
-      if (!output) return [];
-      return output
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const [hash, fullHash, parents, author, date, subject, refs] = line.split(SEP);
-          return {
-            hash,
-            fullHash,
-            parents: parents ? parents.split(" ") : [],
-            author,
-            date,
-            subject,
-            refs: refs || "",
-          };
-        });
+      return this.parseLogEntries(output, SEP);
     } catch {
       return [];
     }

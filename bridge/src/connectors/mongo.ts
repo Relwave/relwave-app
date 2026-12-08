@@ -859,8 +859,17 @@ export async function getDBStats(cfg: MongoConfig): Promise<DBStats> {
   }
 
   const total_rows = typeof stats.objects === "number" ? stats.objects : 0;
-  const total_db_size_mb =
-    typeof stats.size === "number" ? Math.round((stats.size / (1024 * 1024)) * 100) / 100 : 0;
+  const rawBytes =
+    typeof stats.totalSize === "number"
+      ? stats.totalSize
+      : typeof stats.storageSize === "number"
+        ? stats.storageSize
+        : typeof stats.dataSize === "number"
+          ? stats.dataSize
+          : typeof stats.size === "number"
+            ? stats.size
+            : 0;
+  const total_db_size_mb = rawBytes / (1024 * 1024);
 
   const result: DBStats = { total_tables, total_rows, total_db_size_mb };
   mongodbCache.setDBStats(cfg, result);

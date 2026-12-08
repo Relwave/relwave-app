@@ -74,7 +74,7 @@ export default function TablesExplorerPanel({
       <div className="p-3 border-b border-border shrink-0 bg-transparent">
         <h2 className="text-sm font-semibold mb-2 flex items-center gap-2">
           <Table className="h-4 w-4" />
-          Schema explorer
+          Tables
         </h2>
 
         {/* Search */}

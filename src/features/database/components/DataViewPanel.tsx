@@ -209,15 +209,6 @@ export const DataViewPanel = ({
               </div>
 
               <div className="flex items-center justify-end flex-wrap gap-1 min-w-0">
-                <span className="text-xs text-muted-foreground" role="status">
-                  {stats.isPending
-                    ? "Checking…"
-                    : stats.isError
-                      ? "Status unavailable"
-                      : stats.data?.isOffline
-                        ? "Offline"
-                        : "Online"}
-                </span>
                 {onIndexHealthOpen && (
                   <Button
                     size="sm"

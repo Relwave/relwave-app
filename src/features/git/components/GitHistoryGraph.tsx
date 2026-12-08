@@ -427,17 +427,31 @@ export function GitHistoryGraph({
                       <div className="flex items-center gap-2">
                         <CopyHash hash={node.commit.fullHash ?? node.commit.hash} />
                         <span className="select-none text-[10px] text-muted-foreground/45">·</span>
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-[9px] font-semibold leading-none text-foreground select-none"
-                          >
-                            {getAuthorInitials(node.commit.author)}
-                          </span>
-                          <span className="truncate text-metadata text-muted-foreground">
-                            {node.commit.author}
-                          </span>
-                        </span>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex min-w-0 items-center gap-1.5">
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-[9px] font-semibold leading-none text-foreground select-none"
+                              >
+                                {getAuthorInitials(node.commit.author)}
+                              </span>
+                              <span className="truncate text-metadata text-muted-foreground">
+                                {node.commit.author}
+                              </span>
+                              {!compact && node.commit.authorEmail && (
+                                <span className="hidden truncate font-mono text-metadata text-muted-foreground/70 md:inline">
+                                  &lt;{node.commit.authorEmail}&gt;
+                                </span>
+                              )}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent className="text-metadata">
+                            {node.commit.authorEmail
+                              ? `${node.commit.author} <${node.commit.authorEmail}>`
+                              : node.commit.author}
+                          </TooltipContent>
+                        </Tooltip>
                         <span className="select-none text-[10px] text-muted-foreground/45">·</span>
                         <span className="shrink-0 tabular-nums text-metadata text-muted-foreground">
                           {format(new Date(node.commit.date), "MMM d, HH:mm")}

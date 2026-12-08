@@ -48,7 +48,9 @@ export default function SlideOutPanel({
         {disableScroll ? (
           <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
         ) : (
-          <ScrollArea className="min-h-0 flex-1 px-6 py-4">{children}</ScrollArea>
+          <ScrollArea className="min-h-0 flex-1 px-6 py-4 [&_[data-radix-scroll-area-viewport]>div]:!block">
+            {children}
+          </ScrollArea>
         )}
       </SheetContent>
     </Sheet>

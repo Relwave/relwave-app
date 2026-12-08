@@ -59,8 +59,8 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl h-[70vh] flex flex-col p-0 overflow-hidden">
-        <DialogHeader className="p-4 border-b border-border shrink-0">
-          <div className="flex items-center justify-between">
+        <DialogHeader className="p-4 pr-11 border-b border-border shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle className="text-sm font-semibold flex items-center gap-2">
               <span>Preview Output — Stage {stageIndex + 1}</span>
               <span className="font-mono text-ui text-primary">({currentStage?.type})</span>
@@ -111,7 +111,7 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-hidden">
           <MongoResultsViewer
             result={runAgg.data}
             isLoading={runAgg.isPending}

@@ -108,7 +108,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
     return (
       <div
         className={cn(
-          "flex flex-col items-center justify-center h-full min-h-[220px] p-8 text-center text-muted-foreground bg-background select-none",
+          "flex flex-col items-center justify-center h-full min-h-0 overflow-auto p-6 text-center text-muted-foreground bg-background select-none",
           className,
         )}
       >
@@ -127,7 +127,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
     return (
       <div
         className={cn(
-          "flex flex-col items-center justify-center h-full min-h-[220px] p-6 text-center bg-background",
+          "flex flex-col items-center justify-center h-full min-h-0 overflow-auto p-6 text-center bg-background",
           className,
         )}
       >
@@ -164,7 +164,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
     return (
       <div
         className={cn(
-          "flex flex-col items-center justify-center h-full min-h-[220px] p-8 text-center text-muted-foreground bg-background select-none",
+          "flex flex-col items-center justify-center h-full min-h-0 overflow-auto p-6 text-center text-muted-foreground bg-background select-none",
           className,
         )}
       >
@@ -183,13 +183,18 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
   // 4. Render Explain Result
   if (isExplainResult(result)) {
     return (
-      <div className={cn("flex flex-col h-full overflow-hidden bg-background", className)}>
+      <div
+        className={cn(
+          "flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-background",
+          className,
+        )}
+      >
         {/* Top metrics toolbar */}
-        <div className="h-10 px-4 border-b border-border/40 bg-muted/20 flex items-center justify-between shrink-0 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-              <span>db.{result.collection}</span>
+        <div className="min-h-10 px-3 py-1.5 border-b border-border/40 bg-muted/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium min-w-0">
+              <Database className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <span className="truncate max-w-[180px]">db.{result.collection}</span>
             </div>
             <span className="text-muted-foreground/40">|</span>
             <Badge variant="outline" className="text-[11px] px-1.5 py-0 h-5 font-mono">
@@ -201,7 +206,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             {onClear && (
               <Button
                 variant="ghost"
@@ -232,7 +237,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
         </div>
 
         {/* Explain body */}
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto">
           <MongoExplainView explainResult={result} />
         </div>
       </div>
@@ -243,13 +248,18 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
   if (result.operation === "countDocuments" || result.operation === "estimatedDocumentCount") {
     const countResult = result as MongoCountMqlResult;
     return (
-      <div className={cn("flex flex-col h-full overflow-hidden bg-background", className)}>
+      <div
+        className={cn(
+          "flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-background",
+          className,
+        )}
+      >
         {/* Top metrics toolbar */}
-        <div className="h-10 px-4 border-b border-border/40 bg-muted/20 flex items-center justify-between shrink-0 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-              <span>db.{countResult.collection}</span>
+        <div className="min-h-10 px-3 py-1.5 border-b border-border/40 bg-muted/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium min-w-0">
+              <Database className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <span className="truncate max-w-[180px]">db.{countResult.collection}</span>
             </div>
             <span className="text-muted-foreground/40">|</span>
             <Badge variant="outline" className="text-[11px] px-1.5 py-0 h-5 font-mono">
@@ -261,7 +271,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             {onClear && (
               <Button
                 variant="ghost"
@@ -292,7 +302,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
         </div>
 
         {/* Count Metric Body */}
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+        <div className="flex-1 min-h-0 overflow-auto flex flex-col items-center justify-center p-6 text-center">
           <div className="p-6 rounded-2xl bg-muted/20 border border-border/50 max-w-sm w-full space-y-2">
             <div className="flex items-center justify-center h-10 w-10 mx-auto rounded-full bg-primary/10 text-primary">
               <Hash className="h-5 w-5" />
@@ -319,13 +329,18 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
   if (result.operation === "distinct") {
     const distinctResult = result as MongoDistinctMqlResult;
     return (
-      <div className={cn("flex flex-col h-full overflow-hidden bg-background", className)}>
+      <div
+        className={cn(
+          "flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-background",
+          className,
+        )}
+      >
         {/* Top metrics toolbar */}
-        <div className="h-10 px-4 border-b border-border/40 bg-muted/20 flex items-center justify-between shrink-0 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-              <span>db.{distinctResult.collection}</span>
+        <div className="min-h-10 px-3 py-1.5 border-b border-border/40 bg-muted/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+            <div className="flex items-center gap-1.5 font-mono text-foreground font-medium min-w-0">
+              <Database className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <span className="truncate max-w-[180px]">db.{distinctResult.collection}</span>
             </div>
             <span className="text-muted-foreground/40">|</span>
             <Badge variant="outline" className="text-[11px] px-1.5 py-0 h-5 font-mono">
@@ -338,7 +353,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             <div className="flex items-center border border-border/60 rounded p-0.5 bg-background">
               <Button
                 variant={viewMode === "table" ? "secondary" : "ghost"}
@@ -392,7 +407,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
         </div>
 
         {/* Distinct Values Body */}
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto">
           {viewMode === "tree" ? (
             <MongoTreeViewer data={distinctResult.values} defaultExpandedDepth={1} />
           ) : (
@@ -457,13 +472,18 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
     : `${docCount} documents (${(result as MongoAggregateMqlResult).stageCount} stages)`;
 
   return (
-    <div className={cn("flex flex-col h-full overflow-hidden bg-background", className)}>
+    <div
+      className={cn(
+        "flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-background",
+        className,
+      )}
+    >
       {/* Top metrics toolbar */}
-      <div className="h-10 px-4 border-b border-border/40 bg-muted/20 flex items-center justify-between shrink-0 text-xs">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-mono text-foreground font-medium">
-            <Database className="h-3.5 w-3.5 text-emerald-500" />
-            <span>db.{result.collection}</span>
+      <div className="min-h-10 px-3 py-1.5 border-b border-border/40 bg-muted/20 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+          <div className="flex items-center gap-1.5 font-mono text-foreground font-medium min-w-0">
+            <Database className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="truncate max-w-[180px]">db.{result.collection}</span>
           </div>
           <span className="text-muted-foreground/40">|</span>
           <Badge variant="outline" className="text-[11px] px-1.5 py-0 h-5 font-mono">
@@ -477,7 +497,7 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
         </div>
 
         {/* View toggle & Copy actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           <div className="flex items-center border border-border/60 rounded p-0.5 bg-background">
             <Button
               variant={viewMode === "table" ? "secondary" : "ghost"}
@@ -532,9 +552,9 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
       </div>
 
       {/* Main results body */}
-      <div className="flex-1 overflow-hidden relative">
+      <div className="flex-1 min-h-0 overflow-hidden relative">
         {docCount === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full p-8 text-center text-muted-foreground">
+          <div className="flex flex-col items-center justify-center h-full min-h-0 overflow-auto p-6 text-center text-muted-foreground">
             <Layers className="h-8 w-8 text-muted-foreground/40 mb-2" />
             <p className="text-xs font-medium text-foreground">0 documents returned</p>
             <p className="text-[11px] text-muted-foreground/80 mt-0.5">
@@ -542,9 +562,11 @@ export const MongoResultsViewer: React.FC<MongoResultsViewerProps> = ({
             </p>
           </div>
         ) : viewMode === "tree" ? (
-          <MongoTreeViewer data={documents} defaultExpandedDepth={1} />
+          <div className="h-full min-h-0 overflow-auto">
+            <MongoTreeViewer data={documents} defaultExpandedDepth={1} />
+          </div>
         ) : (
-          <div className="h-full w-full overflow-hidden">
+          <div className="h-full min-h-0 w-full overflow-hidden">
             <DataTable
               data={documents!}
               columns={columns}

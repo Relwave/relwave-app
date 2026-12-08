@@ -390,9 +390,9 @@ export function MongoAggregationPanel({
         </div>
 
         {/* Right Pane: Top = MQL Preview, Bottom = Results / Explain */}
-        <div className="w-[45%] flex flex-col min-h-0 bg-background">
+        <div className="w-[45%] min-w-0 flex flex-col min-h-0 overflow-hidden bg-background">
           {/* Top Half: Live Script Preview */}
-          <div className="h-[42%] min-h-[160px]">
+          <div className="h-[42%] min-h-[160px] shrink-0 overflow-hidden">
             <PipelinePreviewPane
               script={formattedScript}
               onExportScratchpad={
@@ -402,7 +402,7 @@ export function MongoAggregationPanel({
           </div>
 
           {/* Bottom Half: Results Viewer */}
-          <div className="flex-1 min-h-0 overflow-auto border-t border-border">
+          <div className="flex-1 min-h-0 overflow-hidden border-t border-border">
             <MongoResultsViewer
               result={explainResult || executionResult}
               isLoading={runAgg.isPending || explainQuery.isPending}

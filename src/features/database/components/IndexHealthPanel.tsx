@@ -688,7 +688,7 @@ export function IndexHealthPanel({
                           />
                         ) : null}
                       </TableCell>
-                      <TableCell className="font-mono text-xs font-medium">
+                      <TableCell className="font-mono text-xs font-medium whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span>{entry.name}</span>
                           {entry.primary && (
@@ -703,12 +703,12 @@ export function IndexHealthPanel({
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs font-mono text-muted-foreground">
+                      <TableCell className="text-xs font-mono text-muted-foreground whitespace-nowrap">
                         {entry.schema
                           ? `${entry.schema}.${entry.tableOrCollection}`
                           : entry.tableOrCollection}
                       </TableCell>
-                      <TableCell className="text-xs font-mono">
+                      <TableCell className="text-xs font-mono whitespace-nowrap">
                         {entry.columns.join(", ") || "—"}
                       </TableCell>
                       <TableCell className="text-xs font-mono tabular-nums">

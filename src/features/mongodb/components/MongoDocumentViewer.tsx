@@ -19,7 +19,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   RefreshCw,
-  Database,
+  FileText,
   Plus,
   Upload,
   Download,
@@ -217,7 +217,7 @@ export function MongoDocumentViewer({
         ) : documents.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-8">
             <div className="rounded-full bg-muted p-4 mb-3">
-              <Database className="h-8 w-8 text-muted-foreground" />
+              <FileText className="h-8 w-8 text-muted-foreground" />
             </div>
             <h3 className="text-sm font-medium text-foreground">No documents found</h3>
             <p className="text-ui text-muted-foreground mt-1 max-w-sm">
