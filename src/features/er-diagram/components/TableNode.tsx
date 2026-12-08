@@ -45,7 +45,7 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
     : data.columns;
 
   const highlightClass = data.isHighlighted
-    ? "ring-2 ring-cyan-500 ring-offset-2 ring-offset-background"
+    ? "ring-2 ring-primary ring-offset-2 ring-offset-background"
     : "";
 
   return (
@@ -54,11 +54,13 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
         className={`min-w-56 shadow-md border border-border rounded-lg bg-card relative ${highlightClass} transition-all duration-200 overflow-hidden`}
       >
         {/* Header */}
-        <div className="px-3 py-2 bg-muted/50 border-b border-border/50 flex justify-between items-center">
-          <div className="flex items-center gap-2 text-xs font-bold font-mono">
+        <div className="px-3 py-2 bg-grid-header border-b border-border flex justify-between items-center">
+          <div className="flex items-center gap-2 text-ui font-semibold font-mono">
             <button
+              type="button"
               onClick={() => setIsCollapsed(!isCollapsed)}
-              className="p-0.5 hover:bg-background/50 rounded transition-colors mr-0.5"
+              aria-label={isCollapsed ? `Expand ${data.label}` : `Collapse ${data.label}`}
+              className="control-focus p-0.5 hover:bg-accent rounded transition-colors mr-0.5"
             >
               {isCollapsed ? (
                 <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
@@ -66,18 +68,18 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
               )}
             </button>
-            <Table2 className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+            <Table2 className="h-3.5 w-3.5 text-primary shrink-0" />
             <span className="text-foreground">{data.label}</span>
           </div>
           {data.schema !== "public" && (
-            <span className="text-[9px] text-muted-foreground ml-2 px-1.5 py-0.5 bg-background/50 rounded uppercase tracking-wider">
+            <span className="text-metadata font-mono text-muted-foreground ml-2 px-1.5 py-0.5 bg-background border border-border rounded uppercase tracking-wider">
               {data.schema}
             </span>
           )}
         </div>
 
         {/* Columns */}
-        <div className="p-2 space-y-1 bg-background/95">
+        <div className="p-2 space-y-1 bg-card">
           {visibleColumns.map((col) => {
             const isUnique = uniqueColumns.has(col.name);
             const isIndexed = indexedColumns.has(col.name);
@@ -88,35 +90,39 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
 
             // Build tooltip content
             const tooltipContent = (
-              <div className="text-xs space-y-1 max-w-62.5">
-                <div className="font-semibold border-b pb-1 mb-1 dark:text-white text-black">
+              <div className="text-ui space-y-1 max-w-62.5">
+                <div className="font-semibold font-mono border-b border-border pb-1 mb-1 text-popover-foreground">
                   {col.name}
                 </div>
-                <div className="text-muted-foreground">
-                  <span>Type:</span> {col.type}
+                <div className="text-metadata text-muted-foreground">
+                  <span>Type:</span> <span className="font-mono text-foreground">{col.type}</span>
                 </div>
-                <div className="text-muted-foreground">
+                <div className="text-metadata text-muted-foreground">
                   <span>Nullable:</span> {col.nullable ? "Yes" : "No"}
                 </div>
                 {col.defaultValue && (
-                  <div>
-                    <span className="text- dark:text-muted-foreground">Default:</span>{" "}
-                    {col.defaultValue}
+                  <div className="text-metadata text-muted-foreground">
+                    <span>Default:</span>{" "}
+                    <span className="font-mono text-foreground">{col.defaultValue}</span>
                   </div>
                 )}
-                {col.isPrimaryKey && <div className="text-amber-500">🔑 Primary Key</div>}
+                {col.isPrimaryKey && (
+                  <div className="text-metadata font-medium text-warning">Primary Key</div>
+                )}
                 {fkInfo && (
-                  <div className="text-cyan-500 border-t pt-1 mt-1">
-                    <div>
+                  <div className="text-primary border-t border-border pt-1 mt-1">
+                    <div className="text-metadata font-mono">
                       → References: {fkInfo.target_table}.{fkInfo.target_column}
                     </div>
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-metadata text-muted-foreground">
                       ON DELETE: {fkInfo.delete_rule} | ON UPDATE: {fkInfo.update_rule}
                     </div>
                   </div>
                 )}
-                {isUnique && <div className="text-purple-500">Unique constraint</div>}
-                {isIndexed && <div className="text-blue-500">Indexed</div>}
+                {isUnique && (
+                  <div className="text-metadata text-muted-foreground">Unique constraint</div>
+                )}
+                {isIndexed && <div className="text-metadata text-muted-foreground">Indexed</div>}
               </div>
             );
 
@@ -125,7 +131,7 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
                 <TooltipTrigger asChild>
                   <div
                     id={handleId}
-                    className={`flex justify-between items-center text-[11px] px-1.5 py-0.5 font-mono relative cursor-default ${isFkSource ? "bg-cyan-500/10 rounded" : "hover:bg-muted/50 rounded transition-colors"}`}
+                    className={`flex justify-between items-center text-metadata px-1.5 py-0.5 font-mono relative cursor-default rounded transition-colors ${isFkSource ? "bg-selection" : "hover:bg-accent"}`}
                   >
                     {/* Left handle for incoming connections (target) - for PK/unique columns */}
                     {(isPkTarget || isUnique) && (
@@ -151,29 +157,49 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
 
                     <div className="flex items-center gap-1.5 min-w-0 flex-1">
                       {col.isPrimaryKey ? (
-                        <span className="w-2.5 h-2.5 bg-amber-500 rounded-full shrink-0" />
+                        <span className="w-2.5 h-2.5 bg-warning rounded-full shrink-0" />
                       ) : col.isForeignKey ? (
-                        <span className="w-2.5 h-2.5 bg-cyan-500 rounded-full shrink-0" />
+                        <span className="w-2.5 h-2.5 bg-primary rounded-full shrink-0" />
                       ) : (
                         <span className="w-2.5 h-2.5 shrink-0" />
                       )}
 
                       <span
-                        className={`truncate ${col.isPrimaryKey ? "font-medium" : col.isForeignKey ? "text-cyan-600 dark:text-cyan-400 font-medium" : "text-foreground"}`}
+                        className={`truncate ${col.isPrimaryKey ? "font-medium text-warning" : col.isForeignKey ? "text-primary font-medium" : "text-foreground"}`}
                       >
                         {col.name}
                       </span>
 
                       {!col.nullable && (
-                        <span className="text-[10px] text-red-500 font-bold shrink-0">*</span>
+                        <span className="text-metadata text-destructive font-bold shrink-0">*</span>
+                      )}
+                      {col.isPrimaryKey && (
+                        <span className="text-metadata font-semibold text-warning shrink-0">
+                          PK
+                        </span>
+                      )}
+                      {col.isForeignKey && (
+                        <span className="text-metadata font-semibold text-primary shrink-0">
+                          FK
+                        </span>
+                      )}
+                      {!col.isPrimaryKey && isUnique && (
+                        <span className="text-metadata text-muted-foreground border border-border rounded px-1 leading-tight shrink-0">
+                          UQ
+                        </span>
+                      )}
+                      {!col.isPrimaryKey && isIndexed && (
+                        <span className="text-metadata text-muted-foreground border border-border rounded px-1 leading-tight shrink-0">
+                          IDX
+                        </span>
                       )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0 ml-4">
-                      <span className="text-muted-foreground">{col.type}</span>
+                      <span className="text-muted-foreground font-mono">{col.type}</span>
                     </div>
                   </div>
                 </TooltipTrigger>
-                <TooltipContent side="right" className="bg-popover border shadow-lg">
+                <TooltipContent side="right" className="bg-popover border border-border shadow-lg">
                   {tooltipContent}
                 </TooltipContent>
               </Tooltip>
@@ -182,7 +208,7 @@ const TableNode: React.FC<{ data: TableNodeData }> = ({ data }) => {
 
           {/* Collapsed indicator */}
           {isCollapsed && data.columns.length > visibleColumns.length && (
-            <div className="px-3 py-1 text-[10px] text-muted-foreground text-center bg-muted/30 rounded-md mt-1">
+            <div className="px-3 py-1 text-metadata text-muted-foreground text-center bg-muted border border-border-subtle rounded-md mt-1">
               +{data.columns.length - visibleColumns.length} more columns
             </div>
           )}

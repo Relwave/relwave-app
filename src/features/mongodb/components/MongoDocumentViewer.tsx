@@ -19,7 +19,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   RefreshCw,
-  Database,
+  FileText,
   Plus,
   Upload,
   Download,
@@ -110,7 +110,7 @@ export function MongoDocumentViewer({
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-background">
       {/* Top action toolbar */}
-      <div className="p-3 border-b border-border/40 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 py-2.5 border-b border-border flex flex-wrap items-center justify-between gap-2 bg-background">
         <MongoFilterInput
           filterInput={filterInput}
           onFilterInputChange={onFilterInputChange}
@@ -119,7 +119,7 @@ export function MongoDocumentViewer({
           isApplied={isFilterApplied}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {onInsertDocument && (
             <Button
               variant="default"
@@ -127,7 +127,7 @@ export function MongoDocumentViewer({
               onClick={onInsertDocument}
               disabled={isLoading || isReadOnly || isSystemCollection}
               title={isReadOnly ? "Database is read-only" : undefined}
-              className="h-9 gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+              className="h-7 gap-1.5 text-ui bg-action text-action-foreground hover:bg-action/90 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Plus className="h-3.5 w-3.5" />
               Insert Document
@@ -144,7 +144,7 @@ export function MongoDocumentViewer({
                 isSystemCollection ? "System collections are protected against imports" : undefined
               }
               data-testid="toolbar-bulk-import-button"
-              className="h-9 gap-1.5 text-xs"
+              className="h-7 gap-1.5 text-ui"
             >
               <Upload className="h-3.5 w-3.5" />
               Import
@@ -158,7 +158,7 @@ export function MongoDocumentViewer({
               onClick={onExportClick}
               disabled={isLoading || !collection}
               data-testid="toolbar-bulk-export-button"
-              className="h-9 gap-1.5 text-xs"
+              className="h-7 gap-1.5 text-ui"
             >
               <Download className="h-3.5 w-3.5" />
               Export
@@ -173,7 +173,7 @@ export function MongoDocumentViewer({
               disabled={isLoading || !collection || isReadOnly || isSystemCollection}
               title={isSystemCollection ? "System collections cannot be modified" : undefined}
               data-testid="toolbar-bulk-mutation-button"
-              className="h-9 gap-1.5 text-xs"
+              className="h-7 gap-1.5 text-ui"
             >
               <FileEdit className="h-3.5 w-3.5" />
               Bulk Mutations
@@ -185,10 +185,10 @@ export function MongoDocumentViewer({
             size="sm"
             onClick={handleCopyAll}
             disabled={documents.length === 0}
-            className="h-9 gap-1.5 text-xs"
+            className="h-7 gap-1.5 text-ui"
           >
             {copiedAll ? (
-              <Check className="h-3.5 w-3.5 text-emerald-500" />
+              <Check className="h-3.5 w-3.5 text-success" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
@@ -199,10 +199,10 @@ export function MongoDocumentViewer({
             variant="ghost"
             size="icon"
             onClick={onRefresh}
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground"
             title="Refresh documents"
           >
-            <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
           </Button>
         </div>
       </div>
@@ -211,16 +211,16 @@ export function MongoDocumentViewer({
       <div className="flex-1 overflow-auto p-4">
         {isLoading && documents.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-2">
-            <RefreshCw className="h-6 w-6 animate-spin text-emerald-500" />
-            <p className="text-xs">Loading documents...</p>
+            <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
+            <p className="text-ui">Loading documents...</p>
           </div>
         ) : documents.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-8">
-            <div className="rounded-full bg-muted/40 p-4 mb-3">
-              <Database className="h-8 w-8 text-muted-foreground/60" />
+            <div className="rounded-full bg-muted p-4 mb-3">
+              <FileText className="h-8 w-8 text-muted-foreground" />
             </div>
             <h3 className="text-sm font-medium text-foreground">No documents found</h3>
-            <p className="text-xs text-muted-foreground mt-1 max-w-sm">
+            <p className="text-ui text-muted-foreground mt-1 max-w-sm">
               {isFilterApplied
                 ? "No documents matched your active filter."
                 : `Collection "${collection}" has no documents.`}
@@ -245,7 +245,7 @@ export function MongoDocumentViewer({
       </div>
 
       {/* Pagination Footer */}
-      <div className="px-4 py-2.5 border-t border-border/40 bg-sidebar/30 flex items-center justify-between text-xs text-muted-foreground">
+      <div className="px-4 py-2 border-t border-border bg-sidebar flex items-center justify-between text-metadata text-muted-foreground tabular-nums">
         <div className="flex items-center gap-3">
           <span>
             {totalDocuments > 0 ? (
@@ -263,7 +263,7 @@ export function MongoDocumentViewer({
           <div className="flex items-center gap-1.5 ml-4">
             <span>Per page:</span>
             <Select value={String(pageSize)} onValueChange={(val) => onPageSizeChange(Number(val))}>
-              <SelectTrigger className="h-7 w-18 text-xs bg-background/50 border-border/40">
+              <SelectTrigger className="h-7 w-18 text-ui bg-background border-border">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -297,7 +297,7 @@ export function MongoDocumentViewer({
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </Button>
-          <span className="px-2 font-mono text-xs">
+          <span className="px-2 font-mono text-metadata tabular-nums">
             Page {page} of {totalPages || 1}
           </span>
           <Button

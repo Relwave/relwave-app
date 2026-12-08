@@ -5,23 +5,28 @@ import { useCachedConnectionStatus, useCachedTotalStats } from "./useCachedData"
 import { bytesToMBString } from "@/lib/bytesToMB";
 import { databaseService } from "@/services/bridge/database";
 
-export const useDatabaseStats = (bridgeReady: boolean, hasDatabases: boolean) => {
+export const useDatabaseStats = (bridgeReady: boolean, databases: { id: string }[]) => {
   const { cachedStats, updateCache: updateStatsCache } = useCachedTotalStats();
   const { cachedStatus, updateCache: updateStatusCache } = useCachedConnectionStatus();
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const {
+    data: stats,
+    isError: statsError,
+    isLoading: statsLoading,
+  } = useQuery({
     queryKey: ["totalStats"],
     queryFn: async () => {
       const result = await databaseService.getTotalDatabaseStats();
       if (result) updateStatsCache(result);
       return result;
     },
-    enabled: !!bridgeReady && hasDatabases,
+    enabled: !!bridgeReady && databases.length > 0,
     staleTime: 30 * 1000,
   });
 
   const {
     data: statusData,
+    isError: statusError,
     isLoading: statusLoading,
     refetch: refetchStatus,
   } = useQuery({
@@ -40,12 +45,23 @@ export const useDatabaseStats = (bridgeReady: boolean, hasDatabases: boolean) =>
   });
 
   // Fresh data with cache fallback
-  const status = statusData || cachedStatus;
-  const effectiveStats = stats || cachedStats;
+  const status = new Map<string, string>();
+  for (const db of databases) {
+    const value = statusError
+      ? "unavailable"
+      : statusData
+        ? (statusData.get(db.id) ?? "unavailable")
+        : cachedStatus.get(db.id);
+    if (value) status.set(db.id, value);
+  }
+  const effectiveStats = statsError ? undefined : (stats ?? cachedStats);
 
   // Derived values — computed here, not in the page
-  const totalSize = effectiveStats?.sizeBytes ? bytesToMBString(effectiveStats.sizeBytes) : "—";
-  const totalTables = effectiveStats?.tables ?? "—";
+  const totalSize =
+    typeof effectiveStats?.sizeBytes === "number"
+      ? bytesToMBString(effectiveStats.sizeBytes)
+      : "Unavailable";
+  const totalTables = effectiveStats?.tables ?? "Unavailable";
   const connectedCount = [...status.values()].filter((s) => s === "connected").length;
 
   // Show loading only when no cache exists

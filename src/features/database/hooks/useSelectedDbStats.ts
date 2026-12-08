@@ -8,18 +8,22 @@ import { databaseService } from "@/services/bridge/database";
 export const useSelectedDbStats = (
   bridgeReady: boolean,
   selectedDb: string | null,
-  isConnected: boolean,
+  status: string | undefined,
 ) => {
   const { getStats: getCachedDbStats, updateCache: updateDbStatsCache } = useCachedDbStats();
 
-  const { data: selectedDbStats, isLoading: selectedDbStatsLoading } = useQuery({
+  const {
+    data: selectedDbStats,
+    isError,
+    isLoading: selectedDbStatsLoading,
+  } = useQuery({
     queryKey: ["dbStats", selectedDb],
     queryFn: async () => {
       const result = await databaseService.getDataBaseStats(selectedDb!);
-      if (result && selectedDb) updateDbStatsCache(selectedDb, result);
+      if (result && !result.isOffline && selectedDb) updateDbStatsCache(selectedDb, result);
       return result;
     },
-    enabled: !!bridgeReady && !!selectedDb && isConnected,
+    enabled: !!bridgeReady && !!selectedDb && status === "connected",
     staleTime: 30 * 1000,
   });
 
@@ -27,12 +31,16 @@ export const useSelectedDbStats = (
   const effectiveStats = selectedDbStats || cachedSelectedDbStats;
   const isLoadingWithNoCache = selectedDbStatsLoading && !cachedSelectedDbStats;
 
+  if (!status) return { tables: "Checking…", size: "Checking…" };
+  if (status === "unavailable" || isError) return { tables: "Unavailable", size: "Unavailable" };
+  if (status !== "connected" || selectedDbStats?.isOffline)
+    return { tables: "Offline", size: "Offline" };
   return {
-    tables: isLoadingWithNoCache ? "—" : (effectiveStats?.tables ?? "—"),
+    tables: isLoadingWithNoCache ? "Loading…" : (effectiveStats?.tables ?? "Unavailable"),
     size: isLoadingWithNoCache
-      ? "—"
-      : effectiveStats?.sizeBytes
+      ? "Loading…"
+      : typeof effectiveStats?.sizeBytes === "number"
         ? bytesToMBString(effectiveStats.sizeBytes)
-        : "—",
+        : "Unavailable",
   };
 };

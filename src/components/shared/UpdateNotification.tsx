@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useUpdater } from "@/features/settings/hooks/useUpdater";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Download, RefreshCw, CheckCircle, XCircle, Loader2 } from "lucide-react";
@@ -17,6 +18,10 @@ export function UpdateNotification() {
       toast.info(`Update Available: v${updateInfo.version}`, {
         description: updateInfo.body || "A new version is available",
         duration: 10000,
+        classNames: {
+          toast: "bg-popover! border-overlay-border!",
+          actionButton: "bg-action! text-action-foreground!",
+        },
         action: {
           label: "Download",
           onClick: downloadAndInstall,
@@ -30,6 +35,10 @@ export function UpdateNotification() {
       toast.success("Update Ready!", {
         description: "The update has been downloaded. Restart to apply.",
         duration: Infinity,
+        classNames: {
+          toast: "bg-popover! border-overlay-border!",
+          actionButton: "bg-action! text-action-foreground!",
+        },
         action: {
           label: "Restart Now",
           onClick: relaunchApp,
@@ -77,7 +86,7 @@ export function UpdateCheckerButton() {
           <div className="flex items-center gap-2 w-full">
             <Loader2 className="h-4 w-4 animate-spin" />
             <Progress value={downloadProgress} className="flex-1 h-2" />
-            <span className="text-xs">{downloadProgress}%</span>
+            <span className="text-metadata tabular-nums">{downloadProgress}%</span>
           </div>
         );
       case "ready":
@@ -141,7 +150,10 @@ export function UpdateCheckerButton() {
       size="sm"
       onClick={handleClick}
       disabled={status === "downloading" || status === "checking" || status === "dev-mode"}
-      className="min-w-45"
+      className={cn(
+        "min-w-45 text-ui",
+        status === "available" && "bg-action text-action-foreground",
+      )}
     >
       {getButtonContent()}
     </Button>

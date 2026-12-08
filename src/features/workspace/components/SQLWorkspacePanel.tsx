@@ -294,7 +294,7 @@ const SQLWorkspacePanel = ({ dbId }: SQLWorkspacePanelProps) => {
   }
 
   return (
-    <div className="h-full flex flex-col bg-transparent">
+    <div className="h-full flex flex-col bg-background">
       <WorkspaceHeader
         dbId={dbId}
         databaseName={databaseName || "Database"}
@@ -310,7 +310,7 @@ const SQLWorkspacePanel = ({ dbId }: SQLWorkspacePanelProps) => {
       />
 
       {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden p-3 gap-3">
+      <div className="flex-1 flex min-h-0 overflow-hidden gap-0">
         <WorkspaceSidebar
           tables={tables}
           queryHistory={queryHistory}
@@ -323,7 +323,7 @@ const SQLWorkspacePanel = ({ dbId }: SQLWorkspacePanelProps) => {
         />
 
         {/* Editor Area */}
-        <div className="flex-1 flex flex-col min-w-0 rounded-lg border border-border/50 bg-card/55 shadow-sm overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-background overflow-hidden">
           <QueryTabBar
             tabs={tabs}
             activeTabId={activeTabId}
@@ -334,9 +334,9 @@ const SQLWorkspacePanel = ({ dbId }: SQLWorkspacePanelProps) => {
           />
 
           {/* Split View: Editor + Results */}
-          <div className="flex-1 flex flex-col overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Editor */}
-            <div className="h-[45%] min-h-[200px] border-b border-border/40 bg-background/70 overflow-y-auto">
+            <div className="h-[45%] min-h-[200px] border-b border-border bg-background overflow-y-auto">
               <SqlEditor
                 value={activeTab?.query || ""}
                 onChange={updateActiveTabQuery}
@@ -362,8 +362,10 @@ const SQLWorkspacePanel = ({ dbId }: SQLWorkspacePanelProps) => {
 
       <StatusBar
         databaseName={databaseName || "Database"}
+        databaseType={databaseType}
         tableCount={tables.length}
         lineCount={activeTab?.query.split("\n").length || 1}
+        isExecuting={isExecuting}
       />
 
       <NLQueryDialog

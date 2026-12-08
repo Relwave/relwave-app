@@ -49,10 +49,14 @@ export function InputDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md bg-sidebar/95 backdrop-blur-xl border-sidebar-border">
+      <DialogContent className="sm:max-w-md bg-popover border-overlay-border">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
+          {description && (
+            <DialogDescription className="text-ui text-muted-foreground">
+              {description}
+            </DialogDescription>
+          )}
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 py-2">
           <Input
@@ -60,13 +64,17 @@ export function InputDialog({
             onChange={(e) => setValue(e.target.value)}
             placeholder={placeholder}
             autoFocus
-            className="bg-background/50 border-sidebar-border"
+            className="bg-background border-control-border"
           />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!value.trim()}>
+            <Button
+              type="submit"
+              disabled={!value.trim()}
+              className="bg-action text-action-foreground hover:bg-[var(--action-hover)] active:bg-[var(--action-pressed)]"
+            >
               {confirmLabel}
             </Button>
           </DialogFooter>

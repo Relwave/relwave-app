@@ -48,6 +48,7 @@ export function AddConnectionDialog({
   onOpenChange,
   onSubmit,
   isLoading,
+  error,
   initialData,
   isDiscoveredMode,
 }: AddConnectionDialogProps) {
@@ -298,7 +299,7 @@ export function AddConnectionDialog({
                 </div>
                 <span>
                   {initialData
-                    ? `Edit ${selectedDbMeta?.name || "Connection"}`
+                    ? `${isDiscoveredMode ? "Add" : "Edit"} ${selectedDbMeta?.name || "Connection"}`
                     : `Connect to ${selectedDbMeta?.name || "Database"}`}
                 </span>
               </DialogTitle>
@@ -341,8 +342,11 @@ export function AddConnectionDialog({
               {/* Connection URL Mode */}
               {useUrl && !isFileBasedDB && !isClickHouse && (
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Connection URL</Label>
+                  <Label htmlFor="connection-url" className="text-xs">
+                    Connection URL
+                  </Label>
                   <Input
+                    id="connection-url"
                     placeholder={
                       selectedDbMeta?.placeholderUrl || "postgres://user:pass@localhost:5432/db"
                     }
@@ -355,8 +359,11 @@ export function AddConnectionDialog({
 
               {/* Common Connection Name */}
               <div className="space-y-1.5">
-                <Label className="text-xs">Connection Name</Label>
+                <Label htmlFor="connection-name" className="text-xs">
+                  Connection Name
+                </Label>
                 <Input
+                  id="connection-name"
                   placeholder={`My ${selectedDbMeta?.name || "Database"}`}
                   value={formData.name}
                   onChange={(e) => handleInputChange("name", e.target.value)}
@@ -367,9 +374,12 @@ export function AddConnectionDialog({
               {/* File-based DB (SQLite or DuckDB) */}
               {isFileBasedDB ? (
                 <div className="space-y-2">
-                  <Label className="text-xs">Database File Path</Label>
+                  <Label htmlFor="connection-database-file-path" className="text-xs">
+                    Database File Path
+                  </Label>
                   <div className="flex gap-2">
                     <Input
+                      id="connection-database-file-path"
                       placeholder={
                         formData.type === "duckdb"
                           ? "/path/to/analytics.duckdb"
@@ -386,6 +396,7 @@ export function AddConnectionDialog({
                       type="button"
                       variant="outline"
                       size="sm"
+                      aria-label="Choose database file"
                       className="h-9 px-3"
                       disabled={isDiscoveredMode}
                       onClick={async () => {
@@ -419,8 +430,11 @@ export function AddConnectionDialog({
                 <>
                   {useUrl ? (
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Instance URL</Label>
+                      <Label htmlFor="connection-instance-url" className="text-xs">
+                        Instance URL
+                      </Label>
                       <Input
+                        id="connection-instance-url"
                         placeholder="http://localhost:8123 or https://your-cluster.clickhouse.cloud:8443"
                         value={formData.url || ""}
                         onChange={(e) => {
@@ -446,8 +460,11 @@ export function AddConnectionDialog({
                   ) : (
                     <div className="grid grid-cols-3 gap-3">
                       <div className="col-span-2 space-y-1.5">
-                        <Label className="text-xs">Host</Label>
+                        <Label htmlFor="connection-host" className="text-xs">
+                          Host
+                        </Label>
                         <Input
+                          id="connection-host"
                           placeholder="localhost"
                           value={formData.host}
                           onChange={(e) => {
@@ -468,8 +485,11 @@ export function AddConnectionDialog({
                         />
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Port</Label>
+                        <Label htmlFor="connection-port" className="text-xs">
+                          Port
+                        </Label>
                         <Input
+                          id="connection-port"
                           placeholder="8123"
                           value={formData.port}
                           onChange={(e) => {
@@ -494,8 +514,11 @@ export function AddConnectionDialog({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Username</Label>
+                      <Label htmlFor="connection-username" className="text-xs">
+                        Username
+                      </Label>
                       <Input
+                        id="connection-username"
                         placeholder="default"
                         value={formData.user}
                         onChange={(e) => handleInputChange("user", e.target.value)}
@@ -506,8 +529,11 @@ export function AddConnectionDialog({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Password</Label>
+                      <Label htmlFor="connection-password" className="text-xs">
+                        Password
+                      </Label>
                       <Input
+                        id="connection-password"
                         type="password"
                         placeholder="••••••••"
                         value={formData.password}
@@ -521,8 +547,11 @@ export function AddConnectionDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Database</Label>
+                    <Label htmlFor="connection-database" className="text-xs">
+                      Database
+                    </Label>
                     <Input
+                      id="connection-database"
                       placeholder="default"
                       value={formData.database}
                       onChange={(e) => handleInputChange("database", e.target.value)}
@@ -567,8 +596,11 @@ export function AddConnectionDialog({
                 <>
                   <div className="grid grid-cols-3 gap-3">
                     <div className="col-span-2 space-y-1.5">
-                      <Label className="text-xs">Host</Label>
+                      <Label htmlFor="connection-host" className="text-xs">
+                        Host
+                      </Label>
                       <Input
+                        id="connection-host"
                         placeholder="localhost"
                         value={formData.host}
                         onChange={(e) => handleInputChange("host", e.target.value)}
@@ -579,8 +611,11 @@ export function AddConnectionDialog({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Port</Label>
+                      <Label htmlFor="connection-port" className="text-xs">
+                        Port
+                      </Label>
                       <Input
+                        id="connection-port"
                         placeholder={selectedDbMeta?.defaultPort || "5432"}
                         value={formData.port}
                         onChange={(e) => handleInputChange("port", e.target.value)}
@@ -594,8 +629,11 @@ export function AddConnectionDialog({
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Username</Label>
+                      <Label htmlFor="connection-username" className="text-xs">
+                        Username
+                      </Label>
                       <Input
+                        id="connection-username"
                         placeholder={selectedDbMeta?.defaultUser || "postgres"}
                         value={formData.user}
                         onChange={(e) => handleInputChange("user", e.target.value)}
@@ -606,8 +644,11 @@ export function AddConnectionDialog({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label className="text-xs">Password</Label>
+                      <Label htmlFor="connection-password" className="text-xs">
+                        Password
+                      </Label>
                       <Input
+                        id="connection-password"
                         type="password"
                         placeholder="••••••••"
                         value={formData.password}
@@ -621,8 +662,11 @@ export function AddConnectionDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Database</Label>
+                    <Label htmlFor="connection-database" className="text-xs">
+                      Database
+                    </Label>
                     <Input
+                      id="connection-database"
                       placeholder={selectedDbMeta?.defaultDatabase || "myapp"}
                       value={formData.database}
                       onChange={(e) => handleInputChange("database", e.target.value)}
@@ -669,10 +713,14 @@ export function AddConnectionDialog({
                         <div className="space-y-4 p-4 rounded-lg bg-muted/30 border border-border/50 animate-in fade-in slide-in-from-top-2 duration-200">
                           <div className="grid grid-cols-3 gap-3">
                             <div className="col-span-2 space-y-1.5">
-                              <Label className="text-xs flex items-center gap-1.5">
+                              <Label
+                                htmlFor="connection-ssh-host"
+                                className="text-xs flex items-center gap-1.5"
+                              >
                                 <Server className="h-3 w-3" /> SSH Host
                               </Label>
                               <Input
+                                id="connection-ssh-host"
                                 placeholder="ssh.example.com"
                                 value={formData.sshHost}
                                 onChange={(e) => handleInputChange("sshHost", e.target.value)}
@@ -680,8 +728,11 @@ export function AddConnectionDialog({
                               />
                             </div>
                             <div className="space-y-1.5">
-                              <Label className="text-xs">SSH Port</Label>
+                              <Label htmlFor="connection-ssh-port" className="text-xs">
+                                SSH Port
+                              </Label>
                               <Input
+                                id="connection-ssh-port"
                                 placeholder="22"
                                 value={formData.sshPort}
                                 onChange={(e) => handleInputChange("sshPort", e.target.value)}
@@ -691,10 +742,14 @@ export function AddConnectionDialog({
                           </div>
 
                           <div className="space-y-1.5">
-                            <Label className="text-xs flex items-center gap-1.5">
+                            <Label
+                              htmlFor="connection-ssh-username"
+                              className="text-xs flex items-center gap-1.5"
+                            >
                               <User className="h-3 w-3" /> SSH Username
                             </Label>
                             <Input
+                              id="connection-ssh-username"
                               placeholder="ubuntu"
                               value={formData.sshUser}
                               onChange={(e) => handleInputChange("sshUser", e.target.value)}
@@ -703,14 +758,16 @@ export function AddConnectionDialog({
                           </div>
 
                           <div className="space-y-1.5">
-                            <Label className="text-xs">Auth Method</Label>
+                            <Label htmlFor="connection-auth-method" className="text-xs">
+                              Auth Method
+                            </Label>
                             <Select
                               value={formData.sshAuthMethod}
                               onValueChange={(val: "password" | "privateKey") =>
                                 handleInputChange("sshAuthMethod", val)
                               }
                             >
-                              <SelectTrigger className="h-8 text-xs">
+                              <SelectTrigger id="connection-auth-method" className="h-8 text-xs">
                                 <SelectValue placeholder="Select method" />
                               </SelectTrigger>
                               <SelectContent>
@@ -722,10 +779,14 @@ export function AddConnectionDialog({
 
                           {formData.sshAuthMethod === "password" ? (
                             <div className="space-y-1.5">
-                              <Label className="text-xs flex items-center gap-1.5">
+                              <Label
+                                htmlFor="connection-ssh-password"
+                                className="text-xs flex items-center gap-1.5"
+                              >
                                 <Lock className="h-3 w-3" /> SSH Password
                               </Label>
                               <Input
+                                id="connection-ssh-password"
                                 type="password"
                                 placeholder="••••••••"
                                 value={formData.sshPassword}
@@ -736,11 +797,15 @@ export function AddConnectionDialog({
                           ) : (
                             <div className="space-y-3">
                               <div className="space-y-1.5">
-                                <Label className="text-xs flex items-center gap-1.5">
+                                <Label
+                                  htmlFor="connection-private-key-path"
+                                  className="text-xs flex items-center gap-1.5"
+                                >
                                   <Key className="h-3 w-3" /> Private Key Path
                                 </Label>
                                 <div className="flex gap-2">
                                   <Input
+                                    id="connection-private-key-path"
                                     placeholder="/home/user/.ssh/id_rsa"
                                     value={formData.sshPrivateKeyPath}
                                     onChange={(e) =>
@@ -752,6 +817,7 @@ export function AddConnectionDialog({
                                     type="button"
                                     variant="outline"
                                     size="sm"
+                                    aria-label="Choose private key file"
                                     className="h-8 px-2"
                                     onClick={async () => {
                                       const selected = await openDialog({
@@ -766,10 +832,14 @@ export function AddConnectionDialog({
                                 </div>
                               </div>
                               <div className="space-y-1.5">
-                                <Label className="text-xs flex items-center gap-1.5">
+                                <Label
+                                  htmlFor="connection-passphrase-optional"
+                                  className="text-xs flex items-center gap-1.5"
+                                >
                                   <Lock className="h-3 w-3" /> Passphrase (Optional)
                                 </Label>
                                 <Input
+                                  id="connection-passphrase-optional"
                                   type="password"
                                   placeholder="••••••••"
                                   value={formData.sshPassphrase}
@@ -789,7 +859,12 @@ export function AddConnectionDialog({
               ) : null}
             </div>
 
-            <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-border/40">
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-border">
               <div>
                 {!isDiscoveredMode && !initialData && (
                   <Button
@@ -815,7 +890,11 @@ export function AddConnectionDialog({
                   Cancel
                 </Button>
                 <Button onClick={handleSubmit} size="sm" disabled={isLoading}>
-                  {isLoading ? "Connecting..." : initialData ? "Save Changes" : "Connect"}
+                  {isLoading
+                    ? "Connecting..."
+                    : initialData && !isDiscoveredMode
+                      ? "Save Changes"
+                      : "Connect"}
                 </Button>
               </div>
             </div>

@@ -198,12 +198,12 @@ export function MongoCollectionRelationshipsTab({
   }
 
   return (
-    <div className="h-full flex flex-col p-4 space-y-6 overflow-y-auto">
-      <div className="flex items-center justify-between">
-        <div>
+    <div className="h-full w-full flex-1 min-w-0 flex flex-col p-4 space-y-6 overflow-y-auto">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h3 className="text-sm font-semibold flex items-center gap-2">
-            <Network className="h-4 w-4 text-primary" />
-            Relationships for &ldquo;{collection}&rdquo;
+            <Network className="h-4 w-4 shrink-0 text-primary" />
+            <span className="truncate">Relationships for &ldquo;{collection}&rdquo;</span>
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
             Outgoing foreign references and incoming dependencies for this collection.
@@ -213,7 +213,7 @@ export function MongoCollectionRelationshipsTab({
           variant="outline"
           size="sm"
           onClick={() => setManualDialogOpen(true)}
-          className="h-7 text-xs gap-1"
+          className="h-7 text-xs gap-1 shrink-0"
         >
           <Plus className="h-3 w-3" />
           Add Relationship

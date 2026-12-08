@@ -15,7 +15,8 @@ interface VerticalIconBarProps {
   onPanelChange?: (panel: PanelType) => void;
 }
 
-const globalNavigationItems = [{ icon: Home, label: "Dashboard", path: "/" }];
+const railButton =
+  "size-10 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current=page]:bg-selection aria-[current=page]:text-foreground";
 
 export default function VerticalIconBar({
   dbId,
@@ -26,105 +27,77 @@ export default function VerticalIconBar({
   const location = useLocation();
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const isGlobalActive = (path: string) => {
-    if (path === "/") {
-      return location.pathname === "/";
-    }
-    return location.pathname.includes(path);
-  };
-
-  // Database-specific panel items (only shown when dbId is provided)
   const databasePanelItems = dbId ? getDatabasePanelItems(databaseType) : [];
 
   return (
-    <nav className="fixed left-0 top-8 h-[calc(100vh-32px)] w-15 bg-sidebar/90 border-r border-sidebar-border z-40 flex flex-col items-center py-4 gap-2 backdrop-blur-xl shadow-[1px_0_0_rgba(255,255,255,0.03)_inset]">
-      {/* Global Navigation Icons */}
-      <div className="flex flex-col gap-2">
-        {globalNavigationItems.map((item) => {
-          const Icon = item.icon;
-          const active = isGlobalActive(item.path);
+    <nav
+      aria-label="Workspace navigation"
+      className="fixed bottom-2 left-[9px] top-[calc(var(--title-bar-height)+1px)] z-40 flex w-(--icon-bar-width) flex-col items-center border-r border-sidebar-border bg-sidebar py-2"
+    >
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto w-full py-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button asChild variant="ghost" size="icon" className={railButton}>
+              <Link
+                to="/"
+                aria-label="Dashboard"
+                aria-current={location.pathname === "/" ? "page" : undefined}
+              >
+                <Home />
+              </Link>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">Dashboard</TooltipContent>
+        </Tooltip>
+        {/* Database-Specific Panel Items (state-based, no navigation) */}
+        {databasePanelItems.length > 0 && (
+          <>
+            <div className="w-8 h-px shrink-0 bg-sidebar-border my-1" />
+            <div className="flex flex-col gap-1">
+              {databasePanelItems.map((item, index) => {
+                const Icon = item.icon;
+                const active = activePanel === item.panel;
+                const shortcut = index < 9 ? `Alt+${index + 1}` : undefined;
 
-          return (
-            <Tooltip key={item.path}>
-              <TooltipTrigger asChild>
-                <Link to={item.path}>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={`
-                      w-10 h-10 rounded-lg transition-all duration-150
-                      ${
-                        active
-                          ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20"
-                          : "text-sidebar-foreground/62 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                      }
-                    `}
-                  >
-                    <Icon className="h-5 w-5" />
-                  </Button>
-                </Link>
-              </TooltipTrigger>
-              <TooltipContent side="right">
-                <p>{item.label}</p>
-              </TooltipContent>
-            </Tooltip>
-          );
-        })}
+                return (
+                  <Tooltip key={item.panel}>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => onPanelChange?.(item.panel)}
+                        aria-label={item.label}
+                        aria-current={active ? "page" : undefined}
+                        aria-keyshortcuts={shortcut}
+                        className={railButton}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="right" className="flex items-center gap-1.5 font-sans">
+                      <span>{item.label}</span>
+                      {shortcut && (
+                        <kbd className="px-1 py-0.5 text-[10px] font-mono bg-muted text-muted-foreground rounded border border-border/50">
+                          {shortcut}
+                        </kbd>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
-
-      {/* Database-Specific Panel Items (state-based, no navigation) */}
-      {databasePanelItems.length > 0 && (
-        <>
-          <div className="w-8 h-px bg-sidebar-border my-2" />
-          <div className="flex flex-col gap-2">
-            {databasePanelItems.map((item, index) => {
-              const Icon = item.icon;
-              const active = activePanel === item.panel;
-              const shortcut = index < 9 ? `Alt+${index + 1}` : undefined;
-
-              return (
-                <Tooltip key={item.panel}>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => onPanelChange?.(item.panel)}
-                      className={`
-                          w-10 h-10 rounded-lg transition-all duration-150
-                          ${
-                            active
-                              ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20"
-                              : "text-sidebar-foreground/62 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                          }
-                        `}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="right" className="flex items-center gap-1.5 font-sans">
-                    <span>{item.label}</span>
-                    {shortcut && (
-                      <kbd className="px-1 py-0.5 text-[10px] font-mono bg-muted text-muted-foreground rounded border border-border/50">
-                        {shortcut}
-                      </kbd>
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* Bottom Actions */}
-      <div className="mt-auto flex flex-col items-center gap-2 mb-6">
+      <div className="shrink-0 pt-1">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setSettingsOpen(true)}
-              className="w-10 h-10 rounded-lg text-sidebar-foreground/62 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-all duration-150"
+              className={railButton}
+              aria-label="Settings"
             >
               <Settings className="h-5 w-5" />
             </Button>

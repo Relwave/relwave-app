@@ -85,12 +85,12 @@ export function MongoBulkOperationsHistory({
       {/* Filter Toolbar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-72">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute left-2.5 top-1.5 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             placeholder="Search by collection or operation ID..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-8 h-9 text-xs"
+            className="pl-8 h-7 text-ui"
             data-testid="history-search-input"
           />
         </div>
@@ -100,7 +100,7 @@ export function MongoBulkOperationsHistory({
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-2.5 py-1 text-xs shadow-xs focus-visible:outline-hidden"
+            className="h-7 rounded-md border border-control-border bg-background px-2.5 text-xs text-foreground control-focus"
             data-testid="history-type-filter"
           >
             <option value="all">All Types</option>
@@ -115,7 +115,7 @@ export function MongoBulkOperationsHistory({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-2.5 py-1 text-xs shadow-xs focus-visible:outline-hidden"
+            className="h-7 rounded-md border border-control-border bg-background px-2.5 text-xs text-foreground control-focus"
             data-testid="history-status-filter"
           >
             <option value="all">All Statuses</option>
@@ -134,7 +134,7 @@ export function MongoBulkOperationsHistory({
               variant="outline"
               disabled={expiredCount === 0}
               onClick={onClearExpired}
-              className="h-9 text-xs"
+              className="h-7 text-xs tabular-nums"
               data-testid="clear-expired-button"
             >
               Clear Expired ({expiredCount})
@@ -144,10 +144,10 @@ export function MongoBulkOperationsHistory({
       </div>
 
       {/* History Table */}
-      <div className="rounded-xl border border-border/70 overflow-hidden shadow-xs">
+      <div className="rounded-lg border border-border bg-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-muted/40 border-b border-border/70 font-semibold text-muted-foreground">
+          <table className="w-full text-left text-ui">
+            <thead className="bg-grid-header border-b border-border text-metadata font-medium text-muted-foreground">
               <tr>
                 <th className="px-3.5 py-2.5">Type</th>
                 <th className="px-3.5 py-2.5">Collection</th>
@@ -158,7 +158,7 @@ export function MongoBulkOperationsHistory({
                 <th className="px-3.5 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border/60 font-medium">
+            <tbody className="divide-y divide-border font-medium">
               {filteredOperations.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
@@ -176,7 +176,7 @@ export function MongoBulkOperationsHistory({
                   return (
                     <tr
                       key={id}
-                      className="hover:bg-muted/20 transition-colors"
+                      className="hover:bg-accent transition-colors"
                       data-testid={`history-row-${id}`}
                     >
                       {/* Type */}
@@ -186,9 +186,9 @@ export function MongoBulkOperationsHistory({
                             <Upload className="h-3.5 w-3.5 text-primary" />
                           )}
                           {entry.type === "export" && (
-                            <Download className="h-3.5 w-3.5 text-emerald-500" />
+                            <Download className="h-3.5 w-3.5 text-success" />
                           )}
-                          {!isAsync && <FileText className="h-3.5 w-3.5 text-amber-500" />}
+                          {!isAsync && <FileText className="h-3.5 w-3.5 text-warning" />}
                           <span>{entry.type}</span>
                         </div>
                       </td>
@@ -204,7 +204,7 @@ export function MongoBulkOperationsHistory({
                           {entry.status === "partial_success" ? (
                             <Badge
                               variant="outline"
-                              className="capitalize text-[10px] text-amber-500 border-amber-500/40"
+                              className="capitalize text-metadata text-warning border-warning/40 bg-warning/10"
                             >
                               Partial Success
                             </Badge>
@@ -217,7 +217,11 @@ export function MongoBulkOperationsHistory({
                                     ? "destructive"
                                     : "secondary"
                               }
-                              className="capitalize text-[10px]"
+                              className={`capitalize text-metadata ${
+                                entry.status === "completed"
+                                  ? "bg-success/10 text-success border-success/30"
+                                  : ""
+                              }`}
                             >
                               {entry.status}
                             </Badge>
@@ -225,7 +229,7 @@ export function MongoBulkOperationsHistory({
                           {isAsync && entry.isUnreachable && (
                             <Badge
                               variant="outline"
-                              className="text-[10px] text-amber-500 border-amber-500/40"
+                              className="text-metadata text-warning border-warning/40 bg-warning/10"
                             >
                               Unreachable
                             </Badge>
@@ -234,7 +238,7 @@ export function MongoBulkOperationsHistory({
                       </td>
 
                       {/* Documents */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap tabular-nums">
                         {isAsync ? (
                           <div className="flex flex-col">
                             <span>
@@ -242,13 +246,13 @@ export function MongoBulkOperationsHistory({
                               {entry.processedDocuments.toLocaleString()}
                             </span>
                             {entry.failedDocuments > 0 && (
-                              <span className="text-[10px] text-rose-500">
+                              <span className="text-metadata text-destructive">
                                 {entry.failedDocuments} failed
                               </span>
                             )}
                           </div>
                         ) : entry.status === "partial_success" ? (
-                          <span className="text-amber-500 font-medium">
+                          <span className="text-warning font-medium">
                             {entry.insertedCount ?? 0} inserted, {entry.failedCount ?? 0} failed
                           </span>
                         ) : (
@@ -260,7 +264,7 @@ export function MongoBulkOperationsHistory({
                       </td>
 
                       {/* Created */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground text-[11px]">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground text-metadata font-mono tabular-nums">
                         {new Date(isAsync ? entry.createdAt : entry.timestamp).toLocaleTimeString(
                           [],
                           {
@@ -271,10 +275,10 @@ export function MongoBulkOperationsHistory({
                       </td>
 
                       {/* Expires */}
-                      <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground text-[11px]">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground text-metadata font-mono tabular-nums">
                         {isAsync ? (
                           Date.now() > new Date(entry.expiresAt).getTime() ? (
-                            <span className="text-amber-500 font-semibold">Expired</span>
+                            <span className="text-warning font-semibold">Expired</span>
                           ) : (
                             new Date(entry.expiresAt).toLocaleTimeString([], {
                               hour: "2-digit",
@@ -305,7 +309,7 @@ export function MongoBulkOperationsHistory({
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-7 px-2 text-xs text-amber-500 hover:bg-amber-500/10"
+                              className="h-7 px-2 text-xs text-warning hover:bg-warning/10"
                               onClick={() => onRetry(id)}
                               title="Retry connection"
                             >

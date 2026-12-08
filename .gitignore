@@ -31,3 +31,9 @@ src-tauri/resources/
 
 # Internal engineering progress & scratch tracking
 PROGRESS.md
+
+reference
+UI-enhance
+docs
+.agents
+skills-lock.json

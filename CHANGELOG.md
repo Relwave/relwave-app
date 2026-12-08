@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Linear-Inspired UI Redesign (M1–M7):**
+  - **Foundation & Shell (M1–M2):** Bundled Geist Variable (`public/fonts/geist.ttf`), introduced graphite surface/action/selection/focus tokens in `src/App.css`, documented conventions in `DESIGN_SYSTEM.md`, and updated `TitleBar`, `VerticalIconBar`, `CommandPalette`, `SlideOutPanel`, and shared UI primitives.
+  - **Dashboard & Table Viewer (M3–M4):** Redesigned `WelcomeView`, `ConnectionList`, `DatabasePreview`, `DiscoveredDatabasesCard`, `AddConnectionDialog`, and SQL Table Viewer (`DataViewPanel`, `TablesExplorerPanel`, `ContentViewerPanel`, `TableStructureView`, `DataTable` workspace mode).
+  - **Core Workspaces & Builders (M4–M5):** Unified SQL Workspace (`WorkspaceHeader`, `WorkspaceSidebar`, `QueryTabBar`, `ResultsPanel`, `StatusBar`), Schema Explorer/Tree, MongoDB Workspace (`MongoDataViewPanel`, `MongoDocumentViewer`, `MongoWorkspacePanel`), ER Diagram (`TableNode`, `ERDiagramContent` with clamped `0.55` initial `fitView` zoom), SQL Query Builder, and MongoDB Aggregation/Relationship builders.
+  - **Monitoring, AI, Git, Migrations & Settings (M6–M7):** Aligned Monitoring, Charts, AI Workspace/History, Git Status/History (including local author initials badges), SQL/Mongo Migrations, Schema Diff, Index Health, Bulk Operations, Settings (short-window scrollable layout), and solid `bg-popover` overlays/menus (`InputDialog`, `ShortcutsHelp`, `ConfirmDialog`, `WhatsNewDialog`, `BridgeFailed`).
+
 ## [1.4.0] - 2026-11-29
 
 ### Added

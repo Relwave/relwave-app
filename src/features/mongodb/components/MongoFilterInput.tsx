@@ -67,21 +67,22 @@ export function MongoFilterInput({
     <div className="flex flex-col gap-1.5 w-full max-w-xl">
       <div className="flex items-center gap-2">
         <div className="relative flex-1">
-          <Filter className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground/60" />
+          <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             value={filterInput}
             onChange={(e) => onFilterInputChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder='EJSON Filter: {"status": "active"} or {"_id": {"$oid": "..."}}'
-            className="pl-9 pr-8 font-mono text-xs h-9 bg-background/50 border-border/50 focus-visible:ring-emerald-500/30"
+            className="pl-8 pr-8 font-mono text-ui h-7 bg-background border-border"
           />
           {filterInput && (
             <button
               type="button"
               onClick={onReset}
-              className="absolute right-2 top-2.5 text-muted-foreground hover:text-foreground"
+              aria-label="Clear filter"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -90,7 +91,7 @@ export function MongoFilterInput({
           size="sm"
           disabled={!validation.isValid}
           onClick={handleApply}
-          className="h-9 px-3 text-xs bg-emerald-600 hover:bg-emerald-500 text-white"
+          className="h-7 px-3 text-ui bg-action text-action-foreground hover:bg-action/90"
         >
           Apply
         </Button>
@@ -100,17 +101,17 @@ export function MongoFilterInput({
             size="sm"
             variant="outline"
             onClick={onReset}
-            className="h-9 px-2.5 text-xs text-muted-foreground"
+            className="h-7 px-2.5 text-ui text-muted-foreground"
           >
             Clear
           </Button>
         )}
       </div>
 
-      <div className="flex items-center gap-2 text-[11px]">
+      <div className="flex items-center gap-2 text-metadata">
         {filterInput.trim() ? (
           validation.isValid ? (
-            <span className="flex items-center gap-1 text-emerald-500 dark:text-emerald-400">
+            <span className="flex items-center gap-1 text-success">
               <CheckCircle2 className="h-3 w-3" /> Valid EJSON filter
             </span>
           ) : (
@@ -119,7 +120,7 @@ export function MongoFilterInput({
             </span>
           )
         ) : (
-          <span className="text-muted-foreground/60">
+          <span className="text-muted-foreground">
             Enter an Extended-JSON object to filter documents
           </span>
         )}

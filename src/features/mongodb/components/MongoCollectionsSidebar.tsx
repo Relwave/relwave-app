@@ -33,12 +33,13 @@ export function MongoCollectionsSidebar({
   }, [collections, search]);
 
   return (
-    <div className="w-64 h-full border-r border-border/40 bg-sidebar/50 flex flex-col shrink-0">
-      <div className="p-3 border-b border-border/40 flex items-center justify-between gap-2">
+    <div className="w-64 h-full border-r border-border bg-sidebar flex flex-col shrink-0">
+      <div className="p-3 border-b border-border flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-emerald-500" />
-          <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Collections ({collections.length})
+          <Layers className="h-4 w-4 text-muted-foreground" />
+          <span className="text-ui font-semibold text-foreground">Collections</span>
+          <span className="text-metadata tabular-nums text-muted-foreground">
+            ({collections.length})
           </span>
         </div>
         <div className="flex items-center gap-1">
@@ -49,7 +50,7 @@ export function MongoCollectionsSidebar({
               onClick={onCreateCollection}
               disabled={isReadOnly}
               title={isReadOnly ? "Database is read-only" : "Create new collection"}
-              className="h-6 w-6 text-muted-foreground hover:text-emerald-500 hover:bg-emerald-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Plus className="h-3.5 w-3.5" />
             </Button>
@@ -58,7 +59,7 @@ export function MongoCollectionsSidebar({
             variant="ghost"
             size="icon"
             onClick={onRefresh}
-            className="h-6 w-6 text-muted-foreground hover:text-foreground"
+            className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent"
             title="Refresh collections"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin" : ""}`} />
@@ -66,14 +67,14 @@ export function MongoCollectionsSidebar({
         </div>
       </div>
 
-      <div className="p-2 border-b border-border/30">
+      <div className="p-2 border-b border-border">
         <div className="relative">
-          <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground/60" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search collections..."
-            className="pl-8 text-xs h-8 bg-background/50 border-border/40"
+            className="pl-8 text-ui h-7 bg-background border-border"
           />
         </div>
       </div>
@@ -81,11 +82,11 @@ export function MongoCollectionsSidebar({
       <ScrollArea className="flex-1">
         <div className="p-2 space-y-0.5">
           {isLoading && collections.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">
+            <div className="py-6 text-center text-ui text-muted-foreground">
               Loading collections...
             </div>
           ) : filtered.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">
+            <div className="py-6 text-center text-ui text-muted-foreground">
               No collections found
             </div>
           ) : (
@@ -95,23 +96,23 @@ export function MongoCollectionsSidebar({
               return (
                 <div
                   key={col.name}
-                  className={`group/col w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-mono transition-colors ${
+                  className={`group/col w-full flex items-center justify-between px-2.5 h-7 rounded text-ui font-mono transition-colors ${
                     isSelected
-                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-medium"
-                      : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                      ? "bg-selection text-foreground font-medium"
+                      : "text-secondary-text hover:bg-accent hover:text-foreground"
                   }`}
                 >
                   <button
                     onClick={() => onSelectCollection(col.name)}
                     className="flex-1 flex items-center gap-2 truncate text-left"
                   >
-                    <Layers className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     <span className="truncate">{col.name}</span>
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
                     {col.type === "view" && (
-                      <span className="text-[10px] px-1 py-0.2 rounded bg-muted text-muted-foreground uppercase flex items-center gap-0.5">
+                      <span className="text-metadata tabular-nums px-1 py-0.5 rounded bg-muted text-muted-foreground uppercase flex items-center gap-0.5">
                         <Eye className="h-2.5 w-2.5" /> view
                       </span>
                     )}
@@ -124,7 +125,7 @@ export function MongoCollectionsSidebar({
                           e.stopPropagation();
                           onDropCollection(col.name);
                         }}
-                        className="h-5 w-5 opacity-0 group-hover/col:opacity-100 hover:text-destructive hover:bg-destructive/10 transition-opacity p-0"
+                        className="h-5 w-5 opacity-0 group-hover/col:opacity-100 group-focus-within/col:opacity-100 hover:text-destructive hover:bg-destructive/10 transition-opacity p-0"
                         title={`Drop ${col.name}`}
                       >
                         <Trash2 className="h-3 w-3" />

@@ -1,0 +1,62 @@
+.table-workspace .viewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.table-workspace .viewer-toolbar > :first-child {
+  order: 2;
+  margin-left: auto;
+}
+.table-workspace .viewer-toolbar > :last-child {
+  margin-top: 0;
+}
+.viewer-grid th {
+  height: 39px;
+  background: var(--grid-header);
+}
+.viewer-grid td {
+  height: 29px;
+  padding: 0 12px;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.viewer-grid tr[data-state="selected"] td {
+  background: var(--selection);
+}
+.viewer-grid tr:not([data-state="selected"]):hover td {
+  background: var(--hover);
+}
+.viewer-grid td[data-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+.viewer-grid td:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.viewer-grid td > div {
+  min-height: 28px;
+}
+.viewer-grid td button {
+  height: 24px;
+}
+.viewer-structure td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+@media (forced-colors: active) {
+  .viewer-grid tr[data-state="selected"] td {
+    border-bottom-color: Highlight;
+  }
+  .viewer-grid td[data-active="true"] {
+    outline: 1px solid Highlight;
+  }
+}
+
+.viewer-grid td[data-numeric="true"] > div > div {
+  text-align: right;
+}
+
+.viewer-explorer-scroll [data-radix-scroll-area-viewport] > div {
+  display: block !important;
+}

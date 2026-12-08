@@ -76,21 +76,19 @@ export function MongoDataViewPanel({
   } = useMongoDatabaseDetails(dbId);
 
   return (
-    <div className="h-[calc(100vh-32px)] flex flex-col overflow-hidden bg-background text-foreground">
+    <div className="h-full flex flex-col overflow-hidden bg-background text-foreground">
       {/* Top Banner / Collection Header */}
-      <div className="h-12 px-4 border-b border-border/40 flex items-center justify-between bg-sidebar/40 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-            </div>
-            <span className="font-semibold text-sm">{databaseName}</span>
+      <div className="h-11 px-4 border-b border-border flex items-center justify-between bg-background shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="font-semibold text-ui truncate">{databaseName}</span>
           </div>
 
           {selectedCollection && (
             <>
-              <span className="text-muted-foreground/40">/</span>
-              <span className="font-mono text-xs bg-muted px-2 py-0.5 rounded text-foreground font-medium">
+              <span className="text-muted-foreground">/</span>
+              <span className="font-mono text-metadata bg-muted px-2 py-0.5 rounded text-foreground font-medium truncate">
                 {selectedCollection}
               </span>
             </>
@@ -104,31 +102,31 @@ export function MongoDataViewPanel({
               setActiveTab(val as "documents" | "schema" | "indexes" | "relationships")
             }
           >
-            <TabsList className="h-8 bg-muted/60">
+            <TabsList className="h-11 bg-transparent border-b-0 gap-3">
               <TabsTrigger
                 value="documents"
-                className="text-xs gap-1.5 data-[state=active]:bg-background"
+                className="h-full text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 <FileText className="h-3.5 w-3.5" />
                 Documents
               </TabsTrigger>
               <TabsTrigger
                 value="schema"
-                className="text-xs gap-1.5 data-[state=active]:bg-background"
+                className="h-full text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 <GitBranch className="h-3.5 w-3.5" />
                 Inferred Schema
               </TabsTrigger>
               <TabsTrigger
                 value="indexes"
-                className="text-xs gap-1.5 data-[state=active]:bg-background"
+                className="h-full text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 <Layers className="h-3.5 w-3.5" />
                 Indexes
               </TabsTrigger>
               <TabsTrigger
                 value="relationships"
-                className="text-xs gap-1.5 data-[state=active]:bg-background"
+                className="h-full text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground data-[state=active]:shadow-none rounded-none bg-transparent"
               >
                 <Network className="h-3.5 w-3.5" />
                 Relationships
@@ -151,7 +149,7 @@ export function MongoDataViewPanel({
           isReadOnly={isEffectiveReadOnly}
         />
 
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 min-w-0 flex overflow-hidden">
           {!selectedCollection ? (
             <div className="flex-1 flex items-center justify-center text-center p-8 text-muted-foreground">
               Select a collection from the sidebar to view documents.

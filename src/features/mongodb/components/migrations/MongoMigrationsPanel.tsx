@@ -114,9 +114,9 @@ export function MongoMigrationsPanel({
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-background text-foreground">
       {/* Active Lock Banner (if cluster is currently leased) */}
       {isLocked && (
-        <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2.5 flex items-center justify-between text-xs text-amber-600 dark:text-amber-400 shrink-0">
+        <div className="bg-warning/10 border-b border-warning/30 px-4 py-2.5 flex items-center justify-between text-ui text-warning shrink-0">
           <div className="flex items-center gap-2">
-            <Lock className="h-4 w-4 text-amber-500 shrink-0 animate-pulse" />
+            <Lock className="h-4 w-4 text-warning shrink-0 animate-pulse" />
             <span className="font-semibold">Active Distributed Lease:</span>
             <span>
               Migration engine is currently locked by{" "}
@@ -127,20 +127,20 @@ export function MongoMigrationsPanel({
             {lockDetails?.fencingToken !== undefined && (
               <Badge
                 variant="outline"
-                className="font-mono text-[10px] border-amber-500/40 text-amber-500"
+                className="font-mono text-metadata tabular-nums border-warning/40 text-warning"
               >
                 token: {lockDetails.fencingToken}
               </Badge>
             )}
             {lockDetails?.migrationId && (
-              <span className="text-[11px] text-muted-foreground font-mono">
+              <span className="text-metadata text-muted-foreground font-mono">
                 (target: {lockDetails.migrationId})
               </span>
             )}
           </div>
 
           {lockDetails?.expiresAt && (
-            <div className="flex items-center gap-1 font-mono text-[11px]">
+            <div className="flex items-center gap-1 font-mono text-metadata tabular-nums">
               <Clock className="h-3 w-3" />
               Expires: {new Date(lockDetails.expiresAt).toLocaleTimeString()}
             </div>
@@ -150,9 +150,9 @@ export function MongoMigrationsPanel({
 
       {/* Read-Only Notice Banner */}
       {isReadOnly && (
-        <div className="bg-blue-500/10 border-b border-blue-500/20 px-4 py-2 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 shrink-0">
+        <div className="bg-selection/50 border-b border-border px-4 py-2 flex items-center justify-between text-ui text-foreground shrink-0">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 text-blue-500 shrink-0" />
+            <ShieldAlert className="h-4 w-4 text-primary shrink-0" />
             <span className="font-medium">
               Read-Only Connection: Mutation actions (Apply, Rollback) are safely disabled for this
               connection.
@@ -160,7 +160,7 @@ export function MongoMigrationsPanel({
           </div>
           <Badge
             variant="outline"
-            className="text-[10px] border-blue-500/30 text-blue-500 font-mono"
+            className="text-metadata border-border text-muted-foreground font-mono"
           >
             READ_ONLY
           </Badge>
@@ -169,7 +169,7 @@ export function MongoMigrationsPanel({
 
       {/* Manual Intervention / Uncertain Alert Banner */}
       {hasUncertainOrManualIntervention && (
-        <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 flex items-center justify-between text-xs text-destructive shrink-0">
+        <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 flex items-center justify-between text-ui text-destructive shrink-0">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
             <span className="font-medium">
@@ -177,22 +177,25 @@ export function MongoMigrationsPanel({
               state. Automated forward execution is paused.
             </span>
           </div>
-          <Badge variant="destructive" className="text-[10px] font-mono">
+          <Badge variant="destructive" className="text-metadata font-mono">
             MANUAL_INTERVENTION_REQUIRED
           </Badge>
         </div>
       )}
 
       {/* Main Header & Toolbar */}
-      <div className="p-4 border-b border-border/40 flex flex-wrap items-center justify-between gap-3 bg-sidebar/20 shrink-0">
+      <div className="p-4 border-b border-border flex flex-wrap items-center justify-between gap-3 bg-background shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-emerald-500" />
-            <span className="font-semibold text-xs text-foreground">MongoDB Migrations</span>
+            <History className="h-4 w-4 text-primary" />
+            <span className="font-semibold text-ui text-foreground">MongoDB Migrations</span>
           </div>
 
           {databaseName && (
-            <Badge variant="outline" className="font-mono text-[11px] bg-muted/60 text-foreground">
+            <Badge
+              variant="outline"
+              className="font-mono text-metadata bg-muted border-border text-foreground"
+            >
               {databaseName}
             </Badge>
           )}
@@ -201,31 +204,31 @@ export function MongoMigrationsPanel({
           <div className="flex items-center gap-1.5">
             <Badge
               variant="outline"
-              className="text-[10px] bg-muted/40 font-mono text-muted-foreground"
+              className="text-metadata bg-muted border-border font-mono tabular-nums text-muted-foreground"
             >
               Total: {totalCount}
             </Badge>
 
             <Badge
               variant="outline"
-              className="text-[10px] bg-emerald-500/10 border-emerald-500/30 text-emerald-500 font-mono"
+              className="text-metadata bg-success/10 border-success/30 text-success font-mono tabular-nums"
             >
               Applied: {appliedMigrations.length}
             </Badge>
 
             <Badge
               variant="outline"
-              className="text-[10px] bg-blue-500/10 border-blue-500/30 text-blue-500 font-mono"
+              className="text-metadata bg-selection border-border text-primary font-mono tabular-nums"
             >
               Pending: {pendingMigrations.length}
             </Badge>
 
             <Badge
               variant="outline"
-              className={`text-[10px] font-mono flex items-center gap-1 ${
+              className={`text-metadata font-mono flex items-center gap-1 ${
                 isLocked
-                  ? "bg-amber-500/10 text-amber-500 border-amber-500/30"
-                  : "bg-muted/40 text-muted-foreground"
+                  ? "bg-warning/10 text-warning border-warning/30"
+                  : "bg-muted border-border text-muted-foreground"
               }`}
             >
               {isLocked ? (
@@ -246,7 +249,7 @@ export function MongoMigrationsPanel({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-xs gap-1.5"
             onClick={() => refetch()}
             disabled={isLoading || isFetching}
             title="Refresh migration list and lock status"
@@ -258,7 +261,7 @@ export function MongoMigrationsPanel({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-xs gap-1.5"
             onClick={() => setDiffDialogOpen(true)}
             disabled={isReadOnly || !effectiveProjectId}
             title={
@@ -269,24 +272,24 @@ export function MongoMigrationsPanel({
                   : "Link a project to generate migrations from schema diff"
             }
           >
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+            <Sparkles className="h-3.5 w-3.5 text-primary" />
             Generate from Diff
           </Button>
 
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-xs gap-1.5"
             onClick={() => setValidateOpen(true)}
             title="Statically validate a manifest file"
           >
-            <FileCheck className="h-3.5 w-3.5 text-emerald-500" />
+            <FileCheck className="h-3.5 w-3.5 text-primary" />
             Validate Manifest
           </Button>
 
           <Button
             size="sm"
-            className="h-8 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+            className="h-7 text-xs gap-1.5 bg-action text-action-foreground"
             onClick={handleApplyAll}
             disabled={
               isReadOnly || pendingMigrations.length === 0 || hasUncertainOrManualIntervention
@@ -309,17 +312,17 @@ export function MongoMigrationsPanel({
 
       {/* Content Tabs */}
       <Tabs defaultValue="pending" className="flex-1 flex flex-col min-h-0">
-        <div className="px-4 border-b border-border/40 bg-sidebar/10 shrink-0">
+        <div className="px-4 border-b border-border bg-background shrink-0">
           <TabsList className="bg-transparent h-9 p-0 gap-4">
             <TabsTrigger
               value="pending"
-              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-emerald-500 rounded-none px-2 text-xs font-medium"
+              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground rounded-none px-2 text-ui font-medium tabular-nums"
             >
               Pending Migrations ({pendingMigrations.length})
             </TabsTrigger>
             <TabsTrigger
               value="applied"
-              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-emerald-500 rounded-none px-2 text-xs font-medium"
+              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:text-foreground text-muted-foreground rounded-none px-2 text-ui font-medium tabular-nums"
             >
               Applied Migrations ({appliedMigrations.length})
             </TabsTrigger>
@@ -329,12 +332,12 @@ export function MongoMigrationsPanel({
         {/* Pending Migrations Tab */}
         <TabsContent value="pending" className="flex-1 min-h-0 overflow-y-auto p-4 m-0">
           {pendingMigrations.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center p-8 text-muted-foreground text-xs space-y-2">
-              <CheckCircle2 className="h-8 w-8 text-emerald-500/70" />
+            <div className="h-full flex flex-col items-center justify-center text-center p-8 text-muted-foreground text-ui space-y-2">
+              <CheckCircle2 className="h-8 w-8 text-success/70" />
               <div className="font-semibold text-foreground text-sm">
                 All migrations are up to date
               </div>
-              <p className="max-w-xs text-muted-foreground">
+              <p className="max-w-xs text-muted-foreground text-xs">
                 No unapplied migration manifests found in{" "}
                 <code className="font-mono">migrations/mongo/</code>.
               </p>

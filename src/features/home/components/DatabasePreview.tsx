@@ -1,12 +1,4 @@
-import {
-  Zap,
-  ExternalLink,
-  MoreHorizontal,
-  Trash2,
-  CircleDot,
-  ArrowLeft,
-  Download,
-} from "lucide-react";
+import { Zap, ExternalLink, MoreHorizontal, Trash2, ArrowLeft, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -15,7 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
+import { ConnectionStatus } from "./ConnectionStatus";
 import { DatabasePreviewProps } from "../types";
 import { DatabaseOverviewPanel } from "./DatabaseOverviewPanel";
 import { DatabaseLogo } from "@/lib/databases";
@@ -28,22 +20,9 @@ import {
 import { projectService } from "@/services/bridge/project";
 import { toast } from "sonner";
 
-const DB_COLORS: Record<string, { bg: string; text: string }> = {
-  postgresql: { bg: "bg-blue-500/10", text: "text-blue-500" },
-  mysql: { bg: "bg-orange-500/10", text: "text-orange-500" },
-  mariadb: { bg: "bg-teal-500/10", text: "text-teal-500" },
-  sqlite: { bg: "bg-cyan-500/10", text: "text-cyan-500" },
-  duckdb: { bg: "bg-yellow-500/10", text: "text-yellow-600" },
-  clickhouse: { bg: "bg-amber-500/10", text: "text-amber-500" },
-};
-
-function getDbColors(type: string) {
-  return DB_COLORS[type] || { bg: "bg-primary/10", text: "text-primary" };
-}
-
 export function DatabasePreview({
   database,
-  isConnected,
+  connectionStatus,
   onTest,
   onOpen,
   onDelete,
@@ -51,6 +30,7 @@ export function DatabasePreview({
   size,
   tables,
 }: DatabasePreviewProps) {
+  const isConnected = connectionStatus === "connected";
   // Fetch linked project and its sub-resources
   const { data: project } = useProjectByDatabaseId(database.id);
   const { data: schemaData } = useProjectSchema(project?.id);
@@ -83,18 +63,13 @@ export function DatabasePreview({
   return (
     <div className="h-full flex flex-col">
       {/* Detail Header */}
-      <div className="p-6 border-b border-border/50 bg-card/45 backdrop-blur-xl">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-4">
-            <div
-              className={cn(
-                "h-14 w-14 rounded-lg flex items-center justify-center ring-1 ring-border/50 shadow-sm p-3",
-                getDbColors(database.type).bg,
-              )}
-            >
+      <div className="p-6 border-b border-border">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 max-w-full flex items-center gap-3">
+            <div className="shrink-0">
               <DatabaseLogo type={database.type} className="w-8 h-8" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="mb-2">
                 <Button
                   variant="ghost"
@@ -107,20 +82,12 @@ export function DatabasePreview({
                 </Button>
               </div>
               <div className="flex items-center gap-2">
-                <h2 className="text-xl font-semibold">{database.name}</h2>
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium",
-                    isConnected
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                      : "bg-muted text-muted-foreground",
-                  )}
-                >
-                  <CircleDot className="h-2.5 w-2.5" />
-                  {isConnected ? "Connected" : "Offline"}
-                </span>
+                <h2 title={database.name} className="truncate text-xl font-semibold">
+                  {database.name}
+                </h2>
+                <ConnectionStatus status={connectionStatus} />
               </div>
-              <p className="text-sm text-muted-foreground font-mono mt-0.5">
+              <p className="break-all text-xs text-muted-foreground font-mono mt-0.5">
                 {database.type === "sqlite" || database.type === "duckdb"
                   ? database.database
                   : `${database.host}:${database.port}/${database.database}`}
@@ -138,7 +105,12 @@ export function DatabasePreview({
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
+                <Button
+                  aria-label="Connection actions"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                >
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
@@ -173,7 +145,7 @@ export function DatabasePreview({
           size={size}
           tables={tables}
           schemaCount={schemaData?.schemas?.length}
-          hasERLayout={(erData?.nodes?.length ?? 0) > 0}
+          hasERLayout={erData ? (erData.nodes?.length ?? 0) > 0 : undefined}
           queryCount={queriesData?.queries?.length}
         />
       </div>

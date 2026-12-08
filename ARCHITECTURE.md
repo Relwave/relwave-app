@@ -810,3 +810,7 @@ Index utilization and health diagnostics are coordinated by `bridge/src/services
   - **Unused Indexes:** Flagged when `scans === 0` (or below a configurable activity threshold) on tables with non-trivial scan activity.
   - **Duplicate & Prefix-Redundant Indexes:** Detected by evaluating column sequences. An index $A$ is redundant with index $B$ if $A$'s indexed columns form an exact left-prefix of $B$'s columns, provided uniqueness rules, partial `WHERE` filters, null distinction rules (`indnullsnotdistinct`), and functional expression keys are preserved.
 - **Automated Drop Scaffolding:** `IndexHealthPanel.tsx` allows developers to select multiple unneeded indexes and click "Scaffold Drop Migration". This invokes `migration.scaffoldIndexMigration` with `operation: "drop"`, creating a timestamped, reversible project migration file (`-- +up DROP INDEX ... -- +down CREATE INDEX ...`) ready to be reviewed, committed, and safely executed.
+
+## Interface asset and styling boundary
+
+The production frontend bundles Geist Variable and its license in public/fonts. App.css owns semantic interface tokens; shared UI components consume these roles across workspaces. The isolated UI-enhance prototype remains a visual reference and supplies no production data or service implementation. Native window controls, React Query hooks, bridge RPC and persisted connection state remain owned by their existing layers.

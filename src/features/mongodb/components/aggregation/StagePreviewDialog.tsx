@@ -59,16 +59,16 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl h-[70vh] flex flex-col p-0 overflow-hidden">
-        <DialogHeader className="p-4 border-b border-border/40 shrink-0">
-          <div className="flex items-center justify-between">
+        <DialogHeader className="p-4 pr-11 border-b border-border shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <DialogTitle className="text-sm font-semibold flex items-center gap-2">
               <span>Preview Output — Stage {stageIndex + 1}</span>
-              <span className="font-mono text-xs text-primary">({currentStage?.type})</span>
+              <span className="font-mono text-ui text-primary">({currentStage?.type})</span>
             </DialogTitle>
 
             <div className="flex items-center gap-3">
               {/* Sampled Preview Toggle */}
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex items-center gap-2 text-ui">
                 <span
                   className={sampleSafety.allowed ? "text-foreground" : "text-muted-foreground/60"}
                 >
@@ -83,7 +83,7 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
 
               <Button
                 size="sm"
-                className="h-7 text-xs gap-1"
+                className="h-7 text-ui gap-1 bg-action text-action-foreground"
                 onClick={runPreview}
                 disabled={runAgg.isPending}
               >
@@ -95,14 +95,14 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
 
           {/* Safety Advisory */}
           {!sampleSafety.allowed && (
-            <div className="mt-2 text-xs text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded p-2 flex items-start gap-2">
+            <div className="mt-2 text-ui text-warning bg-warning/10 border border-warning/20 rounded p-2 flex items-start gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span>{sampleSafety.reason}</span>
             </div>
           )}
 
           {/* Computation Advisory */}
-          <div className="mt-2 text-[11px] text-muted-foreground bg-muted/40 rounded p-1.5 flex items-center gap-1.5">
+          <div className="mt-2 text-metadata text-muted-foreground bg-muted rounded p-1.5 flex items-center gap-1.5">
             <Info className="h-3.5 w-3.5 shrink-0" />
             <span>
               Preview executes with a strict 3,000ms timeout and $limit: 10. Prior pipeline stages
@@ -111,7 +111,7 @@ export const StagePreviewDialog: React.FC<StagePreviewDialogProps> = ({
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-hidden">
           <MongoResultsViewer
             result={runAgg.data}
             isLoading={runAgg.isPending}

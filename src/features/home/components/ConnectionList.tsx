@@ -1,7 +1,6 @@
 import React, { useState, useMemo } from "react";
 import {
   Plus,
-  Database,
   Search,
   Trash2,
   Zap,
@@ -37,9 +36,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { ConnectionStatus } from "./ConnectionStatus";
 import { ConnectionListProps } from "../types";
 import { Spinner } from "@/components/ui/spinner";
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card";
+import { DatabaseLogo, getDatabaseMeta } from "@/lib/databases";
 import { useConnectionGroups, ConnectionGroup } from "../hooks/useConnectionGroups";
 import {
   DndContext,
@@ -54,7 +54,12 @@ import {
   useDroppable,
   defaultDropAnimationSideEffects,
 } from "@dnd-kit/core";
-import { useSortable, SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  useSortable,
+  SortableContext,
+  verticalListSortingStrategy,
+  sortableKeyboardCoordinates,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DatabaseConnection } from "@/features/database/types";
 import { InputDialog } from "@/components/shared/InputDialog";
@@ -65,7 +70,7 @@ import { UnlinkedProjectItem } from "@/features/project/components/UnlinkedProje
 
 function DraggableConnectionItem({
   db,
-  isConnected,
+  connectionStatus,
   isSelected,
   isInGroup,
   onClick,
@@ -75,7 +80,7 @@ function DraggableConnectionItem({
   onRemoveFromGroup,
 }: {
   db: DatabaseConnection;
-  isConnected: boolean;
+  connectionStatus?: string;
   isSelected: boolean;
   isInGroup: boolean;
   onClick: () => void;
@@ -122,44 +127,42 @@ function DraggableConnectionItem({
   );
 
   return (
-    <div ref={setNodeRef} style={style} className="touch-none group/item relative">
+    <div ref={setNodeRef} style={style} className="group/item relative">
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
-            onClick={onClick}
-            onMouseEnter={onHover}
             className={cn(
-              "w-full flex items-center gap-2 px-1 py-2 rounded-md text-left transition-all duration-150 border border-transparent cursor-pointer",
-              isSelected
-                ? "bg-accent/85 text-accent-foreground border-primary/20 shadow-sm"
-                : "hover:bg-accent/45 hover:border-border/60",
-              !isConnected && "opacity-50",
+              "flex items-center gap-1 rounded-md pr-8",
+              isSelected ? "bg-selection" : "hover:bg-accent",
             )}
           >
-            <div
+            <button
               {...attributes}
               {...listeners}
-              className="p-1 hover:bg-muted rounded opacity-0 group-hover/item:opacity-100 transition-opacity cursor-grab active:cursor-grabbing"
+              aria-label={"Move " + db.name}
+              className="control-focus touch-none cursor-grab rounded p-1 text-muted-foreground opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
             >
-              <GripVertical className="h-3 w-3 text-muted-foreground/40" />
-            </div>
-            <div
-              className={cn(
-                "h-2 w-2 rounded-full shrink-0 ring-4",
-                isConnected
-                  ? "bg-emerald-500 ring-emerald-500/10 motion-safe:animate-pulse"
-                  : "bg-muted-foreground/30 ring-muted/40",
-              )}
-            />
-            <div className="flex-1 min-w-0 pr-6 ml-1">
-              <p className="text-sm font-medium truncate">{db.name}</p>
-              <p className="text-[10px] text-muted-foreground truncate font-mono flex items-center gap-1">
-                {db.type} • {db.type === "sqlite" || db.type === "duckdb" ? db.database : db.host}
-                {db.ssh && (
-                  <Shield className="h-2.5 w-2.5 text-blue-400 shrink-0" aria-label="SSH tunnel" />
-                )}
-              </p>
-            </div>
+              <GripVertical className="size-3" />
+            </button>
+            <button
+              type="button"
+              onClick={onClick}
+              onMouseEnter={onHover}
+              aria-pressed={isSelected}
+              className="control-focus flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-1 text-left"
+            >
+              <DatabaseLogo type={db.type} className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ui font-normal" title={db.name}>
+                  {db.name}
+                </span>
+                <span className="grid grid-cols-[4.25rem_1fr] items-center gap-1 text-xs text-muted-foreground">
+                  <span className="truncate">{getDatabaseMeta(db.type)?.name ?? db.type}</span>
+                  <ConnectionStatus status={connectionStatus} />
+                </span>
+              </span>
+              {db.ssh && <Shield className="size-3 shrink-0" aria-label="SSH tunnel" />}
+            </button>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-48">
@@ -185,10 +188,15 @@ function DraggableConnectionItem({
       </ContextMenu>
 
       {/* Inline Actions Dropdown */}
-      <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 transition-opacity">
+      <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 transition-opacity">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md">
+            <Button
+              aria-label={"Actions for " + db.name}
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 rounded-md"
+            >
               <MoreVertical className="h-4 w-4" />
             </Button>
           </DropdownMenuTrigger>
@@ -244,8 +252,13 @@ function DroppableGroup({
         isOver ? "bg-primary/5 border-primary/20 shadow-inner" : "",
       )}
     >
-      <div className="flex items-center group/header px-2 py-1.5">
-        <button onClick={() => onToggle(group.id)} className="p-1 hover:bg-accent rounded mr-1">
+      <div className="flex items-center group/header px-1 py-0.5">
+        <button
+          aria-label={group.name}
+          aria-expanded={!group.isCollapsed}
+          onClick={() => onToggle(group.id)}
+          className="p-1 hover:bg-accent rounded mr-1"
+        >
           {group.isCollapsed ? (
             <ChevronRight className="h-3 w-3" />
           ) : (
@@ -253,18 +266,19 @@ function DroppableGroup({
           )}
         </button>
         <Folder className="h-3.5 w-3.5 mr-2 text-primary/70" />
-        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground/80 flex-1 truncate">
+        <span className="text-xs font-medium text-muted-foreground flex-1 truncate">
           {group.name}
         </span>
-        <span className="text-[10px] text-muted-foreground/40 mr-2 font-mono">
+        <span className="text-xs text-muted-foreground mr-2 tabular-nums">
           {connections.length}
         </span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              aria-label={"Actions for " + group.name}
               variant="ghost"
               size="icon"
-              className="h-6 w-6 opacity-0 group-hover/header:opacity-100"
+              className="h-6 w-6 opacity-0 group-hover/header:opacity-100 group-focus-within/header:opacity-100"
             >
               <MoreVertical className="h-3 w-3" />
             </Button>
@@ -283,13 +297,13 @@ function DroppableGroup({
         </DropdownMenu>
       </div>
       {!group.isCollapsed && (
-        <div className="space-y-0.5 px-1">
+        <div className="space-y-0.5">
           <SortableContext
             items={connections.map((c) => c.id)}
             strategy={verticalListSortingStrategy}
           >
             {connections.length === 0 ? (
-              <div className="py-4 text-center text-[10px] text-muted-foreground/40 italic">
+              <div className="py-4 text-center text-xs text-muted-foreground">
                 Empty — drag here
               </div>
             ) : (
@@ -297,7 +311,7 @@ function DroppableGroup({
                 <DraggableConnectionItem
                   key={db.id}
                   db={db}
-                  isConnected={status.get(db.id) === "connected"}
+                  connectionStatus={status.get(db.id)}
                   isSelected={selectedDb === db.id}
                   isInGroup={true}
                   onClick={() => setSelectedDb(db.id)}
@@ -317,6 +331,25 @@ function DroppableGroup({
 
 // --- Main Component ---
 
+function UngroupedDropZone({ children }: { children: React.ReactNode }) {
+  const { isOver: isOverUngrouped, setNodeRef: setUngroupedRef } = useDroppable({
+    id: "ungrouped",
+    data: { type: "ungrouped" },
+  });
+
+  return (
+    <div
+      ref={setUngroupedRef}
+      className={cn(
+        "mt-1 first:mt-0 pt-1 first:pt-0 border-t border-border/20 rounded-lg transition-colors border border-transparent min-h-20 pb-4",
+        isOverUngrouped ? "bg-primary/5 border-primary/20 shadow-inner" : "",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ConnectionList({
   databases,
   filteredDatabases,
@@ -329,9 +362,6 @@ export function ConnectionList({
   selectedDb,
   setSelectedDb,
   status,
-  connectedCount,
-  totalTables,
-  statsLoading,
   onAddClick,
   onDatabaseHover,
   onDelete,
@@ -347,7 +377,10 @@ export function ConnectionList({
     toggleGroupCollapse,
     moveConnection,
     removeFromGroup,
-  } = useConnectionGroups(databases.map((db) => db.id));
+  } = useConnectionGroups(
+    databases.map((db) => db.id),
+    loading,
+  );
 
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -363,7 +396,7 @@ export function ConnectionList({
         distance: 8,
       },
     }),
-    useSensor(KeyboardSensor),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -379,11 +412,6 @@ export function ConnectionList({
     }
   };
 
-  const { isOver: isOverUngrouped, setNodeRef: setUngroupedRef } = useDroppable({
-    id: "ungrouped",
-    data: { type: "ungrouped" },
-  });
-
   const filteredDatabasesById = useMemo(() => {
     const map = new Map<string, DatabaseConnection>();
     filteredDatabases.forEach((db) => map.set(db.id, db));
@@ -397,13 +425,11 @@ export function ConnectionList({
   }, [ungroupedIds, filteredDatabasesById]);
 
   return (
-    <div className="w-78 border-r border-border/50 flex flex-col bg-card/55 backdrop-blur-xl h-full overflow-hidden">
+    <div className="w-64 xl:w-68 shrink-0 border-r border-border flex flex-col bg-sidebar h-full overflow-hidden">
       {/* Header */}
-      <div className="p-4 border-b border-border/50 bg-background/35">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="scroll-m-20 pb-1 text-xl font-semibold tracking-tight first:mt-0">
-            Connections
-          </h2>
+      <div className="px-3 pt-4 pb-2">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-base font-semibold leading-7 tracking-tight">Connections</h2>
           <div className="flex items-center gap-1">
             <TooltipProvider>
               <Tooltip>
@@ -412,6 +438,7 @@ export function ConnectionList({
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    aria-label="New group"
                     onClick={() => setNewGroupOpen(true)}
                   >
                     <FolderPlus className="h-4 w-4" />
@@ -431,6 +458,7 @@ export function ConnectionList({
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                      aria-label="Import project"
                       onClick={onImportClick}
                     >
                       <FolderInput className="h-4 w-4" />
@@ -449,7 +477,9 @@ export function ConnectionList({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    className="h-7 w-7 text-foreground"
+                    aria-label="Add connection"
+                    hidden={!databases.length}
                     onClick={onAddClick}
                   >
                     <Plus className="h-4 w-4" />
@@ -468,6 +498,7 @@ export function ConnectionList({
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    aria-label="Settings"
                     onClick={() => setSettingsOpen(true)}
                   >
                     <SettingsIcon className="h-4 w-4" />
@@ -481,25 +512,27 @@ export function ConnectionList({
           </div>
         </div>
         <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground/60" />
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
           <Input
             id="connection-search"
-            placeholder="Search..."
+            aria-label="Search connections"
+            placeholder="Search connections"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="h-8 pl-8 text-xs bg-background/65 border-border/60 shadow-inner focus-visible:ring-1 focus-visible:ring-primary/50"
+            className="h-8 pl-8 text-ui bg-background border-border"
           />
         </div>
       </div>
 
       {onlineFilter && (
         <div className="px-4 pb-3 pt-3 bg-background/35 border-b border-border/50">
-          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-emerald-500/10 text-emerald-500 text-[10px] font-medium border border-emerald-500/20">
+          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-success/10 text-success text-xs border border-success/25">
             <CircleDot className="h-3 w-3" />
             Filtered: Online only
             <button
+              aria-label="Clear online filter"
               onClick={() => setOnlineFilter(false)}
-              className="ml-1 hover:text-emerald-700 transition-colors"
+              className="control-focus ml-1 rounded hover:text-foreground"
             >
               <X className="h-3 w-3" />
             </button>
@@ -508,14 +541,13 @@ export function ConnectionList({
       )}
 
       {/* Database List */}
-      <div className="flex-1 overflow-y-auto py-2 custom-scrollbar">
+      <div className="flex-1 overflow-y-auto py-1 custom-scrollbar">
         {loading ? (
           <div className="flex items-center justify-center py-8">
             <Spinner className="h-5 w-5" />
           </div>
         ) : filteredDatabases.length === 0 ? (
           <div className="px-4 py-8 text-center">
-            <Database className="h-8 w-8 text-muted-foreground/30 mx-auto mb-2" />
             <p className="text-xs text-muted-foreground">
               {databases.length === 0 ? "No connections" : "No matches"}
             </p>
@@ -525,6 +557,7 @@ export function ConnectionList({
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
+              onDragCancel={() => setActiveId(null)}
               onDragStart={handleDragStart}
               onDragEnd={handleDragEnd}
             >
@@ -555,16 +588,10 @@ export function ConnectionList({
               ))}
 
               {/* Ungrouped */}
-              <div
-                ref={setUngroupedRef}
-                className={cn(
-                  "mt-2 pt-2 border-t border-border/20 rounded-lg transition-colors border border-transparent min-h-20 pb-4",
-                  isOverUngrouped ? "bg-primary/5 border-primary/20 shadow-inner" : "",
-                )}
-              >
+              <UngroupedDropZone>
                 {groups.length > 0 && (
                   <div className="px-2 mb-2">
-                    <span className="text-xs text-muted-foreground/50 lowercase">ungrouped</span>
+                    <span className="text-xs font-medium text-muted-foreground">Ungrouped</span>
                   </div>
                 )}
                 <div className="space-y-0.5">
@@ -576,7 +603,7 @@ export function ConnectionList({
                       <DraggableConnectionItem
                         key={db.id}
                         db={db}
-                        isConnected={status.get(db.id) === "connected"}
+                        connectionStatus={status.get(db.id)}
                         isSelected={selectedDb === db.id}
                         isInGroup={false}
                         onClick={() => setSelectedDb(db.id)}
@@ -587,24 +614,7 @@ export function ConnectionList({
                     ))}
                   </SortableContext>
                 </div>
-              </div>
-
-              {/* Unlinked Projects Section */}
-              {unlinkedProjects && unlinkedProjects.length > 0 && (
-                <div className="mt-4 pt-2 border-t border-border/20 rounded-lg">
-                  <div className="px-2 mb-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/50">
-                      unlinked projects
-                    </span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {unlinkedProjects.map((project) => (
-                      <UnlinkedProjectItem key={project.id} project={project} />
-                    ))}
-                  </div>
-                </div>
-              )}
-
+              </UngroupedDropZone>
               <DragOverlay
                 dropAnimation={{
                   sideEffects: defaultDropAnimationSideEffects({
@@ -638,34 +648,20 @@ export function ConnectionList({
             </DndContext>
           </div>
         )}
+        {/* Unlinked Projects Section */}
+        {unlinkedProjects && unlinkedProjects.length > 0 && (
+          <div className="mt-4 pt-2 border-t border-border/20 rounded-lg">
+            <div className="px-2 mb-2">
+              <span className="text-xs font-medium text-muted-foreground">unlinked projects</span>
+            </div>
+            <div className="space-y-0.5">
+              {unlinkedProjects.map((project) => (
+                <UnlinkedProjectItem key={project.id} project={project} />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
-
-      {/* Quick Stats Footer */}
-      <div className="p-3 border-t border-border/50 bg-background/55">
-        <div className="grid grid-cols-2 gap-2">
-          <Card className="text-center p-2 rounded-md premium-card shadow-sm">
-            <CardContent className="px-2 pb-0">
-              <CardTitle className="text-lg font-bold tabular-nums font-mono leading-none mb-1">
-                {connectedCount}/{databases.length}
-              </CardTitle>
-              <CardDescription className="text-[10px] text-muted-foreground uppercase font-bold tracking-tight text-center">
-                Online
-              </CardDescription>
-            </CardContent>
-          </Card>
-          <Card className="text-center p-2 rounded-md premium-card shadow-sm">
-            <CardContent className="px-2 pb-0">
-              <CardTitle className="text-lg font-bold tabular-nums font-mono leading-none mb-1 text-center">
-                {statsLoading ? <Spinner className="mx-auto" /> : totalTables}
-              </CardTitle>
-              <CardDescription className="text-[10px] text-muted-foreground uppercase font-bold tracking-tight text-center">
-                Tables
-              </CardDescription>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
-
       {/* Dialogs */}
       <InputDialog
         open={newGroupOpen}

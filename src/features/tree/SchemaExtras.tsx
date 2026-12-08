@@ -26,7 +26,7 @@ export const EnumSection = ({
 
   return (
     <div className="mt-3 pt-2 border-t border-border">
-      <div className="text-[10px] font-semibold text-muted-foreground uppercase mb-1 px-2">
+      <div className="text-metadata font-semibold text-muted-foreground uppercase tracking-wide mb-1 px-2">
         Enum Types
       </div>
       {groupedEnums.map((enumName) => {
@@ -36,14 +36,17 @@ export const EnumSection = ({
           <Tooltip key={enumName}>
             <TooltipTrigger asChild>
               <div
-                className={`flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs
-                                    hover:bg-accent transition-colors
-                                    ${selectedItem === key ? "bg-accent/60" : ""}`}
+                className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer text-ui
+                                    transition-colors
+                                    ${selectedItem === key ? "bg-selection text-foreground" : "hover:bg-accent"}`}
                 onClick={() => onSelect(key)}
               >
-                <List className="h-3 w-3 text-purple-600 dark:text-purple-400" />
-                <span className="text-foreground">{enumName}</span>
-                <Badge variant="outline" className="ml-auto text-[9px]">
+                <List className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                <span className="text-foreground font-mono truncate">{enumName}</span>
+                <Badge
+                  variant="outline"
+                  className="ml-auto text-metadata tabular-nums border-border"
+                >
                   {values.length}
                 </Badge>
               </div>
@@ -83,7 +86,7 @@ export const SequenceSection = ({
   onSelect,
 }: SequenceSectionProps) => (
   <div className="mt-3 pt-2 border-t border-border">
-    <div className="text-[10px] font-semibold text-muted-foreground uppercase mb-1 px-2">
+    <div className="text-metadata font-semibold text-muted-foreground uppercase tracking-wide mb-1 px-2">
       Sequences
     </div>
     {sequences.map((seq) => {
@@ -92,13 +95,13 @@ export const SequenceSection = ({
         <Tooltip key={seq.sequence_name}>
           <TooltipTrigger asChild>
             <div
-              className={`flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs
-                                hover:bg-accent transition-colors
-                                ${selectedItem === key ? "bg-accent/60" : ""}`}
+              className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer text-ui
+                                transition-colors
+                                ${selectedItem === key ? "bg-selection text-foreground" : "hover:bg-accent"}`}
               onClick={() => onSelect(key)}
             >
-              <Hash className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-foreground truncate">{seq.sequence_name}</span>
+              <Hash className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              <span className="text-foreground font-mono truncate">{seq.sequence_name}</span>
             </div>
           </TooltipTrigger>
           <TooltipContent side="right">

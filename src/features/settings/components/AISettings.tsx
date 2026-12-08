@@ -175,21 +175,27 @@ const PROVIDERS: ProviderMeta[] = [
 
 // ── Tier badge ────────────────────────────────────────────────────────────
 
-const TIER_CONFIG: Record<ModelTier, { label: string; icon: typeof Zap; className: string }> = {
+const TIER_CONFIG: Record<
+  ModelTier,
+  { label: string; icon: typeof Zap; className: string; labelClassName: string }
+> = {
   fast: {
     label: "Fast",
     icon: Zap,
-    className: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
+    className: "bg-success/10 text-success border-success/20",
+    labelClassName: "text-success",
   },
   balanced: {
     label: "Balanced",
     icon: Scale,
-    className: "bg-blue-500/10 text-blue-500 border-blue-500/20",
+    className: "bg-selection text-foreground border-border",
+    labelClassName: "text-primary",
   },
   powerful: {
     label: "Powerful",
     icon: Brain,
-    className: "bg-purple-500/10 text-purple-500 border-purple-500/20",
+    className: "bg-warning/10 text-warning border-warning/20",
+    labelClassName: "text-warning",
   },
 };
 
@@ -198,7 +204,7 @@ const TierBadge = memo(function TierBadge({ tier }: { tier: ModelTier }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded-full border",
+        "inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full border",
         className,
       )}
     >
@@ -229,7 +235,7 @@ const ModelSelector = memo(function ModelSelector({
 
   return (
     <div className="space-y-1.5">
-      <Label className="text-[11px] text-muted-foreground/70 uppercase tracking-wider font-semibold">
+      <Label className="text-metadata text-muted-foreground uppercase tracking-wider font-semibold">
         Model
       </Label>
       <DropdownMenu>
@@ -237,7 +243,7 @@ const ModelSelector = memo(function ModelSelector({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 w-full justify-between text-xs border-border/40 font-normal"
+            className="h-control w-full justify-between text-ui border-border font-normal"
           >
             <span className="flex items-center gap-2">
               <span>{selected.label}</span>
@@ -250,13 +256,13 @@ const ModelSelector = memo(function ModelSelector({
           {(["fast", "balanced", "powerful"] as ModelTier[]).map((tier) => {
             const tierOptions = byTier[tier];
             if (tierOptions.length === 0) return null;
-            const { label, icon: Icon } = TIER_CONFIG[tier];
+            const { label, icon: Icon, labelClassName } = TIER_CONFIG[tier];
             return (
               <div key={tier}>
                 <DropdownMenuLabel
                   className={cn(
-                    "text-[10px] flex items-center gap-1.5 font-semibold py-1.5",
-                    `text-${tier === "fast" ? "emerald" : tier === "balanced" ? "blue" : "purple"}-500`,
+                    "text-metadata flex items-center gap-1.5 font-semibold py-1.5",
+                    labelClassName,
                   )}
                 >
                   <Icon className="h-3 w-3" />
@@ -266,13 +272,13 @@ const ModelSelector = memo(function ModelSelector({
                   <DropdownMenuItem
                     key={opt.value}
                     className={cn(
-                      "flex items-center justify-between text-xs cursor-pointer",
-                      opt.value === selected.value && "bg-primary/8 text-primary font-medium",
+                      "flex items-center justify-between text-ui cursor-pointer",
+                      opt.value === selected.value && "bg-selection text-foreground font-medium",
                     )}
                     onClick={() => onChange(opt.value)}
                   >
                     <span>{opt.label}</span>
-                    <span className="text-[10px] font-mono text-muted-foreground/50 truncate max-w-[130px]">
+                    <span className="text-metadata font-mono text-muted-foreground truncate max-w-[130px]">
                       {opt.value}
                     </span>
                   </DropdownMenuItem>
@@ -281,7 +287,7 @@ const ModelSelector = memo(function ModelSelector({
               </div>
             );
           })}
-          <DropdownMenuLabel className="text-[10px] font-normal text-muted-foreground/50 pt-0 pb-1">
+          <DropdownMenuLabel className="text-metadata font-normal text-muted-foreground pt-0 pb-1">
             Selected: <span className="font-mono">{selected.value}</span>
           </DropdownMenuLabel>
         </DropdownMenuContent>
@@ -299,10 +305,10 @@ const StatusBadge = memo(function StatusBadge({ status }: { status: ConnectionSt
   return (
     <div
       className={cn(
-        "flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full",
-        status === "testing" && "text-muted-foreground bg-muted/50",
-        status === "ok" && "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10",
-        status === "warning" && "text-amber-600 dark:text-amber-400 bg-amber-500/10",
+        "flex items-center gap-1.5 text-metadata font-medium px-2.5 py-1 rounded-full",
+        status === "testing" && "text-muted-foreground bg-muted",
+        status === "ok" && "text-success bg-success/10",
+        status === "warning" && "text-warning bg-warning/10",
         status === "error" && "text-destructive bg-destructive/10",
       )}
     >
@@ -343,13 +349,13 @@ const SecretInput = memo(function SecretInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="pr-9 h-8 text-xs font-mono border-border/40"
+        className="pr-9 h-control text-ui font-mono border-border"
         autoComplete="off"
         spellCheck={false}
       />
       <button
         type="button"
-        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground/60 hover:text-muted-foreground transition-colors"
+        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
         onClick={() => setShow((s) => !s)}
         tabIndex={-1}
         aria-label={show ? "Hide" : "Show"}
@@ -464,13 +470,13 @@ export default function AISettings() {
     return (
       <div className="space-y-4 animate-pulse">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-muted/50" />
+          <div className="w-8 h-8 rounded-lg bg-muted" />
           <div className="space-y-1.5">
-            <div className="h-3 w-24 bg-muted/50 rounded" />
-            <div className="h-2.5 w-40 bg-muted/30 rounded" />
+            <div className="h-3 w-24 bg-muted rounded" />
+            <div className="h-2.5 w-40 bg-muted/60 rounded" />
           </div>
         </div>
-        <div className="rounded-lg border border-border/30 bg-card/30 h-36" />
+        <div className="rounded-lg border border-border bg-card h-36" />
       </div>
     );
   }
@@ -479,41 +485,41 @@ export default function AISettings() {
     <div className="space-y-4">
       {/* Section header */}
       <div className="flex items-center gap-3">
-        <div className="p-2 rounded-lg bg-primary/10 ring-1 ring-primary/20">
+        <div className="p-2 rounded-lg bg-selection border border-border">
           <Bot className="h-4 w-4 text-primary" />
         </div>
         <div>
-          <h3 className="text-sm font-semibold">AI Settings</h3>
-          <p className="text-[11px] text-muted-foreground/70 leading-none mt-0.5">
+          <h3 className="text-sm font-semibold text-foreground">AI Settings</h3>
+          <p className="text-metadata text-muted-foreground mt-0.5">
             Configure your AI provider and model. Keys stay on your machine.
           </p>
         </div>
       </div>
 
-      <div className="rounded-lg border border-border/40 bg-card/50 divide-y divide-border/30">
+      <div className="rounded-lg border border-border bg-card divide-y divide-border">
         {/* Provider selector */}
         <div className="p-4 flex items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <Label className="text-xs font-medium">Active Provider</Label>
-            <p className="text-[11px] text-muted-foreground/60">
+            <Label className="text-ui font-medium">Active Provider</Label>
+            <p className="text-metadata text-muted-foreground">
               {activeModelInfo ? `${activeModelInfo.label} · ` : ""}
               {activeProvider.label}
             </p>
             {configuredCount > 0 && (
-              <p className="text-[10px] text-muted-foreground/40 flex items-center gap-1.5 pt-0.5">
+              <p className="text-metadata text-muted-foreground flex items-center gap-1.5 pt-0.5">
                 <span className="flex items-center gap-1">
                   {configuredProviders.map((p) => (
                     <span
                       key={p.name}
                       title={`${p.label} key saved`}
-                      className="inline-flex items-center gap-0.5 text-[9px] font-medium text-emerald-500/80"
+                      className="inline-flex items-center gap-1 text-metadata font-medium text-success"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-success inline-block" />
                       {p.label.split(" ")[0]}
                     </span>
                   ))}
                 </span>
-                <span className="text-muted-foreground/30">saved</span>
+                <span className="text-muted-foreground">saved</span>
               </p>
             )}
           </div>
@@ -522,7 +528,7 @@ export default function AISettings() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-xs gap-2 border-border/40 min-w-[160px] justify-between"
+                className="h-control text-ui gap-2 border-border min-w-[160px] justify-between"
               >
                 {activeProvider.label}
                 <ChevronDown className="h-3.5 w-3.5 opacity-50" />
@@ -538,9 +544,9 @@ export default function AISettings() {
                   <DropdownMenuItem
                     key={p.name}
                     className={cn(
-                      "flex items-center gap-2 text-xs py-2",
+                      "flex items-center gap-2 text-ui py-2",
                       p.name === settings.defaultProvider &&
-                        "bg-primary/8 text-primary font-medium",
+                        "bg-selection text-foreground font-medium",
                     )}
                     onClick={() => update({ defaultProvider: p.name })}
                   >
@@ -548,18 +554,18 @@ export default function AISettings() {
                     <span
                       className={cn(
                         "w-2 h-2 rounded-full shrink-0",
-                        hasKey ? "bg-emerald-500" : "bg-muted-foreground/25",
+                        hasKey ? "bg-success" : "bg-muted-foreground/30",
                       )}
                       title={hasKey ? "API key saved" : "No key saved"}
                     />
                     <div className="flex flex-col min-w-0">
                       <span>{p.label}</span>
-                      <span className="text-[10px] text-muted-foreground font-normal">
+                      <span className="text-metadata text-muted-foreground font-normal">
                         {p.defaultModelLabel}
                       </span>
                     </div>
                     {p.name === settings.defaultProvider && (
-                      <span className="ml-auto text-[9px] text-primary/70 font-semibold uppercase tracking-wider shrink-0">
+                      <span className="ml-auto text-metadata text-primary font-semibold uppercase tracking-wider shrink-0">
                         Active
                       </span>
                     )}
@@ -569,7 +575,7 @@ export default function AISettings() {
               {configuredCount > 0 && (
                 <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-[10px] font-normal text-muted-foreground/50">
+                  <DropdownMenuLabel className="text-metadata font-normal text-muted-foreground tabular-nums">
                     {configuredCount} provider{configuredCount !== 1 ? "s" : ""} with saved keys —
                     switching won't delete them.
                   </DropdownMenuLabel>
@@ -587,7 +593,7 @@ export default function AISettings() {
               <div className="flex items-center justify-between">
                 <Label
                   htmlFor={`ai-key-${activeProvider.name}`}
-                  className="text-[11px] text-muted-foreground/70 uppercase tracking-wider font-semibold"
+                  className="text-metadata text-muted-foreground uppercase tracking-wider font-semibold"
                 >
                   API Key
                 </Label>
@@ -596,7 +602,7 @@ export default function AISettings() {
                     href={activeProvider.docsUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[10px] text-muted-foreground/50 hover:text-muted-foreground flex items-center gap-1 transition-colors"
+                    className="text-metadata text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors"
                   >
                     Get key <ExternalLink className="h-2.5 w-2.5" />
                   </a>
@@ -625,7 +631,7 @@ export default function AISettings() {
             <div key={field.field} className="space-y-1.5">
               <Label
                 htmlFor={`ai-${field.field}`}
-                className="text-[11px] text-muted-foreground/70 uppercase tracking-wider font-semibold"
+                className="text-metadata text-muted-foreground uppercase tracking-wider font-semibold"
               >
                 {field.label}
               </Label>
@@ -635,7 +641,7 @@ export default function AISettings() {
                 value={(settings[field.field] as string) ?? ""}
                 onChange={(e) => update({ [field.field]: e.target.value })}
                 placeholder={field.placeholder}
-                className="h-8 text-xs border-border/40"
+                className="h-control text-ui border-border"
                 spellCheck={false}
               />
             </div>
@@ -649,14 +655,19 @@ export default function AISettings() {
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs border-border/40"
+              className="h-7 text-ui border-border"
               onClick={handleTest}
               disabled={status === "testing"}
             >
               {status === "testing" ? <Loader2 className="h-3 w-3 animate-spin mr-1.5" /> : null}
               Test Connection
             </Button>
-            <Button size="sm" className="h-7 text-xs" onClick={handleSave} disabled={!dirty}>
+            <Button
+              size="sm"
+              className="h-7 text-ui bg-action text-action-foreground hover:bg-action/90"
+              onClick={handleSave}
+              disabled={!dirty}
+            >
               Save
             </Button>
           </div>
@@ -664,11 +675,11 @@ export default function AISettings() {
 
         {/* Warning / Notice banner */}
         {status === "warning" && statusMessage && (
-          <div className="px-4 py-3 bg-amber-500/10 border-t border-amber-500/20 flex items-start gap-2.5 text-xs text-amber-600 dark:text-amber-400">
+          <div className="px-4 py-3 bg-warning/10 border-t border-warning/20 flex items-start gap-2.5 text-ui text-warning">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-semibold leading-tight">Notice</p>
-              <p className="text-[11px] leading-relaxed text-amber-600/90 dark:text-amber-400/90 whitespace-pre-wrap">
+              <p className="text-metadata leading-relaxed text-warning/90 whitespace-pre-wrap">
                 {statusMessage}
               </p>
             </div>
@@ -677,11 +688,11 @@ export default function AISettings() {
 
         {/* Error banner */}
         {status === "error" && statusMessage && (
-          <div className="px-4 py-3 bg-destructive/10 border-t border-destructive/20 flex items-start gap-2.5 text-xs text-destructive">
+          <div className="px-4 py-3 bg-destructive/10 border-t border-destructive/20 flex items-start gap-2.5 text-ui text-destructive">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-semibold leading-tight">Connection Test Failed</p>
-              <p className="text-[11px] text-destructive/90 leading-relaxed whitespace-pre-wrap">
+              <p className="text-metadata text-destructive/90 leading-relaxed whitespace-pre-wrap">
                 {statusMessage}
               </p>
             </div>
@@ -691,11 +702,11 @@ export default function AISettings() {
 
       {/* Configure other providers (collapsed) */}
       <details className="group">
-        <summary className="cursor-pointer text-[11px] text-muted-foreground/50 hover:text-muted-foreground/80 transition-colors select-none list-none flex items-center gap-1.5">
+        <summary className="cursor-pointer text-metadata text-muted-foreground hover:text-foreground transition-colors select-none list-none flex items-center gap-1.5">
           <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
           Configure other providers
         </summary>
-        <div className="mt-3 rounded-lg border border-border/30 bg-card/30 divide-y divide-border/20">
+        <div className="mt-3 rounded-lg border border-border bg-card divide-y divide-border">
           {otherProviders.map((provider) => {
             const modelField = MODEL_FIELD[provider.name];
             const modelOptions = MODEL_OPTIONS[provider.name] ?? [];
@@ -709,7 +720,7 @@ export default function AISettings() {
                 <div className="flex items-center justify-between">
                   <Label
                     htmlFor={`ai-other-${provider.name}`}
-                    className="text-[11px] font-semibold flex items-center gap-2"
+                    className="text-metadata font-semibold flex items-center gap-2"
                   >
                     {provider.label}
                     {selectedModelInfo && <TierBadge tier={selectedModelInfo.tier} />}
@@ -719,7 +730,7 @@ export default function AISettings() {
                       href={provider.docsUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-[10px] text-muted-foreground/40 hover:text-muted-foreground flex items-center gap-1"
+                      className="text-metadata text-muted-foreground hover:text-foreground flex items-center gap-1 transition-colors"
                     >
                       Get key <ExternalLink className="h-2.5 w-2.5" />
                     </a>

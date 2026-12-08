@@ -146,24 +146,25 @@ export function MongoERDiagramViewContent({
         fitView
         attributionPosition="bottom-right"
       >
-        <Background gap={16} size={1} />
-        <Controls />
+        <Background gap={16} size={1} color="var(--border)" />
+        <Controls className="bg-card border border-border rounded-md shadow-xs [&>button]:bg-card [&>button]:border-border [&>button]:text-foreground [&>button:hover]:bg-accent" />
         <MiniMap
           nodeStrokeWidth={3}
           zoomable
           pannable
-          className="bg-card border rounded-md overflow-hidden"
+          className="bg-card border border-border rounded-md overflow-hidden"
+          nodeColor="var(--grid-header)"
         />
       </ReactFlow>
 
       {/* Legend */}
-      <div className="absolute top-4 right-4 bg-card/90 backdrop-blur border p-2.5 rounded-lg text-xs space-y-1.5 shadow-md">
+      <div className="absolute top-4 right-4 bg-card border border-border p-2.5 rounded-lg text-ui space-y-1.5 shadow-sm">
         <div className="flex items-center justify-between gap-3 mb-1">
-          <span className="font-semibold text-muted-foreground text-[10px] uppercase tracking-wider">
+          <span className="font-semibold text-muted-foreground text-metadata uppercase tracking-wider">
             Relationship Types
           </span>
           {savedLayout && (
-            <span className="text-[10px] text-muted-foreground/60 font-mono">Layout saved</span>
+            <span className="text-metadata text-muted-foreground font-mono">Layout saved</span>
           )}
         </div>
         <div className="flex items-center gap-2">

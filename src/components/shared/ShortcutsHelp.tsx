@@ -1,6 +1,8 @@
 import * as React from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
+import { getDatabasePanelItems } from "@/components/layout/panelItems";
+
 interface ShortcutItem {
   keys: string[];
   label: string;
@@ -35,25 +37,31 @@ const shortcutGroups: ShortcutGroup[] = [
       { keys: ["Ctrl", "F"], label: "Find in Data / SQL" },
     ],
   },
-  {
-    title: "Navigation",
-    shortcuts: [
-      { keys: ["Alt", "1"], label: "Data View" },
-      { keys: ["Alt", "2"], label: "SQL Workspace" },
-      { keys: ["Alt", "3"], label: "AI Workspace" },
-      { keys: ["Alt", "4..9"], label: "Panels (Query, Schema, ER...)" },
-    ],
-  },
 ];
 
 export function ShortcutsHelp({
   open,
   onOpenChange,
+  databaseType,
 }: {
+  databaseType?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const [internalOpen, setInternalOpen] = React.useState(false);
+
+  const groups = databaseType
+    ? [
+        ...shortcutGroups,
+        {
+          title: "Navigation",
+          shortcuts: getDatabasePanelItems(databaseType).map((item, index) => ({
+            keys: ["Alt", String(index + 1)],
+            label: item.label,
+          })),
+        },
+      ]
+    : shortcutGroups;
 
   // Sync with prop if provided, otherwise manage internally
   const isOpen = open !== undefined ? open : internalOpen;
@@ -63,6 +71,8 @@ export function ShortcutsHelp({
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't trigger if typing in an input or textarea
       if (
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]') ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         (e.target as HTMLElement).isContentEditable
@@ -81,29 +91,27 @@ export function ShortcutsHelp({
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
-      <DialogContent className="sm:max-w-[550px] bg-sidebar/95 backdrop-blur-xl border-sidebar-border">
+      <DialogContent className="max-h-[calc(100dvh-4rem)] overflow-y-auto sm:max-w-[550px] bg-popover border-overlay-border">
         <DialogHeader>
-          <DialogTitle className="text-xl font-bold flex items-center gap-2">
-            Keyboard Shortcuts
-          </DialogTitle>
+          <DialogTitle className="flex items-center gap-2">Keyboard Shortcuts</DialogTitle>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-8 py-4">
-          {shortcutGroups.map((group) => (
-            <div key={group.title} className="space-y-4">
-              <h3 className="text-sm font-semibold text-primary/80 uppercase tracking-wider">
+        <div className="grid grid-cols-2 gap-6 py-3">
+          {groups.map((group) => (
+            <div key={group.title} className="space-y-3">
+              <h3 className="text-metadata font-medium text-muted-foreground uppercase tracking-wider">
                 {group.title}
               </h3>
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {group.shortcuts.map((shortcut) => (
                   <div key={shortcut.label} className="flex items-center justify-between group">
-                    <span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors">
+                    <span className="text-ui text-muted-foreground group-hover:text-foreground transition-colors">
                       {shortcut.label}
                     </span>
                     <div className="flex gap-1">
                       {shortcut.keys.map((key) => (
                         <kbd
                           key={key}
-                          className="pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border border-sidebar-border bg-sidebar-accent px-1.5 font-mono text-[10px] font-medium text-sidebar-accent-foreground opacity-100"
+                          className="pointer-events-none inline-flex h-5 select-none items-center gap-1 rounded border border-border bg-card px-1.5 font-mono text-metadata font-medium text-foreground"
                         >
                           {key}
                         </kbd>
@@ -115,9 +123,13 @@ export function ShortcutsHelp({
             </div>
           ))}
         </div>
-        <div className="mt-4 pt-4 border-t border-sidebar-border text-center">
-          <p className="text-[10px] text-muted-foreground italic">
-            Press <kbd className="font-mono px-1 border rounded bg-muted/20">Esc</kbd> to close
+        <div className="mt-2 pt-3 border-t border-border text-center">
+          <p className="text-metadata text-muted-foreground">
+            Press{" "}
+            <kbd className="font-mono px-1.5 py-0.5 border border-border rounded bg-card text-foreground">
+              Esc
+            </kbd>{" "}
+            to close
           </p>
         </div>
       </DialogContent>

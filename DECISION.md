@@ -458,3 +458,7 @@ This document records the foundational architectural decisions in the RelWave co
   - _Pros:_ High accuracy recommendations informed by real execution metrics; zero PII leakage to external AI clouds; immediate translation from diagnosis to Git-tracked code.
   - _Cons:_ Literal redaction may obscure domain-specific cardinality hints from the LLM; requires active AI provider configuration.
 - **Current Status:** Implemented in `bridge/src/ai/prompts/performance-copilot.ts`, `bridge/src/handlers/aiHandlers.ts`, and `src/features/workspace/components/ExplainPlanDialog.tsx`.
+
+## Approved visual foundation — production rollout
+
+The approved isolated M3 prototype is the visual reference. Production adopts its typography, surface roles and shared component proportions while retaining existing React state, bridge services and native controls. Prototype fixtures and simulated connection behavior remain isolated. Bundled Geist is served locally from public/fonts; interface action fill and foreground accent have separate roles to preserve contrast. See DESIGN_SYSTEM.md and UI-enhance/production/IMPLEMENTATION.md for implementation status. Native acceptance remains pending.

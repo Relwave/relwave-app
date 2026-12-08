@@ -1,6 +1,6 @@
 // features/database/hooks/useRowOperations.ts
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { toast } from "sonner";
 import { databaseService } from "@/services/bridge/database";
 
@@ -17,6 +17,7 @@ export const useRowOperations = ({
   pageSize,
   refetchTableData,
 }: UseRowOperationsProps) => {
+  const searchRequest = useRef(0);
   // Search state
   const [searchTerm, setSearchTerm] = useState("");
   const [searchResults, setSearchResults] = useState<Record<string, any>[] | null>(null);
@@ -50,8 +51,9 @@ export const useRowOperations = ({
 
   // ---- Search ----
 
-  const runSearch = async (term: string, page: number) => {
+  const runSearch = async (term: string, page: number, limit = pageSize) => {
     if (!term || !selectedTable) return;
+    const request = ++searchRequest.current;
     setIsSearching(true);
     try {
       const result = await databaseService.searchTable({
@@ -60,16 +62,18 @@ export const useRowOperations = ({
         tableName: getTableName(),
         searchTerm: term,
         page,
-        pageSize,
+        pageSize: limit,
       });
+      if (request !== searchRequest.current) return;
       setSearchResults(result.rows);
       setSearchResultCount(result.total);
     } catch (err: any) {
+      if (request !== searchRequest.current) return;
       toast.error(err.message || "Search failed");
       setSearchResults(null);
       setSearchResultCount(undefined);
     } finally {
-      setIsSearching(false);
+      if (request === searchRequest.current) setIsSearching(false);
     }
   };
 
@@ -84,10 +88,19 @@ export const useRowOperations = ({
   };
 
   const handleSearchChange = (term: string) => {
+    searchRequest.current += 1;
+    setIsSearching(false);
     setSearchTerm(term);
     if (!term) {
       setSearchResults(null);
       setSearchResultCount(undefined);
+    }
+  };
+
+  const handleSearchPageSizeChange = (size: number) => {
+    if (searchResults !== null && searchTerm) {
+      setSearchPage(1);
+      runSearch(searchTerm, 1, size);
     }
   };
 
@@ -113,6 +126,7 @@ export const useRowOperations = ({
 
   const handleEditSuccess = () => {
     refetchTableData();
+    handleSearchRefresh();
     setEditDialogOpen(false);
   };
 
@@ -142,6 +156,7 @@ export const useRowOperations = ({
       });
       toast.success("Row deleted");
       refetchTableData();
+      handleSearchRefresh();
       setDeleteDialogOpen(false);
     } catch (err: any) {
       toast.error(err.message || "Delete failed");
@@ -161,6 +176,7 @@ export const useRowOperations = ({
     handleSearch,
     handleSearchChange,
     handleSearchPageChange,
+    handleSearchPageSizeChange,
     handleSearchRefresh,
 
     // Edit

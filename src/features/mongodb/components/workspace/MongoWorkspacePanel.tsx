@@ -23,6 +23,9 @@ import {
   CheckCircle2,
   AlertCircle,
   History,
+  Maximize2,
+  Minimize2,
+  X,
 } from "lucide-react";
 import type {
   MongoMqlOperation,
@@ -46,6 +49,30 @@ export const OPERATION_TEMPLATES: Record<MongoWorkspaceOpType, string> = {
 };
 
 export const MONGOSH_DEFAULT_TEMPLATE = "db.users.find({})";
+
+const SIMPLE_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+export function formatMongoshCollectionRef(collection: string): string {
+  return SIMPLE_IDENT_RE.test(collection)
+    ? `db.${collection}`
+    : `db.getCollection(${JSON.stringify(collection)})`;
+}
+
+export function replaceMongoshCollection(query: string, newCollection: string): string {
+  const target = formatMongoshCollectionRef(newCollection);
+  if (!query.trim()) {
+    return `${target}.find({})`;
+  }
+
+  const prefixPattern =
+    /^(\s*)db(?:\.(?:getCollection|collection)\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)|\[\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\]|\.[A-Za-z_$][A-Za-z0-9_$]*)(?=\s*\.)/;
+
+  if (prefixPattern.test(query)) {
+    return query.replace(prefixPattern, `$1${target}`);
+  }
+
+  return `${target}.find({})`;
+}
 
 export const EXPLAIN_SUPPORTED_OPERATIONS = new Set<MongoWorkspaceOpType>(["find", "aggregate"]);
 
@@ -80,8 +107,9 @@ export function MongoWorkspacePanel({
     null,
   );
 
-  // History drawer state
+  // History drawer & editor size state
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isEditorExpanded, setIsEditorExpanded] = useState(false);
 
   // Ref to track active connection ID to guard against race conditions on connection switch
   const activeDbIdRef = useRef(dbId);
@@ -103,9 +131,25 @@ export function MongoWorkspacePanel({
   // Sync initial collection or reset if connection dbId changes
   useEffect(() => {
     if (collections.length > 0 && !collections.some((c) => c.name === selectedCollection)) {
-      setSelectedCollection(collections[0].name);
+      const nextCollection = collections[0].name;
+      setSelectedCollection(nextCollection);
+      if (inputMode === "mongosh") {
+        setQueryText((prev) => replaceMongoshCollection(prev, nextCollection));
+      }
     }
-  }, [collections, selectedCollection]);
+  }, [collections, selectedCollection, inputMode]);
+
+  // Handle collection dropdown change
+  const handleCollectionChange = useCallback(
+    (newCollection: string) => {
+      setSelectedCollection(newCollection);
+      setValidationError(null);
+      if (inputMode === "mongosh") {
+        setQueryText((prev) => replaceMongoshCollection(prev, newCollection));
+      }
+    },
+    [inputMode],
+  );
 
   // Handle operation change in JSON mode
   const handleOperationChange = useCallback((newOp: MongoWorkspaceOpType) => {
@@ -127,7 +171,7 @@ export function MongoWorkspacePanel({
         );
         if (isDefaultJson || !queryText.trim()) {
           const col = selectedCollection || (collections[0]?.name ?? "users");
-          setQueryText(`db.${col}.find({})`);
+          setQueryText(`${formatMongoshCollectionRef(col)}.find({})`);
         }
       } else {
         if (queryText.trim().startsWith("db.") && queryText.includes(".find({})")) {
@@ -460,27 +504,25 @@ export function MongoWorkspacePanel({
     (explainMqlMutation.error ? explainMqlMutation.error.message : null);
 
   return (
-    <div className="h-[calc(100vh-32px)] flex flex-col overflow-hidden bg-background text-foreground">
+    <div className="h-full w-full min-w-0 flex flex-col overflow-hidden bg-background text-foreground">
       {/* Header bar */}
-      <div className="h-13 px-4 border-b border-border/40 flex items-center justify-between bg-sidebar/40 shrink-0 gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-            </div>
-            <span className="font-semibold text-sm">{databaseName}</span>
+      <div className="min-h-11 px-4 py-1.5 border-b border-border flex flex-wrap items-center justify-between bg-background shrink-0 gap-2">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="font-semibold text-ui truncate max-w-[160px]">{databaseName}</span>
           </div>
 
-          <span className="text-muted-foreground/40">/</span>
+          <span className="text-muted-foreground">/</span>
 
           {/* Collection selector */}
-          <div className="w-52">
+          <div className="w-44 sm:w-52">
             <Select
               value={selectedCollection}
-              onValueChange={setSelectedCollection}
+              onValueChange={handleCollectionChange}
               disabled={collectionsLoading || collections.length === 0}
             >
-              <SelectTrigger className="h-8 text-xs bg-muted/50">
+              <SelectTrigger className="h-7 text-ui bg-background border-border">
                 <SelectValue
                   placeholder={
                     collectionsLoading
@@ -493,7 +535,7 @@ export function MongoWorkspacePanel({
               </SelectTrigger>
               <SelectContent>
                 {collections.map((col) => (
-                  <SelectItem key={col.name} value={col.name} className="text-xs font-mono">
+                  <SelectItem key={col.name} value={col.name} className="text-ui font-mono">
                     {col.name}
                   </SelectItem>
                 ))}
@@ -502,14 +544,14 @@ export function MongoWorkspacePanel({
           </div>
 
           {/* Operation selector (Active in JSON mode; disabled/inferred in mongosh mode) */}
-          <div className="w-44">
+          <div className="w-40 sm:w-44">
             <Select
               value={operation}
               onValueChange={(val) => handleOperationChange(val as MongoWorkspaceOpType)}
               disabled={inputMode === "mongosh"}
             >
               <SelectTrigger
-                className="h-8 text-xs bg-muted/50 font-mono"
+                className="h-7 text-ui bg-background border-border font-mono"
                 title={
                   inputMode === "mongosh"
                     ? "In mongosh mode, operation is declared in query (e.g. db.coll.find())"
@@ -519,19 +561,19 @@ export function MongoWorkspacePanel({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="find" className="text-xs font-mono">
+                <SelectItem value="find" className="text-ui font-mono">
                   find()
                 </SelectItem>
-                <SelectItem value="aggregate" className="text-xs font-mono">
+                <SelectItem value="aggregate" className="text-ui font-mono">
                   aggregate()
                 </SelectItem>
-                <SelectItem value="countDocuments" className="text-xs font-mono">
+                <SelectItem value="countDocuments" className="text-ui font-mono">
                   countDocuments()
                 </SelectItem>
-                <SelectItem value="estimatedDocumentCount" className="text-xs font-mono">
+                <SelectItem value="estimatedDocumentCount" className="text-ui font-mono">
                   estimatedDocCount()
                 </SelectItem>
-                <SelectItem value="distinct" className="text-xs font-mono">
+                <SelectItem value="distinct" className="text-ui font-mono">
                   distinct()
                 </SelectItem>
               </SelectContent>
@@ -540,13 +582,13 @@ export function MongoWorkspacePanel({
         </div>
 
         {/* Action buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
           {/* Query History button */}
           <Button
             variant="outline"
             size="sm"
             onClick={() => setIsHistoryOpen(true)}
-            className="h-8 text-xs gap-1.5"
+            className="h-7 text-ui gap-1.5"
             title="Open Query History"
           >
             <History className="h-3.5 w-3.5 text-muted-foreground" />
@@ -566,14 +608,14 @@ export function MongoWorkspacePanel({
                     (inputMode === "json" && !isExplainSupported(operation)) ||
                     !selectedCollection
                   }
-                  className="h-8 text-xs gap-1.5"
+                  className="h-7 text-ui gap-1.5"
                 >
                   <FileSearch className="h-3.5 w-3.5 text-muted-foreground" />
                   Explain
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent side="bottom" className="max-w-xs text-xs">
+            <TooltipContent side="bottom" className="max-w-xs text-ui">
               {inputMode === "json" && !isExplainSupported(operation)
                 ? (getExplainDisabledReason(operation) ??
                   "Explain is unavailable for this operation.")
@@ -587,7 +629,7 @@ export function MongoWorkspacePanel({
               size="sm"
               variant="destructive"
               onClick={handleCancel}
-              className="h-8 text-xs gap-1.5"
+              className="h-7 text-ui gap-1.5"
               data-testid="cancel-query-button"
               title="Cancel executing query"
             >
@@ -599,12 +641,12 @@ export function MongoWorkspacePanel({
               size="sm"
               onClick={handleRunQuery}
               disabled={isExecuting || (!selectedCollection && inputMode === "json")}
-              className="h-8 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90"
+              className="h-7 text-ui gap-1.5 bg-action text-action-foreground hover:bg-action/90"
               data-testid="run-query-button"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               Run Query
-              <kbd className="ml-1 text-[10px] bg-primary-foreground/20 px-1 py-0.2 rounded font-mono">
+              <kbd className="ml-1 text-metadata bg-action-foreground/20 px-1 rounded font-mono">
                 Mod+Enter
               </kbd>
             </Button>
@@ -613,35 +655,57 @@ export function MongoWorkspacePanel({
       </div>
 
       {/* Main workspace body */}
-      <div className="flex-1 flex flex-col p-4 gap-3 overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col p-3 gap-2.5 overflow-hidden min-h-0">
         {/* Error banner */}
         {activeError && (
-          <div className="shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="font-mono break-all">{activeError}</span>
+          <div className="shrink-0 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-ui text-destructive flex items-start justify-between gap-2 max-h-20 overflow-y-auto">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span className="font-mono break-all">{activeError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setValidationError(null)}
+              className="shrink-0 text-destructive/70 hover:text-destructive p-0.5 rounded"
+              title="Dismiss error"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
         {/* Success / Status banner */}
         {statusMessage && !activeError && (
-          <div className="shrink-0 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{statusMessage}</span>
+          <div className="shrink-0 rounded-md border border-success/30 bg-success/10 px-3 py-1.5 text-ui text-success flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span className="truncate">{statusMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusMessage(null)}
+              className="shrink-0 text-success/70 hover:text-success p-0.5 rounded"
+              title="Dismiss status"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
         {/* Code Editor Pane */}
-        <div className="h-56 shrink-0 flex flex-col">
-          <div className="text-xs font-semibold text-muted-foreground mb-1.5 flex items-center justify-between">
+        <div
+          className={`${isEditorExpanded ? "h-72" : "h-44"} shrink-0 flex flex-col rounded-lg border border-border bg-card/30 overflow-hidden transition-[height] duration-150`}
+        >
+          <div className="px-3 py-1.5 border-b border-border bg-muted/20 text-ui font-semibold text-muted-foreground flex flex-wrap items-center justify-between gap-2 shrink-0">
             {/* Input Mode Selector */}
             <div className="flex items-center gap-2">
               <span className="text-muted-foreground font-medium">Input Mode:</span>
-              <div className="flex items-center border border-border/60 rounded p-0.5 bg-muted/30">
+              <div className="flex items-center border border-border rounded p-0.5 bg-sidebar">
                 <Button
                   variant={inputMode === "json" ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => handleModeChange("json")}
-                  className="h-6 px-2 text-[11px] font-mono"
+                  className="h-6 px-2 text-metadata font-mono"
                 >
                   JSON
                 </Button>
@@ -649,21 +713,37 @@ export function MongoWorkspacePanel({
                   variant={inputMode === "mongosh" ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => handleModeChange("mongosh")}
-                  className="h-6 px-2 text-[11px] font-mono"
+                  className="h-6 px-2 text-metadata font-mono"
                 >
                   mongosh
                 </Button>
               </div>
             </div>
 
-            <span className="text-[11px] font-normal text-muted-foreground/60">
-              {inputMode === "mongosh"
-                ? "Full mongosh syntax supported (e.g. db.users.find({ age: { $gt: 21 } }))"
-                : "Autocomplete available ($match, $project, $gt, etc.)"}
-            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <span className="hidden md:inline text-metadata font-normal text-muted-foreground">
+                {inputMode === "mongosh"
+                  ? "Full mongosh syntax supported (e.g. db.users.find({ age: { $gt: 21 } }))"
+                  : "Autocomplete available ($match, $project, $gt, etc.)"}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setIsEditorExpanded((prev) => !prev)}
+                className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                title={isEditorExpanded ? "Compact editor" : "Expand editor"}
+              >
+                {isEditorExpanded ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </div>
           </div>
 
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-auto p-1.5">
             <MongoMqlEditor
               value={queryText}
               onChange={setQueryText}
@@ -675,7 +755,7 @@ export function MongoWorkspacePanel({
         </div>
 
         {/* Results Viewer */}
-        <div className="flex-1 min-h-[240px] rounded-lg border border-border/50 overflow-hidden bg-background">
+        <div className="flex-1 min-h-0 rounded-lg border border-border overflow-hidden bg-background">
           <MongoResultsViewer
             result={lastResult}
             isLoading={isExecuting}

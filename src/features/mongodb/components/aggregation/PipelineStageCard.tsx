@@ -74,34 +74,37 @@ export const PipelineStageCard: React.FC<PipelineStageCardProps> = ({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "rounded-lg border bg-card/60 shadow-xs transition-all overflow-hidden",
-        stage.enabled ? "border-border/80 hover:border-border" : "border-border/40 bg-muted/20",
-        isDragging && "ring-2 ring-primary/40",
+        "rounded-lg border bg-card transition-colors overflow-hidden",
+        stage.enabled ? "border-border" : "border-border-subtle",
+        isDragging && "ring-2 ring-ring",
       )}
     >
       {/* Stage Header */}
-      <div className="h-11 px-3 flex items-center justify-between gap-2 border-b border-border/40 bg-muted/30">
+      <div className="h-11 px-3 flex items-center justify-between gap-2 border-b border-border bg-grid-header">
         <div className="flex items-center gap-2 min-w-0">
           {/* Drag Handle */}
           <button
             {...attributes}
             {...listeners}
-            className="p-1 rounded cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground hover:bg-muted"
+            className="control-focus p-1 rounded-sm cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground hover:bg-accent"
             title="Drag to reorder stage"
           >
             <GripVertical className="h-3.5 w-3.5" />
           </button>
 
           {/* Stage Order Badge */}
-          <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-mono">
+          <Badge
+            variant="outline"
+            className="h-5 px-1.5 text-metadata font-mono tabular-nums border-border"
+          >
             #{index + 1}
           </Badge>
 
           {/* Stage Operator */}
-          <span className="font-mono font-semibold text-xs text-primary">{stage.type}</span>
+          <span className="font-mono font-semibold text-ui text-primary">{stage.type}</span>
 
           {/* Stage Label */}
-          <span className="text-xs text-muted-foreground truncate">{def?.label}</span>
+          <span className="text-ui text-muted-foreground truncate">{def?.label}</span>
         </div>
 
         {/* Stage Actions */}
@@ -119,7 +122,7 @@ export const PipelineStageCard: React.FC<PipelineStageCardProps> = ({
               type="button"
               variant={stage.isRaw ? "secondary" : "ghost"}
               size="sm"
-              className="h-7 px-2 text-[11px] gap-1"
+              className="h-7 px-2 text-metadata gap-1"
               onClick={() => onToggleRaw(stage.id)}
               title="Toggle raw JSON editor"
             >
@@ -200,7 +203,7 @@ export const PipelineStageCard: React.FC<PipelineStageCardProps> = ({
       {!stage.collapsed && (
         <div className="p-3.5 space-y-3">
           {stage.isRaw ? (
-            <div className="rounded-md border border-border/60 overflow-hidden bg-background">
+            <div className="rounded-md border border-border overflow-hidden bg-background">
               <MongoMqlEditor
                 value={stage.rawJson}
                 onChange={(val) => onUpdateRawJson(stage.id, val)}
@@ -216,13 +219,13 @@ export const PipelineStageCard: React.FC<PipelineStageCardProps> = ({
           ) : null}
 
           {/* Preview Partial Pipeline Button */}
-          <div className="flex items-center justify-between pt-1 border-t border-border/40 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between pt-2 border-t border-border text-metadata text-muted-foreground">
             <span className="truncate">{def?.description}</span>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="h-6 text-[11px] gap-1 shrink-0"
+              className="h-7 text-metadata gap-1 shrink-0"
               onClick={() => onPreviewStage(index)}
               title="Preview intermediate output up to this stage"
             >

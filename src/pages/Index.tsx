@@ -55,7 +55,7 @@ const IndexContent = ({
     totalTables,
     connectedCount,
     showStatsLoading,
-    isSelectedConnected,
+    connectionError,
 
     // Mutation states
     isAdding,
@@ -90,7 +90,7 @@ const IndexContent = ({
   } = useIndexPage(bridgeReady);
 
   return (
-    <div className="h-[calc(100vh-32px)] flex flex-col app-surface text-foreground overflow-hidden">
+    <div className="h-full flex flex-col app-surface text-foreground overflow-hidden">
       <div className="flex-1 flex overflow-hidden">
         <main className="flex-1 flex overflow-hidden">
           {/* Left Panel */}
@@ -106,9 +106,6 @@ const IndexContent = ({
             selectedDb={selectedDb}
             setSelectedDb={setSelectedDb}
             status={status}
-            connectedCount={connectedCount}
-            totalTables={totalTables}
-            statsLoading={showStatsLoading}
             onAddClick={() => handleDialogClose(true)}
             onDatabaseHover={handleDatabaseHover}
             onDelete={openDeleteDialog}
@@ -117,11 +114,11 @@ const IndexContent = ({
           />
 
           {/* Right Panel */}
-          <div className="flex-1 overflow-y-auto">
+          <div className="min-w-0 flex-1 overflow-y-auto">
             {selectedDatabase ? (
               <DatabasePreview
                 database={selectedDatabase}
-                isConnected={isSelectedConnected}
+                connectionStatus={status.get(selectedDatabase.id)}
                 tables={selectedDbStats.tables}
                 size={selectedDbStats.size}
                 onTest={() => handleTestConnection(selectedDatabase.id, selectedDatabase.name)}
@@ -129,6 +126,8 @@ const IndexContent = ({
                 onDelete={() => openDeleteDialog(selectedDatabase.id, selectedDatabase.name)}
                 onBack={() => setSelectedDb(null)}
               />
+            ) : loading ? (
+              <p className="p-6 text-muted-foreground">Loading connections…</p>
             ) : (
               <WelcomeView
                 databases={databases}
@@ -150,14 +149,15 @@ const IndexContent = ({
       </div>
 
       {/* Status bar */}
-      <div className="shrink-0 h-7 border-t border-border/30 bg-background/80 backdrop-blur-xl flex items-center px-2 pl-15 gap-4 min-w-0">
+      <div className="shrink-0 h-7 border-t border-border bg-background flex items-center px-2 gap-4 min-w-0">
         <div className="flex-1" />
         <ShortcutsTrigger onClick={onShortcutsClick} />
-        <span className="text-[10px] text-muted-foreground/60 font-mono">Dashboard</span>
+        <span className="truncate text-xs text-muted-foreground">Dashboard</span>
       </div>
 
       {/* Dialogs */}
       <AddConnectionDialog
+        error={connectionError}
         open={isDialogOpen}
         onOpenChange={handleDialogClose}
         onSubmit={handleAddDatabase}

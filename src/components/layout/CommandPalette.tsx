@@ -1,22 +1,3 @@
-/**
- * CommandPalette.tsx
- *
- * Typography:
- *   UI text  → IBM Plex Sans (400 / 450 / 600)
- *   Mono     → IBM Plex Mono  — kbd hints, badges, meta/schema, search query echo
- *
- * Load both in your root HTML or global CSS:
- *   <link rel="preconnect" href="https://fonts.googleapis.com" />
- *   <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
- *   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
- *
- * Or in global CSS:
- *   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
- *
- *   .font-sans   { font-family: 'IBM Plex Sans', sans-serif; }
- *   .font-mono { font-family: 'IBM Plex Mono', monospace; }
- */
-
 import * as React from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
@@ -31,16 +12,17 @@ import {
   Plus,
   Search,
   Clock,
-  Zap,
 } from "lucide-react";
 
 import { Command } from "cmdk";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useDatabases, useTables } from "@/features/project/hooks/useDbQueries";
 import { useProjects } from "@/features/project/hooks/useProjectQueries";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "@/features/settings/components";
+import { themeVariants } from "@/lib/themes";
+import { getDatabasePanelItems } from "./panelItems";
 import { DatabaseLogo } from "@/lib/databases";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -60,15 +42,6 @@ interface RecentItem {
 
 const RECENT_ITEMS_KEY = "relwave-recent-commands";
 const MAX_RECENT = 5;
-const THEME_VARIANTS = ["blue", "purple", "green", "orange", "zinc"] as const;
-
-const TYPE_COLORS: Record<ItemType, string> = {
-  page: "bg-sky-500/10     text-sky-400     border-sky-500/20",
-  connection: "bg-violet-500/10  text-violet-400  border-violet-500/20",
-  project: "bg-amber-500/10   text-amber-400   border-amber-500/20",
-  action: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
-  table: "bg-rose-500/10    text-rose-400    border-rose-500/20",
-};
 
 const TYPE_LABELS: Record<ItemType, string> = {
   page: "PAGE",
@@ -80,18 +53,13 @@ const TYPE_LABELS: Record<ItemType, string> = {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-/**
- * Monospaced badge — uppercase, tight tracking, very small.
- * Uses IBM Plex Mono so the letters feel "typed", matching the DB-tool context.
- */
 function ItemBadge({ type }: { type: ItemType }) {
   return (
     <span
       className={cn(
-        // font-mono resolves to IBM Plex Mono via your global CSS / Tailwind config
         "ml-auto shrink-0 rounded border px-1.5 py-[2px]",
         "font-mono text-[9.5px] font-medium tracking-[0.12em]",
-        TYPE_COLORS[type],
+        "border-border text-muted-foreground",
       )}
     >
       {TYPE_LABELS[type]}
@@ -99,21 +67,16 @@ function ItemBadge({ type }: { type: ItemType }) {
   );
 }
 
-/**
- * Keyboard hint keys.
- * IBM Plex Mono at 10px with medium weight is the gold standard for kbd glyphs.
- */
 function KbdHint({ keys }: { keys: string[] }) {
   return (
     <div className="flex items-center gap-0.5">
       {keys.map((k, i) => (
         <React.Fragment key={k}>
-          {i > 0 && <span className="font-mono text-[9px] text-muted-foreground/40 mx-px">+</span>}
+          {i > 0 && <span className="font-mono text-[9px] text-muted-foreground mx-px">+</span>}
           <kbd
             className={cn(
               "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded border",
               "border-sidebar-border bg-sidebar px-1",
-              // IBM Plex Mono — characters are narrower so ↑↓↵ sit better
               "font-mono text-[10px] font-medium text-muted-foreground/70",
               "leading-none",
             )}
@@ -130,29 +93,19 @@ function KbdHint({ keys }: { keys: string[] }) {
 function EmptyState({ query }: { query: string }) {
   return (
     <div className="flex flex-col items-center gap-3 py-10 text-center">
-      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-sidebar-border text-muted-foreground/40">
+      <div className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-sidebar-border text-muted-foreground">
         <Search className="h-3.5 w-3.5" />
       </div>
       <div className="space-y-0.5">
-        {/* IBM Plex Sans 500 — slightly heavier so it reads as a label, not body */}
         <p className="font-sans text-[13px] font-medium text-foreground/50 tracking-tight">
           No results
         </p>
-        {/* IBM Plex Mono for the echoed query — makes the search term look "literal" */}
-        <p className="font-mono text-[11px] text-muted-foreground/40">&ldquo;{query}&rdquo;</p>
+        <p className="font-mono text-[11px] text-muted-foreground">&ldquo;{query}&rdquo;</p>
       </div>
     </div>
   );
 }
 
-/**
- * Highlights the matched substring in a result label.
- * Non-matching text: IBM Plex Sans 400 (normal weight).
- * Matching text:     IBM Plex Sans 600 (semibold) + primary color.
- *
- * We do NOT switch to a heavier weight class on the whole string to avoid
- * layout shift as the user types — only the matched slice gets heavier.
- */
 function HighlightMatch({ text, query }: { text: string; query: string }) {
   if (!query.trim()) return <>{text}</>;
 
@@ -175,6 +128,7 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
 
 export function CommandPalette() {
   const [open, setOpen] = React.useState(false);
+  const opener = React.useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
   const navigate = useNavigate();
@@ -224,16 +178,29 @@ export function CommandPalette() {
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "k" && (e.metaKey || e.ctrlKey)) {
+        if (
+          e.defaultPrevented ||
+          (!open && document.querySelector('[role="dialog"], [role="alertdialog"]'))
+        )
+          return;
+        if (!open)
+          opener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
         e.preventDefault();
         setOpen((v) => !v);
       }
     };
+    const show = () => setOpen(true);
+    window.addEventListener("relwave:open-command-palette", show);
     document.addEventListener("keydown", down);
-    return () => document.removeEventListener("keydown", down);
-  }, []);
+    return () => {
+      document.removeEventListener("keydown", down);
+      window.removeEventListener("relwave:open-command-palette", show);
+    };
+  }, [open]);
 
   React.useEffect(() => {
-    if (!open) setTimeout(() => setSearch(""), 200);
+    if (!open) setSearch("");
   }, [open]);
 
   const runCommand = React.useCallback(
@@ -261,6 +228,12 @@ export function CommandPalette() {
     return databases.find((d) => d.id === dbId);
   }, [dbId, databases]);
 
+  const workspace =
+    activeDatabase &&
+    getDatabasePanelItems(activeDatabase.type).find(
+      (item) => item.panel === "sql-workspace" || item.panel === "mongo-workspace",
+    );
+
   const contextLabel = React.useMemo(() => {
     if (!dbId) return null;
     return activeDatabase ? activeDatabase.name : dbId;
@@ -270,10 +243,23 @@ export function CommandPalette() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
+        aria-describedby={undefined}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (
+            opener.current?.isConnected &&
+            !document.querySelector(
+              '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+            )
+          )
+            opener.current.focus();
+        }}
         showCloseButton={false}
-        className="overflow-hidden p-0 shadow-2xl border-sidebar-border bg-sidebar/95 backdrop-blur-xl max-w-[560px]"
+        className="overflow-hidden p-0 shadow-2xl border-sidebar-border bg-popover max-w-[560px]"
       >
+        <DialogTitle className="sr-only">Command palette</DialogTitle>
         <Command
+          label="Search commands"
           className="flex h-full w-full flex-col overflow-hidden rounded-md bg-transparent"
           shouldFilter
           loop
@@ -286,9 +272,8 @@ export function CommandPalette() {
               placeholder="Search commands, pages, connections…"
               className={cn(
                 "flex h-12 w-full bg-transparent py-3 outline-none",
-                // IBM Plex Sans 400, slightly larger than item text for prominence
                 "font-sans text-[14px] font-normal tracking-[-0.01em]",
-                "placeholder:text-muted-foreground/40 text-foreground",
+                "placeholder:text-muted-foreground text-foreground",
               )}
               value={search}
               onValueChange={setSearch}
@@ -303,14 +288,16 @@ export function CommandPalette() {
                 )}
               >
                 <DatabaseLogo type={activeDatabase?.type} className="w-3.5 h-3.5 shrink-0" />
-                {contextLabel}
+                <span className="max-w-36 truncate" title={contextLabel}>
+                  {contextLabel}
+                </span>
               </div>
             )}
 
             {isSearching && (
               <button
                 onClick={() => setSearch("")}
-                className="font-sans text-[11px] font-medium text-muted-foreground/50 hover:text-muted-foreground transition-colors shrink-0"
+                className="font-sans text-[11px] font-medium text-muted-foreground hover:text-muted-foreground transition-colors shrink-0"
               >
                 Clear
               </button>
@@ -318,7 +305,7 @@ export function CommandPalette() {
           </div>
 
           {/* ── List ─────────────────────────────────────────────────────── */}
-          <Command.List className="max-h-[420px] overflow-y-auto overflow-x-hidden p-1.5 scrollbar-thin">
+          <Command.List className="max-h-[min(420px,calc(100dvh-9rem))] overflow-y-auto overflow-x-hidden p-1.5 scrollbar-thin">
             <Command.Empty>{<EmptyState query={search} />}</Command.Empty>
 
             {/* Recent */}
@@ -331,7 +318,7 @@ export function CommandPalette() {
                     action={
                       <button
                         onClick={clearRecent}
-                        className="font-mono text-[9.5px] tracking-wide text-muted-foreground/40 hover:text-muted-foreground/70 transition-colors uppercase"
+                        className="font-mono text-[9.5px] tracking-wide text-muted-foreground hover:text-muted-foreground/70 transition-colors uppercase"
                       >
                         Clear
                       </button>
@@ -344,7 +331,7 @@ export function CommandPalette() {
                   return (
                     <CommandItem
                       key={`recent-${item.id}`}
-                      valuePrefix="recent-"
+                      itemId={`recent-${item.id}`}
                       iconNode={
                         item.type === "connection" ? (
                           <DatabaseLogo type={itemDbType} className="w-3.5 h-3.5 shrink-0" />
@@ -361,7 +348,9 @@ export function CommandPalette() {
                       type={item.type}
                       query={search}
                       onSelect={() => {
-                        if (item.path) runCommand(() => navigate(item.path!), item);
+                        if (item.path === "/settings")
+                          runCommand(() => setSettingsOpen(true), item);
+                        else if (item.path) runCommand(() => navigate(item.path!), item);
                       }}
                     />
                   );
@@ -405,6 +394,7 @@ export function CommandPalette() {
                 {databases.map((db) => (
                   <CommandItem
                     key={db.id}
+                    itemId={db.id}
                     iconNode={<DatabaseLogo type={db.type} className="w-3.5 h-3.5 shrink-0" />}
                     label={db.name}
                     type="connection"
@@ -432,6 +422,7 @@ export function CommandPalette() {
                 {tables.map((table) => (
                   <CommandItem
                     key={`${dbId}-${table.schema}-${table.name}`}
+                    itemId={JSON.stringify([table.schema, table.name])}
                     icon={TableIcon}
                     label={table.name}
                     type="table"
@@ -449,6 +440,7 @@ export function CommandPalette() {
                 {projects.map((project) => (
                   <CommandItem
                     key={project.id}
+                    itemId={project.id}
                     icon={FolderOpen}
                     label={project.name}
                     type="project"
@@ -478,16 +470,16 @@ export function CommandPalette() {
                 }
               />
 
-              {dbId && (
+              {dbId && workspace && (
                 <CommandItem
                   icon={Terminal}
-                  label="Open SQL Workspace"
+                  label={`Open ${workspace.label}`}
                   type="action"
                   query={search}
                   meta={contextLabel ?? dbId}
                   onSelect={() =>
                     runCommand(() =>
-                      navigate(`/${dbId}`, { state: { activePanel: "sql-workspace" } }),
+                      navigate(`/${dbId}`, { state: { activePanel: workspace.panel } }),
                     )
                   }
                 />
@@ -501,11 +493,11 @@ export function CommandPalette() {
                 onSelect={() => runCommand(() => setTheme(theme === "light" ? "dark" : "light"))}
               />
 
-              {THEME_VARIANTS.map((variant) => (
+              {Object.entries(themeVariants).map(([variant, name]) => (
                 <CommandItem
                   key={`theme-${variant}`}
                   icon={Palette}
-                  label={`Theme: ${variant.charAt(0).toUpperCase() + variant.slice(1)}`}
+                  label={`Theme: ${name}`}
                   type="action"
                   query={search}
                   onSelect={() =>
@@ -529,15 +521,13 @@ export function CommandPalette() {
               ].map(({ keys, label }) => (
                 <span key={label} className="flex items-center gap-1.5">
                   <KbdHint keys={keys} />
-                  {/* IBM Plex Sans 400, very small, subdued */}
-                  <span className="font-sans text-[10.5px] text-muted-foreground/40">{label}</span>
+                  <span className="font-sans text-[10.5px] text-muted-foreground">{label}</span>
                 </span>
               ))}
             </div>
 
             <div className="flex items-center gap-1.5">
-              <Zap className="h-2.5 w-2.5 text-muted-foreground/30" />
-              <KbdHint keys={["⌘", "K"]} />
+              <KbdHint keys={[/Mac/i.test(navigator.platform) ? "⌘" : "Ctrl", "K"]} />
             </div>
           </div>
         </Command>
@@ -549,12 +539,6 @@ export function CommandPalette() {
 
 // ─── GroupHeading ─────────────────────────────────────────────────────────────
 
-/**
- * Section group labels.
- * IBM Plex Sans 600, 10px, very wide tracking + uppercase — the classic
- * "nav section label" pattern, but with Plex's geometric punch.
- * mono=true switches to IBM Plex Mono (used for table names that are identifiers).
- */
 function GroupHeading({
   label,
   icon,
@@ -572,8 +556,8 @@ function GroupHeading({
         className={cn(
           "flex items-center gap-1.5",
           mono
-            ? "font-mono text-[10px] font-medium tracking-[0.06em] text-muted-foreground/50"
-            : "font-sans  text-[10px] font-semibold tracking-[0.1em] text-muted-foreground/50 uppercase",
+            ? "font-mono text-[10px] font-medium tracking-[0.06em] text-muted-foreground"
+            : "font-sans  text-[10px] font-semibold tracking-[0.1em] text-muted-foreground uppercase",
         )}
       >
         {icon}
@@ -595,11 +579,7 @@ interface CommandItemProps {
   meta?: string;
   suffix?: React.ReactNode;
   onSelect: () => void;
-  /** Prefix injected into cmdk's `value` to prevent deduplication collisions.
-   *  Recent items must pass "recent-" so they don't share a value key with the
-   *  same item appearing in its real group — cmdk silently skips duplicates,
-   *  which breaks ↑↓ keyboard navigation whenever the Recent section is shown. */
-  valuePrefix?: string;
+  itemId?: string;
 }
 
 function CommandItem({
@@ -611,46 +591,36 @@ function CommandItem({
   meta,
   suffix,
   onSelect,
-  valuePrefix = "",
+  itemId,
 }: CommandItemProps) {
   return (
     <Command.Item
-      value={`${valuePrefix}${type}-${label}`}
+      value={JSON.stringify([type, itemId ?? label, label])}
       onSelect={onSelect}
       className={cn(
         "group flex cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-[7px]",
         "outline-none transition-colors",
-        "data-[selected='true']:bg-primary/10 data-[selected='true']:text-foreground",
-        "text-foreground/75 hover:bg-sidebar-accent",
+        "data-[selected='true']:bg-selection data-[selected='true']:text-foreground",
+        "text-foreground",
       )}
     >
-      {/* Tinted icon tile */}
       <div
         className={cn(
           "flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded border",
           type === "connection"
             ? "border-sidebar-border/80 bg-background/50 shadow-2xs"
-            : TYPE_COLORS[type],
+            : "border-border text-muted-foreground",
         )}
       >
         {iconNode ? iconNode : Icon ? <Icon className="h-3 w-3" /> : null}
       </div>
 
-      {/* Label — IBM Plex Sans 450 (between regular and medium) */}
-      <span
-        className={cn(
-          "flex-1 truncate font-sans text-[13px] leading-none",
-          // font-[450] is supported in Tailwind v3.3+ via arbitrary value
-          // Falls back gracefully to 400 on older setups
-          "font-[450] tracking-[-0.005em]",
-        )}
-      >
+      <span className="flex-1 truncate text-ui">
         <HighlightMatch text={label} query={query} />
       </span>
 
-      {/* Meta — IBM Plex Mono, very subdued */}
       {meta && (
-        <span className="shrink-0 truncate font-mono text-[10.5px] text-muted-foreground/40 max-w-[130px]">
+        <span className="shrink-0 truncate font-mono text-[10.5px] text-muted-foreground max-w-[130px]">
           {meta}
         </span>
       )}

@@ -75,7 +75,7 @@ export default function InsertDataDialog({
           onValueChange={(val) => handleInputChange(col.name, val)}
           disabled={isNullChecked}
         >
-          <SelectTrigger className="text-sm h-8">
+          <SelectTrigger id={`insert-${col.name}`} className="text-sm h-8">
             <SelectValue placeholder={`Select from ${fk.target_table}...`} />
           </SelectTrigger>
           <SelectContent>
@@ -102,6 +102,7 @@ export default function InsertDataDialog({
     // Regular input
     return (
       <Input
+        id={`insert-${col.name}`}
         value={formData[col.name] || ""}
         onChange={(e) => handleInputChange(col.name, e.target.value)}
         placeholder={getPlaceholder(col)}
@@ -136,7 +137,7 @@ export default function InsertDataDialog({
                 return (
                   <div key={col.name} className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-medium">
+                      <Label htmlFor={`insert-${col.name}`} className="text-xs font-medium">
                         {col.name}
                         {col.nullable && !col.defaultValue && (
                           <span className="text-destructive ml-1">*</span>

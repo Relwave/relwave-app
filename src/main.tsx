@@ -2,13 +2,13 @@ import { createRoot } from "react-dom/client";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Index from "./pages/Index";
 import DatabaseDetail from "./pages/DatabaseDetails";
 import NotFound from "./pages/NotFound";
 import { ThemeProvider } from "./components/providers/ThemeProvider";
 import { useBridgeInit } from "@/services/bridge/useBridgeInit";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { DeveloperContextMenu } from "./components/dev/DeveloperContextMenu";
 import { UpdateNotification } from "./components/shared/UpdateNotification";
 import { WhatsNewDialog } from "./components/shared/WhatsNewDialog";
@@ -35,36 +35,6 @@ function ThemeVariantInitializer() {
     }
   }, []);
   return null;
-}
-
-function AnimatedRoutes() {
-  const location = useLocation();
-  const [displayLocation, setDisplayLocation] = useState(location);
-  const [transitionStage, setTransitionStage] = useState<"in" | "out">("in");
-
-  useEffect(() => {
-    if (location.pathname === displayLocation.pathname) {
-      return;
-    }
-
-    setTransitionStage("out");
-    const timer = window.setTimeout(() => {
-      setDisplayLocation(location);
-      setTransitionStage("in");
-    }, 130);
-
-    return () => window.clearTimeout(timer);
-  }, [location, displayLocation.pathname]);
-
-  return (
-    <div className={`route-transition route-transition--${transitionStage}`}>
-      <Routes location={displayLocation}>
-        <Route path="/" element={<Index />} />
-        <Route path="/:id" element={<DatabaseDetail />} />
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </div>
-  );
 }
 
 function AppRoot() {
@@ -100,9 +70,15 @@ function AppRoot() {
             <Toaster />
             <BrowserRouter>
               <TitleBar />
-              <div className="pt-8">
+              <div className="h-dvh bg-sidebar pt-(--title-bar-height) px-2 pb-2 flex flex-col">
                 <CommandPalette />
-                <AnimatedRoutes />
+                <div className="min-h-0 flex-1 overflow-hidden rounded-[9px] border border-border bg-background">
+                  <Routes>
+                    <Route path="/" element={<Index />} />
+                    <Route path="/:id" element={<DatabaseDetail />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </div>
               </div>
             </BrowserRouter>
           </DeveloperContextMenu>

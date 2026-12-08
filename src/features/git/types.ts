@@ -54,6 +54,9 @@ export interface GitLogEntry {
   /** Author name */
   author: string;
 
+  /** Author email */
+  authorEmail?: string;
+
   /** Commit date as ISO string */
   date: string;
 

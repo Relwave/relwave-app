@@ -116,7 +116,7 @@ const ChartRendererComponent = ({ chartType, xAxis, yAxis: _yAxis, data }: Chart
   const commonTooltip = (
     <ChartTooltip
       cursor={{ fill: "var(--color-muted)", opacity: 0.3, radius: 4 }}
-      content={<ChartTooltipContent hideLabel className="text-[11px]" />}
+      content={<ChartTooltipContent hideLabel className="text-metadata" />}
     />
   );
 
@@ -196,7 +196,9 @@ const ChartRendererComponent = ({ chartType, xAxis, yAxis: _yAxis, data }: Chart
     return (
       <ChartContainer config={chartConfig} className="h-80 w-full">
         <PieChart>
-          <ChartTooltip content={<ChartTooltipContent nameKey="name" className="text-[11px]" />} />
+          <ChartTooltip
+            content={<ChartTooltipContent nameKey="name" className="text-metadata" />}
+          />
           <Pie
             data={top}
             dataKey="value"
@@ -227,7 +229,7 @@ const ChartRendererComponent = ({ chartType, xAxis, yAxis: _yAxis, data }: Chart
             content={
               <ChartLegendContent
                 nameKey="name"
-                className="text-[10px] flex-wrap gap-x-4 gap-y-1.5 mt-2"
+                className="mt-2 flex-wrap gap-x-4 gap-y-1.5 text-metadata"
               />
             }
           />

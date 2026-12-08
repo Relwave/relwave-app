@@ -14,12 +14,12 @@ export const DUCKDB_COUNT_TABLES = `
 `;
 
 /**
- * Estimate database size using duckdb_memory_usage().
- * Returns memory_usage_bytes as a single row.
- * NOTE: PRAGMA database_size is NOT supported in DuckDB.
+ * Estimate in-memory database size using duckdb_memory().
+ * Returns total memory_usage_bytes as a single row.
+ * NOTE: PRAGMA database_size is NOT supported as a scalar query, and duckdb_memory_usage()
+ * does not exist in DuckDB 1.5+.
  */
 export const DUCKDB_DATABASE_SIZE = `
-  SELECT memory_usage AS memory_usage
-  FROM duckdb_memory_usage()
-  LIMIT 1;
+  SELECT CAST(COALESCE(SUM(memory_usage_bytes), 0) AS DOUBLE) AS memory_usage
+  FROM duckdb_memory();
 `;

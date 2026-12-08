@@ -70,7 +70,7 @@ export function DeleteConnectionDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="sm:max-w-[425px]"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-[425px]"
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             const target = e.target as HTMLElement;
@@ -166,7 +166,7 @@ export function DeleteConnectionDialog({
           )}
         </div>
 
-        <DialogFooter className="gap-2 sm:gap-0 mt-4">
+        <DialogFooter className="gap-2 mt-4">
           {step === 1 ? (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isDeleting}>

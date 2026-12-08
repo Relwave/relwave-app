@@ -590,7 +590,7 @@ export function MongoBulkExportDialog({
                 </div>
               </div>
 
-              <DialogFooter className="gap-2 sm:gap-0">
+              <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
@@ -743,7 +743,7 @@ export function MongoBulkExportDialog({
                 )}
               </div>
 
-              <DialogFooter className="gap-2 sm:gap-0">
+              <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={resetExport} disabled={saveStatus === "saving"}>
                   Discard
                 </Button>
@@ -854,7 +854,7 @@ export function MongoBulkExportDialog({
                 </div>
               </div>
 
-              <DialogFooter className="gap-2 sm:gap-0">
+              <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
                   Close
                 </Button>
@@ -900,7 +900,7 @@ export function MongoBulkExportDialog({
                 )}
               </div>
 
-              <DialogFooter className="gap-2 sm:gap-0">
+              <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => onOpenChange(false)}>
                   Close
                 </Button>
@@ -953,7 +953,7 @@ export function MongoBulkExportDialog({
               Do you want to replace it? Overwriting will atomically replace the existing file.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="gap-2">
             <AlertDialogCancel onClick={handleCancelOverwrite}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmOverwrite}

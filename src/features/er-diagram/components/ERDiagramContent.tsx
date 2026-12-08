@@ -46,6 +46,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { projectService } from "@/services/bridge/project";
 import { ERDiagramLoadingState } from "@/features/er-diagram/components/ERDiagramLoadingState";
 
@@ -154,7 +155,12 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             y: savedLayout.panY,
           });
         } else {
-          reactFlowInstance?.fitView({ padding: 0.2, duration: 300 });
+          reactFlowInstance?.fitView({
+            padding: 0.12,
+            minZoom: 0.55,
+            maxZoom: 1,
+            duration: 300,
+          });
         }
       }, 100);
     } else {
@@ -330,7 +336,16 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
       );
       setNodes(newNodes as typeof nodes);
       setEdges(newEdges);
-      setTimeout(() => reactFlowInstance?.fitView({ padding: 0.2, duration: 500 }), 100);
+      setTimeout(
+        () =>
+          reactFlowInstance?.fitView({
+            padding: 0.12,
+            minZoom: 0.55,
+            maxZoom: 1,
+            duration: 500,
+          }),
+        100,
+      );
     }
   }, [filteredSchemaData, setNodes, setEdges, reactFlowInstance]);
 
@@ -402,12 +417,13 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
       <div className="h-screen flex items-center justify-center bg-background">
         <div className="text-center p-6 border border-border rounded-lg bg-card max-w-sm">
           <Database className="h-8 w-8 mx-auto mb-3 text-muted-foreground" />
-          <h2 className="text-base font-medium mb-1">Diagram Unavailable</h2>
-          <p className="text-sm text-muted-foreground mb-4">{error || "No tables found."}</p>
+          <h2 className="text-sm font-medium text-foreground mb-1">Diagram Unavailable</h2>
+          <p className="text-ui text-muted-foreground mb-4">{error || "No tables found."}</p>
           <div className="flex gap-2 justify-center">
             {hasLiveSchema && projectId && (
               <Button
                 size="sm"
+                className="h-7 text-ui"
                 onClick={async () => {
                   setIsSyncing(true);
                   await syncFromDatabase();
@@ -424,7 +440,11 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
               </Button>
             )}
             <Link to={`/${dbId}`}>
-              <Button variant="outline" size="sm">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-ui border-border bg-background"
+              >
                 Go Back
               </Button>
             </Link>
@@ -437,21 +457,21 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   // --- Main diagram render ---
   return (
     <TooltipProvider>
-      <header className="h-12 border-b border-border/40 bg-background flex items-center justify-between px-4 shrink-0">
-        <div className="container flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <Database className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm font-medium">{schemaData.name || "Database"}</span>
-            <span className="text-muted-foreground/50">•</span>
-            <span className="text-sm font-medium text-foreground">ER Diagram</span>
+      <header className="h-12 border-b border-border bg-background flex items-center justify-between px-4 shrink-0">
+        <div className="w-full flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Database className="h-4 w-4 text-muted-foreground shrink-0" />
+            <span className="text-ui font-medium text-foreground truncate">
+              {schemaData.name || "Database"}
+            </span>
+            <span className="text-muted-foreground">•</span>
+            <span className="text-ui font-medium text-foreground shrink-0">ER Diagram</span>
             {/* Data source badge */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                    dataSource === "live"
-                      ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                      : "bg-amber-500/10 text-amber-600 border border-amber-500/20"
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-metadata font-medium border border-border bg-card shrink-0 ${
+                    dataSource === "live" ? "text-success" : "text-warning"
                   }`}
                 >
                   {dataSource === "live" ? (
@@ -474,17 +494,21 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           {availableSchemas.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-8 text-xs px-3 border-dashed">
-                  <Layers className="h-3.5 w-3.5 mr-1.5" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 text-ui px-2.5 border-border bg-background"
+                >
+                  <Layers className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
                   {selectedSchema === "__all__" ? "All Schemas" : selectedSchema}
-                  <ChevronDown className="h-3 w-3 ml-1.5" />
+                  <ChevronDown className="h-3 w-3 ml-1.5 text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 <DropdownMenuItem onClick={() => setSelectedSchema("__all__")}>
                   <Layers className="h-3.5 w-3.5 mr-2" />
                   All Schemas
-                  <span className="ml-auto text-xs text-muted-foreground">
+                  <span className="ml-auto text-metadata tabular-nums text-muted-foreground">
                     {schemaData?.schemas.reduce((acc, s) => acc + (s.tables?.length || 0), 0)}{" "}
                     tables
                   </span>
@@ -492,7 +516,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
                 {availableSchemas.map((schema) => (
                   <DropdownMenuItem key={schema} onClick={() => setSelectedSchema(schema)}>
                     {schema}
-                    <span className="ml-auto text-xs text-muted-foreground">
+                    <span className="ml-auto text-metadata tabular-nums text-muted-foreground">
                       {schemaData?.schemas.find((s) => s.name === schema)?.tables?.length || 0}{" "}
                       tables
                     </span>
@@ -503,30 +527,36 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           )}
 
           {/* Search bar */}
-          <div className="flex-1 max-w-md">
+          <div className="flex-1 max-w-md relative">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <input
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+              <Input
                 type="text"
                 placeholder="Search tables or columns..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-9 py-1.5 text-sm border border-border rounded-md bg-background focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="h-7 pl-8 pr-8 text-ui border-border bg-background"
               />
               {searchQuery && (
                 <button
+                  type="button"
+                  aria-label="Clear search"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  className="control-focus absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground rounded"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
             {searchQuery && (
-              <div className="absolute mt-1 text-xs text-muted-foreground">
+              <div className="absolute left-0 top-full mt-1 px-2 py-0.5 bg-card border border-border rounded-md shadow-sm text-metadata tabular-nums text-muted-foreground z-30">
                 Found {filteredNodes.length} of {nodes.length} tables
                 {filteredNodes.length > 0 && (
-                  <button onClick={fitToFiltered} className="ml-2 text-primary hover:underline">
+                  <button
+                    type="button"
+                    onClick={fitToFiltered}
+                    className="ml-2 text-primary hover:underline font-medium"
+                  >
                     Focus
                   </button>
                 )}
@@ -534,24 +564,26 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             {selectedNodeId && (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={clearSelection}
-                className="px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors flex items-center gap-1.5"
+                className="h-7 text-ui text-muted-foreground"
               >
                 <X className="h-3.5 w-3.5" />
                 Clear
-              </button>
+              </Button>
             )}
             {/* Sync from Database button */}
             {projectId && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    variant="outline"
+                    variant="default"
                     size="sm"
-                    className="h-8 text-xs"
+                    className="h-7 text-ui"
                     onClick={async () => {
                       setIsSyncing(true);
                       await syncFromDatabase();
@@ -576,16 +608,21 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             {projectId && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={annotationMode ? "Exit annotation mode" : "Annotate diagram"}
+                    aria-pressed={annotationMode}
                     onClick={() => setAnnotationMode((prev) => !prev)}
-                    className={`p-2 border rounded-md transition-colors ${
+                    className={`h-7 w-7 border-border ${
                       annotationMode
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border hover:bg-muted"
+                        ? "bg-selection border-primary text-primary"
+                        : "bg-background text-foreground"
                     }`}
                   >
-                    <MessageSquare className="h-4 w-4" />
-                  </button>
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={8}>
                   {annotationMode ? "Exit annotation mode" : "Annotate diagram"}
@@ -594,26 +631,33 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             )}
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Re-layout diagram"
                   onClick={reLayout}
-                  className="p-2 border border-border rounded-md hover:bg-muted transition-colors"
+                  className="h-7 w-7 border-border bg-background"
                 >
-                  <LayoutGrid className="h-4 w-4" />
-                </button>
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={8}>
                 Re-layout diagram
               </TooltipContent>
             </Tooltip>
             {["png", "svg"].map((format) => (
-              <button
+              <Button
                 key={format}
+                type="button"
+                variant="outline"
+                size="sm"
                 onClick={() => handleExport(format as ExportFormat)}
-                className="px-3 py-1.5 border border-border rounded-md hover:bg-muted transition-colors flex items-center gap-1.5 text-sm text-foreground"
+                className="h-7 text-ui border-border bg-background"
               >
                 <Download className="h-3.5 w-3.5" />
                 {format.toUpperCase()}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -637,7 +681,8 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           onEdgeMouseLeave={onEdgeMouseLeave}
           nodeTypes={nodeTypes}
           fitView
-          minZoom={0.1}
+          fitViewOptions={{ padding: 0.12, minZoom: 0.55, maxZoom: 1 }}
+          minZoom={0.15}
           maxZoom={4}
           defaultViewport={{ x: 0, y: 0, zoom: 1 }}
           nodesDraggable={!annotationMode}
@@ -654,11 +699,15 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             size={1}
             className="bg-background"
           />
-          <Controls showFitView={true} style={{ bottom: 16, left: 16 }} />
+          <Controls
+            showFitView={true}
+            style={{ bottom: 16, left: 16 }}
+            className="bg-card border border-border rounded-md shadow-sm overflow-hidden [&>button]:bg-card [&>button]:border-border [&>button]:text-foreground [&>button:hover]:bg-accent [&>button>svg]:fill-current"
+          />
           <MiniMap
             nodeColor={miniMapNodeColor}
             maskColor="rgba(0, 0, 0, 0.1)"
-            className="bg-card border border-border rounded-md"
+            className="bg-card border border-border rounded-md shadow-sm"
             style={{ bottom: 66 }}
             pannable
             zoomable
@@ -667,41 +716,43 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
 
         {/* Edge tooltip */}
         {hoveredEdge && hoveredEdge.data && (
-          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-popover border border-border rounded-lg shadow-lg p-3 text-xs z-50">
-            <div className="font-semibold mb-1">{hoveredEdge.data.constraintName}</div>
-            <div className="text-muted-foreground">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 bg-card border border-border rounded-lg shadow-lg p-3 text-ui z-50">
+            <div className="font-semibold font-mono text-foreground mb-1">
+              {hoveredEdge.data.constraintName}
+            </div>
+            <div className="text-metadata font-mono text-muted-foreground">
               {hoveredEdge.data.sourceTable}.{hoveredEdge.data.sourceColumn} →{" "}
               {hoveredEdge.data.targetTable}.{hoveredEdge.data.targetColumn}
             </div>
-            <div className="flex gap-3 mt-1 text-[10px]">
+            <div className="flex gap-3 mt-1 text-metadata">
               <span>
-                ON DELETE: <span className="text-red-500">{hoveredEdge.data.deleteRule}</span>
+                ON DELETE: <span className="text-destructive">{hoveredEdge.data.deleteRule}</span>
               </span>
               <span>
-                ON UPDATE: <span className="text-blue-500">{hoveredEdge.data.updateRule}</span>
+                ON UPDATE: <span className="text-primary">{hoveredEdge.data.updateRule}</span>
               </span>
             </div>
           </div>
         )}
 
         {/* Legend */}
-        <div className="absolute bottom-20 left-52 bg-card/90 backdrop-blur-sm border border-border rounded-lg p-3 text-xs z-10">
-          <div className="font-semibold mb-2">Legend</div>
-          <div className="space-y-1">
+        <div className="absolute bottom-20 left-52 bg-card border border-border rounded-lg p-3 text-ui z-10 shadow-sm">
+          <div className="font-semibold text-foreground mb-2">Legend</div>
+          <div className="space-y-1 text-metadata text-foreground">
             <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-amber-500 rounded-full"></div>
+              <div className="w-2.5 h-2.5 bg-warning rounded-full"></div>
               <span>Primary Key</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-3 h-3 bg-cyan-500 rounded-full"></div>
+              <div className="w-2.5 h-2.5 bg-primary rounded-full"></div>
               <span>Foreign Key</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-3 h-0.5 bg-cyan-500"></div>
+              <div className="w-3 h-0.5 bg-primary"></div>
               <span>N:1 Relationship</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-red-500 font-bold">*</span>
+              <span className="text-destructive font-bold">*</span>
               <span>Not Nullable</span>
             </div>
           </div>
@@ -709,7 +760,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
       </div>
 
       <div className="border-t border-border bg-card px-4 py-2">
-        <div className="container mx-auto flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex items-center justify-between text-metadata tabular-nums text-muted-foreground">
           <span>
             {nodes.length} Tables • {edges.length} Relations
             {selectedSchema !== "__all__" && ` • Schema: ${selectedSchema}`}
@@ -717,7 +768,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           </span>
           <span className="flex items-center gap-3">
             {annotationMode && <span className="text-primary font-medium">Annotation Mode</span>}
-            {savedLayout && <span className="text-muted-foreground/60">Layout saved</span>}
+            {savedLayout && <span className="text-muted-foreground">Layout saved</span>}
             <span>
               {annotationMode
                 ? "Draw on the canvas • Press Esc or toggle button to exit"

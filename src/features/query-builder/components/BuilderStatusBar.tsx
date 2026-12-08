@@ -14,7 +14,7 @@ export function BuilderStatusBar({
   isExecuting,
 }: BuilderStatusBarProps) {
   return (
-    <footer className="h-6 border-t border-border/40 bg-muted/30 flex items-center justify-between px-3 text-[10px] text-muted-foreground shrink-0">
+    <footer className="h-6 border-t border-border bg-sidebar flex items-center justify-between px-3 text-metadata text-muted-foreground tabular-nums shrink-0">
       <div className="flex items-center gap-3">
         <span>
           {tableCount} table{tableCount !== 1 ? "s" : ""}

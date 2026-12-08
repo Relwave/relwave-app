@@ -29,23 +29,23 @@ export function DiagramCanvas({
   const targetCol = selectedEdge?.data?.targetColumn || "id";
 
   return (
-    <div className="flex-1 relative min-h-75">
+    <div className="flex-1 relative min-h-75 bg-background">
       {/* Edge Join Type Menu */}
       {menuPosition && selectedEdge && (
         <>
           <div className="fixed inset-0 z-40" onClick={onCloseMenu} />
           <div
-            className="fixed z-50 bg-popover/95 border border-border/60 rounded-lg shadow-xl p-2 min-w-44 backdrop-blur-xl"
+            className="fixed z-50 bg-popover border border-border rounded-lg shadow-md p-2 min-w-44"
             style={{ left: menuPosition.x, top: menuPosition.y }}
           >
-            <div className="text-[10px] font-semibold text-muted-foreground uppercase px-2 mb-1">
+            <div className="text-metadata font-semibold text-muted-foreground uppercase px-2 mb-1">
               Join Condition
             </div>
-            <div className="text-[11px] font-mono px-2 py-1 mb-1.5 bg-muted/50 rounded border border-border/40 text-foreground truncate">
+            <div className="text-metadata font-mono px-2 py-1 mb-1.5 bg-card rounded border border-border text-foreground truncate">
               {sourceTable}.{sourceCol} = {targetTable}.{targetCol}
             </div>
 
-            <div className="text-[10px] font-semibold text-muted-foreground uppercase px-2 mb-1">
+            <div className="text-metadata font-semibold text-muted-foreground uppercase px-2 mb-1">
               Join Type
             </div>
             {[
@@ -60,27 +60,25 @@ export function DiagramCanvas({
                 <button
                   key={type}
                   onClick={() => onUpdateJoinType(type as any)}
-                  className={`w-full text-left px-2 py-1 text-xs hover:bg-accent rounded flex items-center justify-between transition-colors ${
-                    isSelected
-                      ? "bg-accent/60 font-medium text-foreground"
-                      : "text-muted-foreground"
+                  className={`w-full text-left px-2 py-1 text-ui hover:bg-accent rounded flex items-center justify-between transition-colors ${
+                    isSelected ? "bg-accent font-medium text-foreground" : "text-muted-foreground"
                   }`}
                 >
                   <span className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: color }} />
                     {type}
                   </span>
-                  {isSelected && <span className="text-[10px] text-primary">✓</span>}
+                  {isSelected && <span className="text-metadata text-primary">✓</span>}
                 </button>
               );
             })}
 
             {onDeleteEdge && (
               <>
-                <div className="my-1 border-t border-border/40" />
+                <div className="my-1 border-t border-border" />
                 <button
                   onClick={() => onDeleteEdge(selectedEdge.id)}
-                  className="w-full text-left px-2 py-1 text-xs text-destructive hover:bg-destructive/10 rounded flex items-center gap-2 transition-colors"
+                  className="w-full text-left px-2 py-1 text-ui text-destructive hover:bg-destructive/10 rounded flex items-center gap-2 transition-colors"
                 >
                   <Trash2 className="h-3 w-3" />
                   Delete Join
@@ -97,7 +95,7 @@ export function DiagramCanvas({
           {nodes.map((node) => (
             <span
               key={node.id}
-              className="inline-flex items-center gap-1 bg-background/90 border border-border/50 text-xs px-2 py-1 rounded-md shadow-sm backdrop-blur-sm"
+              className="inline-flex items-center gap-1 bg-card border border-border text-metadata font-mono px-2 py-1 rounded-md shadow-sm"
             >
               <Table2 className="h-3 w-3 text-primary" />
               {node.data.tableName}
@@ -121,21 +119,21 @@ export function DiagramCanvas({
         onEdgeClick={onEdgeClick}
         nodeTypes={nodeTypes}
         fitView
-        className="bg-muted/10 hairline-grid"
+        className="bg-background hairline-grid"
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} className="opacity-30" />
-        <Controls className="bg-background border-border/40" />
+        <Controls className="bg-card border border-border" />
       </ReactFlow>
 
       {/* Empty State */}
       {nodes.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-center rounded-lg border border-border/50 bg-background/70 p-6 shadow-sm backdrop-blur-sm">
+          <div className="text-center rounded-lg border border-border bg-card p-6 shadow-sm">
             <Table2 className="h-10 w-10 mx-auto text-muted-foreground/30 mb-3" />
-            <p className="text-sm text-muted-foreground/60">
-              Click tables from sidebar to add them
+            <p className="text-ui text-muted-foreground">Click tables from sidebar to add them</p>
+            <p className="text-metadata text-muted-foreground/70 mt-1">
+              Connect tables to create joins
             </p>
-            <p className="text-xs text-muted-foreground/40 mt-1">Connect tables to create joins</p>
           </div>
         </div>
       )}

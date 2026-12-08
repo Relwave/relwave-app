@@ -42,7 +42,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
 
   // All stats + connection status
   const { status, totalSize, totalTables, connectedCount, showStatsLoading, refetchStatus } =
-    useDatabaseStats(bridgeReady, databases.length > 0);
+    useDatabaseStats(bridgeReady, databases);
 
   // Mutations
   const addDatabaseMutation = useAddDatabase();
@@ -52,6 +52,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [onlineFilter, setOnlineFilter] = useState(false);
   const [selectedDb, setSelectedDb] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState("");
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [prefilledConnectionData, setPrefilledConnectionData] = useState<
     Partial<ConnectionFormData> | undefined
@@ -70,7 +71,11 @@ export const useIndexPage = (bridgeReady: boolean) => {
   const isSelectedConnected = selectedDb ? status.get(selectedDb) === "connected" : false;
 
   // Selected db stats
-  const selectedDbStats = useSelectedDbStats(bridgeReady, selectedDb, isSelectedConnected);
+  const selectedDbStats = useSelectedDbStats(
+    bridgeReady,
+    selectedDb,
+    selectedDb ? status.get(selectedDb) : undefined,
+  );
 
   // Filtered + recent databases
   const filteredDatabases = useMemo(
@@ -107,6 +112,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
   // ---- Bridge Handlers ----
 
   const handleAddDatabase = async (formData: ConnectionFormData) => {
+    setConnectionError("");
     const isSQLite = formData.type === "sqlite";
     const isDuckDB = formData.type === "duckdb";
     const isClickHouse = formData.type === "clickhouse";
@@ -131,9 +137,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
     const missing = requiredFields.filter((field) => !formData[field as keyof typeof formData]);
 
     if (missing.length) {
-      toast.error("Missing required fields", {
-        description: `Please fill in: ${missing.join(", ")}`,
-      });
+      setConnectionError("Required fields: " + missing.join(", "));
       return;
     }
 
@@ -149,9 +153,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
         sshMissing.push("SSH Private Key Path");
 
       if (sshMissing.length) {
-        toast.error("Missing SSH fields", {
-          description: `Please fill in: ${sshMissing.join(", ")}`,
-        });
+        setConnectionError("Required fields: " + sshMissing.join(", "));
         return;
       }
     }
@@ -231,10 +233,10 @@ export const useIndexPage = (bridgeReady: boolean) => {
       if (payload.ssh) {
         analyticsService.trackSshConnectionSuccess();
       }
-      setIsDialogOpen(false);
+      handleDialogClose(false);
       await Promise.all([refetchDatabases(), refetchStatus()]);
-    } catch (err: any) {
-      toast.error("Failed to add database", { description: err.message });
+    } catch {
+      setConnectionError("Could not connect. Check the connection settings and try again.");
     }
   };
 
@@ -243,12 +245,13 @@ export const useIndexPage = (bridgeReady: boolean) => {
       const result = await databaseService.testConnection(id);
       if (result.ok) {
         toast.success("Connected", { description: name });
-        refetchStatus();
       } else {
         toast.error("Failed", { description: result.message || "Could not connect" });
       }
     } catch (err: any) {
       toast.error("Failed", { description: err.message });
+    } finally {
+      void refetchStatus();
     }
   };
 
@@ -294,6 +297,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
   );
 
   const handleDialogClose = (open: boolean) => {
+    setConnectionError("");
     setIsDialogOpen(open);
     if (!open) {
       setPrefilledConnectionData(undefined);
@@ -351,6 +355,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
     setOnlineFilter,
     selectedDb,
     setSelectedDb,
+    connectionError,
     isDialogOpen,
     setIsDialogOpen,
     deleteDialogOpen,

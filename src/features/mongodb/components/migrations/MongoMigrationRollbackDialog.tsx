@@ -68,7 +68,7 @@ export function MongoMigrationRollbackDialog({
     <Dialog open={open} onOpenChange={(val) => !isPending && onOpenChange(val)}>
       <DialogContent className="max-w-lg p-5 gap-4">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-amber-500">
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-warning">
             <RotateCcw className="h-5 w-5" />
             Rollback Migration: {migrationId}
           </DialogTitle>
@@ -80,8 +80,8 @@ export function MongoMigrationRollbackDialog({
 
         <div className="space-y-3.5 py-1 text-xs">
           {/* Explanation of Compensation */}
-          <Alert className="py-2.5 bg-muted/40 border-border/60">
-            <Info className="h-4 w-4 text-blue-500 shrink-0" />
+          <Alert className="py-2.5 bg-card border-border">
+            <Info className="h-4 w-4 text-primary shrink-0" />
             <AlertDescription className="text-xs text-muted-foreground leading-relaxed">
               Rollback acquires a lock, checks that all steps can be safely compensated, and writes
               compensation audit events. If inverse steps fail or non-empty collections are
@@ -149,7 +149,7 @@ export function MongoMigrationRollbackDialog({
           )}
         </div>
 
-        <DialogFooter className="flex items-center justify-between sm:justify-between gap-2 pt-2 border-t border-border/40">
+        <DialogFooter className="flex items-center justify-between sm:justify-between gap-2 pt-2 border-t border-border">
           <Button
             variant="outline"
             size="sm"

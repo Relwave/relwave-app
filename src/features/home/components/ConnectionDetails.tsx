@@ -17,25 +17,33 @@ export function ConnectionDetails({ database }: { database: DatabaseConnection }
           <>
             <div className="flex items-center justify-between py-2 border-b border-border/30">
               <span className="text-sm text-muted-foreground">Host</span>
-              <span className="text-sm font-mono">{database.host}</span>
+              <span className="min-w-0 break-all pl-4 text-right text-sm font-mono">
+                {database.host}
+              </span>
             </div>
 
             <div className="flex items-center justify-between py-2 border-b border-border/30">
               <span className="text-sm text-muted-foreground">Port</span>
-              <span className="text-sm font-mono">{database.port}</span>
+              <span className="min-w-0 break-all pl-4 text-right text-sm font-mono">
+                {database.port}
+              </span>
             </div>
           </>
         )}
 
         <div className="flex items-center justify-between py-2 border-b border-border/30">
           <span className="text-sm text-muted-foreground">{isFileBased ? "File" : "Database"}</span>
-          <span className="text-sm font-mono">{database.database}</span>
+          <span className="min-w-0 break-all pl-4 text-right text-sm font-mono">
+            {database.database}
+          </span>
         </div>
 
         {!isFileBased && (
           <div className="flex items-center justify-between py-2 border-b border-border/30">
             <span className="text-sm text-muted-foreground">User</span>
-            <span className="text-sm font-mono">{database.user}</span>
+            <span className="min-w-0 break-all pl-4 text-right text-sm font-mono">
+              {database.user}
+            </span>
           </div>
         )}
 

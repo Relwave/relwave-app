@@ -96,7 +96,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 text-xs px-2 text-muted-foreground hover:text-foreground gap-1"
+            className="h-7 text-metadata px-2 text-muted-foreground hover:text-foreground gap-1"
             onClick={() => {
               initMutation.mutate(undefined, {
                 onSuccess: () => toast.success("Git repository initialized"),
@@ -196,7 +196,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 text-xs px-2 text-muted-foreground hover:text-foreground gap-1 font-mono"
+              className="h-7 text-metadata px-2 text-muted-foreground hover:text-foreground gap-1 font-mono"
             >
               <GitBranch className="h-3 w-3" />
               {status.branch || "HEAD"}
@@ -262,7 +262,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-1 text-[10px] text-muted-foreground hover:text-foreground gap-0.5"
+                className="h-7 px-1.5 text-metadata tabular-nums text-muted-foreground hover:text-foreground gap-0.5"
                 onClick={handlePush}
                 disabled={pushMutation.isPending}
               >
@@ -289,7 +289,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-1 text-[10px] text-muted-foreground hover:text-foreground gap-0.5"
+                className="h-7 px-1.5 text-metadata tabular-nums text-muted-foreground hover:text-foreground gap-0.5"
                 onClick={handlePull}
                 disabled={pullMutation.isPending}
               >
@@ -318,7 +318,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-6 px-1 text-[10px] text-muted-foreground hover:text-foreground"
+                  className="h-7 px-1.5 text-metadata text-muted-foreground hover:text-foreground"
                   onClick={handleFetch}
                   disabled={fetchMutation.isPending}
                 >
@@ -342,7 +342,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 px-1 text-[10px] text-muted-foreground hover:text-foreground"
+                className="h-7 px-1.5 text-metadata text-muted-foreground hover:text-foreground"
                 onClick={() => setRemoteDialogOpen(true)}
               >
                 <Globe className="h-2.5 w-2.5" />
@@ -361,7 +361,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 text-xs px-1.5 text-amber-500 hover:text-amber-400 gap-1"
+                className="h-7 text-metadata tabular-nums px-1.5 text-warning hover:text-warning/80 gap-1"
                 onClick={() => setCommitDialogOpen(true)}
               >
                 <Circle className="h-2 w-2 fill-current" />
@@ -385,7 +385,7 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
         {!status.isDirty && status.headCommit && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground font-mono">
+              <span className="inline-flex items-center gap-1 text-metadata text-muted-foreground font-mono">
                 <GitCommitHorizontal className="h-2.5 w-2.5" />
                 {status.headCommit}
               </span>
@@ -425,11 +425,17 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setCommitDialogOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              onClick={() => setCommitDialogOpen(false)}
+            >
               Cancel
             </Button>
             <Button
               size="sm"
+              className="h-7 bg-action text-action-foreground hover:bg-[var(--action-hover)]"
               onClick={handleQuickCommit}
               disabled={
                 !commitMessage.trim() || stageAllMutation.isPending || commitMutation.isPending
@@ -473,11 +479,17 @@ export default function GitStatusBar({ projectDir }: GitStatusBarProps) {
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setBranchDialogOpen(false)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              onClick={() => setBranchDialogOpen(false)}
+            >
               Cancel
             </Button>
             <Button
               size="sm"
+              className="h-7 bg-action text-action-foreground hover:bg-[var(--action-hover)]"
               onClick={handleCreateBranch}
               disabled={!newBranchName.trim() || createBranchMutation.isPending}
             >
