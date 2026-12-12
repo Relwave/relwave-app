@@ -24,7 +24,7 @@ _RelWave brings the power of native Git versioning, visual ER diagrams, and seam
 <br/>
 <br/>
 
-<img src="screenshots/dashboard.png" alt="RelWave SQL Workspace" width="900" />
+<img src="public/dashboard.png" alt="RelWave SQL Workspace" width="900" />
 
 </div>
 
