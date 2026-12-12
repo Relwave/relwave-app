@@ -281,13 +281,6 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
             )}
           </TabsTrigger>
           <TabsTrigger
-            value="history"
-            className="text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
-          >
-            <Clock className="h-3.5 w-3.5" />
-            History
-          </TabsTrigger>
-          <TabsTrigger
             value="branches"
             className="text-ui gap-1.5 border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-foreground rounded-none bg-transparent shadow-none"
           >
@@ -304,83 +297,88 @@ export default function GitStatusPanel({ projectDir, projectId }: GitStatusPanel
           </TabsTrigger>
         </TabsList>
 
-        {/* ── Changes Tab ─────────────────────────── */}
-        <TabsContent value="changes" className="flex-1 min-h-0 mt-0 px-2">
-          <ScrollArea className="h-full">
-            {!changes || changes.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-muted-foreground text-sm gap-2">
-                <GitCommitHorizontal className="h-8 w-8 opacity-30" />
-                <span>Working tree clean</span>
+        {/* ── Changes Tab (with Git History sidebar on the left) ── */}
+        <TabsContent value="changes" className="flex-1 min-h-0 mt-0 flex overflow-hidden">
+          {/* Left Sidebar: Git History */}
+          <aside className="w-48 sm:w-52 shrink-0 border-r border-border flex flex-col min-h-0 overflow-hidden bg-sidebar/30">
+            {!logGraph || logGraph.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full py-16 text-muted-foreground text-sm gap-2">
+                <Clock className="h-8 w-8 opacity-30" />
+                <span>No commits yet</span>
               </div>
             ) : (
-              <div className="py-2 space-y-4">
-                {/* Staged */}
-                {staged.length > 0 && (
-                  <section>
-                    <h3 className="text-metadata font-semibold text-success uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
-                      Staged Changes
-                      <Badge
-                        variant="secondary"
-                        className="h-4 min-w-4 px-1 text-metadata tabular-nums"
-                      >
-                        {staged.length}
-                      </Badge>
-                    </h3>
-                    <div className="space-y-0.5">
-                      {staged.map((f) => (
-                        <FileRow
-                          key={`s-${f.path}`}
-                          file={f}
-                          onViewDiff={() => viewDiff(f.path, true)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {/* Unstaged */}
-                {unstaged.length > 0 && (
-                  <section>
-                    <h3 className="text-metadata font-semibold text-warning uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
-                      Unstaged Changes
-                      <Badge
-                        variant="secondary"
-                        className="h-4 min-w-4 px-1 text-metadata tabular-nums"
-                      >
-                        {unstaged.length}
-                      </Badge>
-                    </h3>
-                    <div className="space-y-0.5">
-                      {unstaged.map((f) => (
-                        <FileRow
-                          key={`u-${f.path}`}
-                          file={f}
-                          onViewDiff={() => viewDiff(f.path, false)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-              </div>
+              <GitHistoryGraph
+                log={logGraph}
+                compact={true}
+                minimal={true}
+                className="border-0 rounded-none"
+                onRevert={handleRevert}
+                reverting={revertMutation.isPending}
+              />
             )}
-          </ScrollArea>
-        </TabsContent>
+          </aside>
 
-        {/* ── History Tab ─────────────────────────── */}
-        <TabsContent value="history" className="flex-1 min-h-0 mt-0">
-          {!logGraph || logGraph.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-muted-foreground text-sm gap-2">
-              <Clock className="h-8 w-8 opacity-30" />
-              <span>No commits yet</span>
-            </div>
-          ) : (
-            <GitHistoryGraph
-              log={logGraph}
-              className="border-t border-border rounded-none border-x-0 border-b-0"
-              onRevert={handleRevert}
-              reverting={revertMutation.isPending}
-            />
-          )}
+          {/* Main Changes Area */}
+          <div className="flex-1 min-w-0 min-h-0 px-2 overflow-hidden">
+            <ScrollArea className="h-full">
+              {!changes || changes.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-muted-foreground text-sm gap-2">
+                  <GitCommitHorizontal className="h-8 w-8 opacity-30" />
+                  <span>Working tree clean</span>
+                </div>
+              ) : (
+                <div className="py-2 space-y-4">
+                  {/* Staged */}
+                  {staged.length > 0 && (
+                    <section>
+                      <h3 className="text-metadata font-semibold text-success uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
+                        Staged Changes
+                        <Badge
+                          variant="secondary"
+                          className="h-4 min-w-4 px-1 text-metadata tabular-nums"
+                        >
+                          {staged.length}
+                        </Badge>
+                      </h3>
+                      <div className="space-y-0.5">
+                        {staged.map((f) => (
+                          <FileRow
+                            key={`s-${f.path}`}
+                            file={f}
+                            onViewDiff={() => viewDiff(f.path, true)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Unstaged */}
+                  {unstaged.length > 0 && (
+                    <section>
+                      <h3 className="text-metadata font-semibold text-warning uppercase tracking-wider px-3 mb-1.5 flex items-center gap-1.5">
+                        Unstaged Changes
+                        <Badge
+                          variant="secondary"
+                          className="h-4 min-w-4 px-1 text-metadata tabular-nums"
+                        >
+                          {unstaged.length}
+                        </Badge>
+                      </h3>
+                      <div className="space-y-0.5">
+                        {unstaged.map((f) => (
+                          <FileRow
+                            key={`u-${f.path}`}
+                            file={f}
+                            onViewDiff={() => viewDiff(f.path, false)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              )}
+            </ScrollArea>
+          </div>
         </TabsContent>
 
         {/* ── Branches Tab ────────────────────────── */}

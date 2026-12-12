@@ -23,6 +23,8 @@ interface TableNodeData {
   isHighlighted?: boolean;
 }
 
+export type ERLayoutMode = "hierarchy-lr" | "hierarchy-tb" | "grid-alpha";
+
 interface TransformedERData {
   nodes: Node<TableNodeData>[];
   edges: Edge<any>[];
@@ -86,10 +88,39 @@ const applyDagreLayout = (
   });
 };
 
+// Apply non-overlapping multi-column grid layout
+const applyGridLayout = (nodes: Node<TableNodeData>[]): Node<TableNodeData>[] => {
+  if (nodes.length === 0) return nodes;
+
+  const cols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(nodes.length))));
+  const positioned: Node<TableNodeData>[] = [];
+  let currentY = 50;
+
+  for (let rowStart = 0; rowStart < nodes.length; rowStart += cols) {
+    const rowNodes = nodes.slice(rowStart, rowStart + cols);
+    const maxRowHeight = Math.max(...rowNodes.map((n) => n.height || 200));
+    let currentX = 50;
+
+    for (const node of rowNodes) {
+      const colWidth = node.width || 220;
+      positioned.push({
+        ...node,
+        position: { x: currentX, y: currentY },
+      });
+      currentX += Math.max(colWidth + 60, 320);
+    }
+
+    currentY += maxRowHeight + 60;
+  }
+
+  return positioned;
+};
+
 export const transformSchemaToER = (
   schema: DatabaseSchemaDetails,
   useDagreLayout: boolean = true,
   savedLayout?: ERNode[] | null,
+  layoutMode: ERLayoutMode = "hierarchy-lr",
 ): TransformedERData => {
   const nodes: Node<TableNodeData>[] = [];
   const edges: Edge<any>[] = [];
@@ -227,14 +258,23 @@ export const transformSchemaToER = (
     });
   });
 
-  // Apply Dagre layout when:
-  //  - Dagre is requested AND there are edges
-  //  - AND there is NO saved layout (would overwrite user-saved positions)
-  const hasSavedPositions = savedLayout && savedLayout.length > 0;
-  const layoutedNodes =
-    useDagreLayout && edges.length > 0 && !hasSavedPositions
-      ? applyDagreLayout(nodes, edges, "LR")
-      : nodes;
+  // Apply selected layout when there is NO saved layout (would overwrite user-saved positions)
+  const hasSavedPositions = Boolean(savedLayout && savedLayout.length > 0);
+  let layoutedNodes = nodes;
+
+  if (!hasSavedPositions) {
+    if (layoutMode === "grid-alpha") {
+      const sortedNodes = [...nodes].sort(
+        (a, b) => a.data.label.localeCompare(b.data.label) || a.id.localeCompare(b.id),
+      );
+      layoutedNodes = applyGridLayout(sortedNodes);
+    } else if (useDagreLayout && edges.length > 0) {
+      const direction = layoutMode === "hierarchy-tb" ? "TB" : "LR";
+      layoutedNodes = applyDagreLayout(nodes, edges, direction);
+    } else {
+      layoutedNodes = applyGridLayout(nodes);
+    }
+  }
 
   return { nodes: layoutedNodes, edges };
 };
