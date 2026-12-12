@@ -3,11 +3,20 @@ import { GitLogEntry } from "../types";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { RotateCcw, Copy, Check } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { RotateCcw, Copy, Check, ChevronRight, Calendar, User } from "lucide-react";
 
 interface GitHistoryGraphProps {
   log: GitLogEntry[];
   className?: string;
+  compact?: boolean;
+  minimal?: boolean;
   onRevert?: (hash: string, subject: string) => void;
   reverting?: boolean;
 }
@@ -28,7 +37,9 @@ interface ComputedLink {
   isMerge: boolean;
 }
 
-const ROW_H = 44;
+const ROW_H = 58;
+const COMPACT_ROW_H = 50;
+const MINIMAL_ROW_H = 34;
 const LANE_W = 18;
 const DOT_R = 5;
 const GUTTER = 14;
@@ -229,16 +240,18 @@ function CopyHash({ hash }: { hash: string }) {
 export function GitHistoryGraph({
   log,
   className,
+  compact: compactProp,
+  minimal = false,
   onRevert,
   reverting = false,
 }: GitHistoryGraphProps) {
   const { nodes, links, maxLane } = useMemo(() => computeGraph(log), [log]);
 
-  const compact = log.length > 80;
-  const rowHeight = compact ? 36 : ROW_H;
-  const laneWidth = compact ? 16 : LANE_W;
-  const dotRadius = compact ? 4 : DOT_R;
-  const gutter = compact ? 12 : GUTTER;
+  const compact = compactProp ?? log.length > 80;
+  const rowHeight = minimal ? MINIMAL_ROW_H : compact ? COMPACT_ROW_H : ROW_H;
+  const laneWidth = minimal ? 12 : compact ? 14 : LANE_W;
+  const dotRadius = minimal ? 3.5 : compact ? 3.5 : DOT_R;
+  const gutter = minimal ? 10 : compact ? 10 : GUTTER;
   const graphWidth = gutter + (maxLane + 1) * laneWidth + 10;
   const svgHeight = log.length * rowHeight;
 
@@ -273,22 +286,31 @@ export function GitHistoryGraph({
           className,
         )}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-sidebar px-4 py-3">
-          <div className="min-w-0">
-            <div className="text-ui font-semibold text-foreground">Commit history</div>
-            <div className="text-metadata tabular-nums text-muted-foreground">
-              {log.length} commits, {maxLane + 1} lane{maxLane === 0 ? "" : "s"}
+        {!minimal && (
+          <div
+            className={cn(
+              "flex items-center justify-between gap-2 border-b border-border bg-sidebar",
+              compact ? "px-3 py-2" : "px-4 py-3",
+            )}
+          >
+            <div className="min-w-0">
+              <div className="text-ui font-semibold text-foreground truncate">Commit history</div>
+              <div className="text-metadata tabular-nums text-muted-foreground">
+                {log.length} commits{!compact && `, ${maxLane + 1} lane${maxLane === 0 ? "" : "s"}`}
+              </div>
             </div>
+            {!compact && (
+              <div className="flex items-center gap-2 text-metadata text-muted-foreground shrink-0">
+                <span className="rounded-md border border-border bg-card px-2.5 py-1">
+                  Latest first
+                </span>
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-2 text-metadata text-muted-foreground">
-            <span className="rounded-md border border-border bg-card px-2.5 py-1">
-              {compact ? "Compact view" : "Latest first"}
-            </span>
-          </div>
-        </div>
+        )}
 
-        <div className="flex-1 overflow-auto">
-          <div className="relative min-w-max px-2 py-3">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <div className="relative min-w-0 px-2 py-3">
             <svg
               width={graphWidth}
               height={svgHeight}
@@ -377,10 +399,7 @@ export function GitHistoryGraph({
               })}
             </svg>
 
-            <div
-              style={{ paddingLeft: graphWidth }}
-              className={cn("space-y-2", compact && "space-y-1.5")}
-            >
+            <div style={{ paddingLeft: graphWidth }} className="space-y-0">
               {nodes.map((node) => {
                 const refs = node.commit.refs
                   ? node.commit.refs
@@ -393,43 +412,151 @@ export function GitHistoryGraph({
                   : [];
 
                 const isLatest = node.row === 0;
+                const fullHash = node.commit.fullHash ?? node.commit.hash;
+                const headRef = refs.find((r) => r.isHead);
+
+                if (minimal) {
+                  return (
+                    <div
+                      key={node.commit.hash}
+                      style={{ height: rowHeight }}
+                      className={cn(
+                        "group flex items-center justify-between gap-1 rounded-md border border-transparent px-1.5 transition-colors",
+                        "hover:border-border hover:bg-accent",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <CopyHash hash={fullHash} />
+                        {headRef && (
+                          <span
+                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-primary"
+                            title={headRef.label}
+                          />
+                        )}
+                      </div>
+
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                            title="Commit details"
+                            aria-label={`Details for commit ${fullHash.slice(0, 7)}`}
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                          side="right"
+                          align="start"
+                          sideOffset={8}
+                          className="w-80 p-3 space-y-2.5"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-metadata text-primary">
+                                {fullHash.slice(0, 7)}
+                              </span>
+                              {refs.length > 0 && (
+                                <div className="flex flex-wrap items-center justify-end gap-1">
+                                  {refs.slice(0, 3).map(({ label, isHead }) => (
+                                    <RefBadge key={label} label={label} isHead={isHead} />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <p className="text-ui font-semibold leading-snug text-foreground break-words">
+                              {node.commit.subject}
+                            </p>
+                          </div>
+
+                          <DropdownMenuSeparator />
+
+                          <div className="space-y-1.5 text-metadata text-muted-foreground">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <User className="h-3.5 w-3.5 shrink-0" />
+                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-[9px] font-semibold leading-none text-foreground">
+                                {getAuthorInitials(node.commit.author)}
+                              </span>
+                              <span className="truncate text-foreground">{node.commit.author}</span>
+                              {node.commit.authorEmail && (
+                                <span className="truncate font-mono text-muted-foreground/80">
+                                  &lt;{node.commit.authorEmail}&gt;
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Calendar className="h-3.5 w-3.5 shrink-0" />
+                              <span className="tabular-nums">
+                                {format(new Date(node.commit.date), "MMM d, yyyy · HH:mm")}
+                              </span>
+                            </div>
+                          </div>
+
+                          <DropdownMenuSeparator />
+
+                          <DropdownMenuItem
+                            onClick={() => navigator.clipboard.writeText(fullHash)}
+                            className="gap-2 text-ui"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy full commit hash
+                          </DropdownMenuItem>
+
+                          {onRevert && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              disabled={reverting}
+                              onClick={() => onRevert(fullHash, node.commit.subject)}
+                              className="gap-2 text-ui"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Revert to {fullHash.slice(0, 7)}
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  );
+                }
 
                 return (
                   <div
                     key={node.commit.hash}
-                    style={{ minHeight: rowHeight }}
+                    style={{ height: rowHeight }}
                     className={cn(
-                      "group flex items-center gap-3 rounded-md border border-transparent px-3 py-2 transition-colors",
-                      compact && "px-2.5 py-1.5",
+                      "group flex items-center gap-2 rounded-md border border-transparent px-3 transition-colors",
+                      compact && "px-2 gap-1.5",
                       "hover:border-border hover:bg-accent",
                     )}
                   >
-                    <div className="flex-1 min-w-0 flex flex-col justify-center gap-1">
-                      <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span
                           className={cn(
-                            "truncate text-ui font-medium leading-snug tracking-[-0.01em]",
+                            "truncate font-medium leading-tight tracking-[-0.01em]",
+                            compact ? "text-xs" : "text-ui",
                             isLatest ? "text-foreground" : "text-foreground/85",
                           )}
                         >
                           {node.commit.subject}
                         </span>
-                        {refs.slice(0, compact ? 2 : 4).map(({ label, isHead }) => (
+                        {refs.slice(0, compact ? 1 : 4).map(({ label, isHead }) => (
                           <RefBadge key={label} label={label} isHead={isHead} />
                         ))}
-                        {refs.length > (compact ? 2 : 4) && (
+                        {refs.length > (compact ? 1 : 4) && (
                           <span className="inline-flex shrink-0 items-center rounded-sm border border-border bg-card px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
-                            +{refs.length - (compact ? 2 : 4)}
+                            +{refs.length - (compact ? 1 : 4)}
                           </span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <CopyHash hash={node.commit.fullHash ?? node.commit.hash} />
                         <span className="select-none text-[10px] text-muted-foreground/45">·</span>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <span className="inline-flex min-w-0 items-center gap-1">
                               <span
                                 aria-hidden="true"
                                 className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border bg-secondary text-[9px] font-semibold leading-none text-foreground select-none"
@@ -454,7 +581,7 @@ export function GitHistoryGraph({
                         </Tooltip>
                         <span className="select-none text-[10px] text-muted-foreground/45">·</span>
                         <span className="shrink-0 tabular-nums text-metadata text-muted-foreground">
-                          {format(new Date(node.commit.date), "MMM d, HH:mm")}
+                          {format(new Date(node.commit.date), compact ? "MMM d" : "MMM d, HH:mm")}
                         </span>
                       </div>
                     </div>
@@ -472,7 +599,8 @@ export function GitHistoryGraph({
                               }
                               disabled={reverting}
                               className={cn(
-                                "flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-metadata font-medium text-muted-foreground",
+                                "flex items-center justify-center gap-1.5 rounded-md border border-border bg-card text-metadata font-medium text-muted-foreground",
+                                compact ? "h-6 w-6 p-0" : "h-7 px-2.5",
                                 "transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
                                 "disabled:cursor-not-allowed disabled:opacity-40",
                               )}
