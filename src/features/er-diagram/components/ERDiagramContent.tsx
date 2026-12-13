@@ -1,5 +1,6 @@
 import { toPng, toSvg } from "html-to-image";
 import {
+  Check,
   ChevronDown,
   Cloud,
   Database,
@@ -28,7 +29,7 @@ import {
   EdgeMouseHandler,
 } from "reactflow";
 import { toast } from "sonner";
-import { transformSchemaToER } from "@/lib/schemaTransformer";
+import { ERLayoutMode, transformSchemaToER } from "@/lib/schemaTransformer";
 import { Spinner } from "@/components/ui/spinner";
 import { useERDiagramData } from "@/features/er-diagram/hooks/useERDiagramData";
 import {
@@ -78,6 +79,12 @@ interface ERDiagramContentProps {
 
 const ER_SAVE_DEBOUNCE_MS = 2000;
 
+const LAYOUT_OPTIONS: { mode: ERLayoutMode; label: string }[] = [
+  { mode: "hierarchy-lr", label: "Left-to-Right Flow" },
+  { mode: "hierarchy-tb", label: "Top-to-Bottom Hierarchy" },
+  { mode: "grid-alpha", label: "Alphabetical Grid" },
+];
+
 const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectId }) => {
   const { id: dbId } = useParams<{ id: string }>();
   const reactFlowInstance = useReactFlow();
@@ -92,6 +99,14 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   const [selectedSchema, setSelectedSchema] = useState<string>("__all__");
   const [isSyncing, setIsSyncing] = useState(false);
   const [annotationMode, setAnnotationMode] = useState(false);
+  const [viewport, setViewport] = useState<{ x: number; y: number; zoom: number }>({
+    x: 0,
+    y: 0,
+    zoom: 1,
+  });
+  const [layoutMode, setLayoutMode] = useState<ERLayoutMode | null>(null);
+  const layoutModeRef = useRef<ERLayoutMode>("hierarchy-lr");
+  const hasUserSelectedLayoutRef = useRef(false);
 
   // Exit annotation mode on Escape key
   useEffect(() => {
@@ -138,22 +153,28 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   //   - Table in saved layout but NOT in schema → ignored (removed table)
   useEffect(() => {
     if (filteredSchemaData && filteredSchemaData.schemas?.some((s) => s.tables?.length)) {
+      if (!hasUserSelectedLayoutRef.current) {
+        setLayoutMode(savedLayout?.nodes?.length ? null : layoutModeRef.current);
+      }
       const layoutNodes = savedLayout?.nodes ?? null;
       const { nodes: newNodes, edges: newEdges } = transformSchemaToER(
         filteredSchemaData,
         true,
         layoutNodes,
+        layoutModeRef.current,
       );
       setNodes(newNodes as typeof nodes);
       setEdges(newEdges);
       // Fit view after layout change
       setTimeout(() => {
         if (savedLayout?.zoom != null && savedLayout?.panX != null && savedLayout?.panY != null) {
-          reactFlowInstance?.setViewport({
+          const nextVp = {
             zoom: savedLayout.zoom,
             x: savedLayout.panX,
             y: savedLayout.panY,
-          });
+          };
+          reactFlowInstance?.setViewport(nextVp);
+          setViewport(nextVp);
         } else {
           reactFlowInstance?.fitView({
             padding: 0.12,
@@ -161,6 +182,9 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
             maxZoom: 1,
             duration: 300,
           });
+          if (reactFlowInstance) {
+            setViewport(reactFlowInstance.getViewport());
+          }
         }
       }, 100);
     } else {
@@ -326,28 +350,36 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
     }
   }, [filteredNodes, reactFlowInstance]);
 
-  // Re-layout with dagre (ignores saved layout to generate fresh positions)
-  const reLayout = useCallback(() => {
-    if (filteredSchemaData) {
-      const { nodes: newNodes, edges: newEdges } = transformSchemaToER(
-        filteredSchemaData,
-        true,
-        null,
-      );
-      setNodes(newNodes as typeof nodes);
-      setEdges(newEdges);
-      setTimeout(
-        () =>
+  // Apply selected layout mode (ignores saved layout to generate fresh positions)
+  const applyLayout = useCallback(
+    (mode: ERLayoutMode) => {
+      hasUserSelectedLayoutRef.current = true;
+      layoutModeRef.current = mode;
+      setLayoutMode(mode);
+      if (filteredSchemaData) {
+        const { nodes: newNodes, edges: newEdges } = transformSchemaToER(
+          filteredSchemaData,
+          true,
+          null,
+          mode,
+        );
+        setNodes(newNodes as typeof nodes);
+        setEdges(newEdges);
+        setTimeout(() => {
           reactFlowInstance?.fitView({
             padding: 0.12,
             minZoom: 0.55,
             maxZoom: 1,
             duration: 500,
-          }),
-        100,
-      );
-    }
-  }, [filteredSchemaData, setNodes, setEdges, reactFlowInstance]);
+          });
+          if (reactFlowInstance) {
+            setViewport(reactFlowInstance.getViewport());
+          }
+        }, 100);
+      }
+    },
+    [filteredSchemaData, setNodes, setEdges, reactFlowInstance],
+  );
 
   // Edge hover handlers for tooltip
   const onEdgeMouseEnter: EdgeMouseHandler = useCallback((_event, edge) => {
@@ -361,11 +393,42 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   // --- Export logic ---
   const diagramContainerRef = useRef<HTMLDivElement>(null);
 
+  const handleAnnotationWheelPanZoom = useCallback(
+    (deltaX: number, deltaY: number, isZoom: boolean, clientX: number, clientY: number) => {
+      if (!reactFlowInstance) return;
+      const vp = reactFlowInstance.getViewport();
+
+      let nextVp: { x: number; y: number; zoom: number };
+      if (isZoom) {
+        const nextZoom = Math.min(4, Math.max(0.15, vp.zoom * (deltaY > 0 ? 0.92 : 1.08)));
+        const rect = diagramContainerRef.current?.getBoundingClientRect();
+        const cursorX = rect ? clientX - rect.left : clientX;
+        const cursorY = rect ? clientY - rect.top : clientY;
+        const scale = nextZoom / vp.zoom;
+        nextVp = {
+          x: cursorX - (cursorX - vp.x) * scale,
+          y: cursorY - (cursorY - vp.y) * scale,
+          zoom: nextZoom,
+        };
+      } else {
+        nextVp = {
+          x: vp.x - deltaX,
+          y: vp.y - deltaY,
+          zoom: vp.zoom,
+        };
+      }
+
+      reactFlowInstance.setViewport(nextVp);
+      setViewport(nextVp);
+    },
+    [reactFlowInstance],
+  );
+
   const handleExport = useCallback(
     async (format: ExportFormat) => {
-      // When annotation mode is on, capture the full container (ReactFlow + annotations)
+      // Capture the full container (ReactFlow + annotations) whenever annotations are active or a project is open
       const flowContainer =
-        annotationMode && diagramContainerRef.current
+        (annotationMode || Boolean(projectId)) && diagramContainerRef.current
           ? diagramContainerRef.current
           : document.querySelector(".react-flow__renderer");
       if (!flowContainer) {
@@ -393,7 +456,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
         toast.error("Export Failed", { description: "Error capturing image data." });
       }
     },
-    [schemaData, annotationMode],
+    [schemaData, annotationMode, projectId],
   );
 
   // MiniMap node color based on schema
@@ -629,23 +692,39 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
                 </TooltipContent>
               </Tooltip>
             )}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label="Re-layout diagram"
-                  onClick={reLayout}
-                  className="h-7 w-7 border-border bg-background"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={8}>
-                Re-layout diagram
-              </TooltipContent>
-            </Tooltip>
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label="Layout & Sort Diagram"
+                      className="h-7 px-2 border-border bg-background"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <ChevronDown className="h-3 w-3 ml-1 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={8}>
+                  Layout &amp; Sort Diagram
+                </TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                {LAYOUT_OPTIONS.map((option) => (
+                  <DropdownMenuItem key={option.mode} onClick={() => applyLayout(option.mode)}>
+                    <Check
+                      className={`h-3.5 w-3.5 mr-2 ${
+                        layoutMode === option.mode ? "opacity-100" : "opacity-0"
+                      }`}
+                    />
+                    {option.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {["png", "svg"].map((format) => (
               <Button
                 key={format}
@@ -667,7 +746,12 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
         {/* Annotation overlay — stays mounted to avoid re-loading; toggled via active prop */}
         {projectId && (
           <Suspense fallback={null}>
-            <AnnotationLayer projectId={projectId} active={annotationMode} />
+            <AnnotationLayer
+              projectId={projectId}
+              active={annotationMode}
+              viewport={viewport}
+              onWheelPanZoom={handleAnnotationWheelPanZoom}
+            />
           </Suspense>
         )}
 
@@ -676,6 +760,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           edges={edges}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
+          onMove={(_evt, vp) => setViewport(vp)}
           onNodeClick={handleNodeClick}
           onEdgeMouseEnter={onEdgeMouseEnter}
           onEdgeMouseLeave={onEdgeMouseLeave}
