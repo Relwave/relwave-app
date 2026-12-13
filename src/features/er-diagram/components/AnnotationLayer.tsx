@@ -150,6 +150,13 @@ export default function AnnotationLayer({
     syncEditorCamera(editorRef.current, viewport);
   }, [viewport, syncEditorCamera]);
 
+  // Release editor focus when annotation mode ends so keyboard shortcuts stop reaching tldraw
+  useEffect(() => {
+    if (!active) {
+      editorRef.current?.blur();
+    }
+  }, [active]);
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
