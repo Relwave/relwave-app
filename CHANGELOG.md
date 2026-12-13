@@ -9,10 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-12-14
+
 ### Added
 
-- **Shared Monitoring Stream Cache:** Added module-level WebSocket stream caching in `src/features/monitoring/hooks/useMonitoringStream.ts` with 5-minute idle disposal (`IDLE_DISCONNECT_MS = 300_000`) and `sampledAt` timestamp ordering guards for snapshots.
-- **Desktop Notifications:** Integrated `tauri-plugin-notification` via `src/services/notifications.ts` (with `isTauriRuntime()` detection and in-memory preference fallback) and `src/features/settings/components/NotificationSettings.tsx`.
+- **Shared Monitoring Stream Cache & Keepalive:** Added module-level WebSocket stream caching in `src/features/monitoring/hooks/useMonitoringStream.ts` with 5-minute idle disposal (`IDLE_DISCONNECT_MS = 300_000`) and `sampledAt` timestamp ordering guards for snapshots.
+- **Desktop Notifications:** Integrated `tauri-plugin-notification` via `src/services/notifications.ts` (with `isTauriRuntime()` detection and in-memory preference fallback), added the **Notifications** tab (`NotificationSettings.tsx`) in `SettingsDialog`, and wired monitoring WebSocket connect/idle-disconnect alerts.
+- **ER Diagram Layouts & Transparent Annotations:** Added 3 ER diagram layout/sorting modes (`hierarchy-lr`, `hierarchy-tb`, `grid-alpha`) in `schemaTransformer.ts` and `ERDiagramContent.tsx`, replaced the opaque `tldraw` whiteboard fill in `AnnotationLayer.tsx` with a transparent theme-synced overlay, synced wheel scroll/zoom with React Flow, blurred `tldraw` on mode exit, and fixed PNG/SVG export targeting.
+
+### Changed
+
+- **Minimal Git History Sidebar:** Replaced the standalone History tab in `GitStatusPanel.tsx` with a compact left sidebar in **Changes** (`GitHistoryGraph.tsx` `minimal` mode) featuring copyable short hashes, `HEAD`/detached-`HEAD` indicators, horizontal scroll for wide lane graphs, and a right-side dropright for full commit details and revert actions.
+
+### Fixed
+
+- **ER Diagram Controls & Pool Cleanup:** Added dark-mode CSS overrides for React Flow `<Controls />`, `<MiniMap />`, and attribution in `src/App.css`, prevented saved custom layouts from defaulting to `hierarchy-lr`, and re-invalidated the bridge connection pool after `deleteDatabase()` in `bridge/src/services/databaseService.ts`.
+
+## [1.5.0] - 2026-12-08
+
+### Added
+
+- **Git History Author Email:** Extracted `%ae` (`authorEmail`) in `GitService` (`log`, `logGraph`, `fileHistory`) and displayed author emails in `GitHistoryGraph.tsx` tooltips and non-compact rows.
 
 ### Changed
 
@@ -21,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Dashboard & Table Viewer (M3–M4):** Redesigned `WelcomeView`, `ConnectionList`, `DatabasePreview`, `DiscoveredDatabasesCard`, `AddConnectionDialog`, and SQL Table Viewer (`DataViewPanel`, `TablesExplorerPanel`, `ContentViewerPanel`, `TableStructureView`, `DataTable` workspace mode).
   - **Core Workspaces & Builders (M4–M5):** Unified SQL Workspace (`WorkspaceHeader`, `WorkspaceSidebar`, `QueryTabBar`, `ResultsPanel`, `StatusBar`), Schema Explorer/Tree, MongoDB Workspace (`MongoDataViewPanel`, `MongoDocumentViewer`, `MongoWorkspacePanel`), ER Diagram (`TableNode`, `ERDiagramContent` with clamped `0.55` initial `fitView` zoom), SQL Query Builder, and MongoDB Aggregation/Relationship builders.
   - **Monitoring, AI, Git, Migrations & Settings (M6–M7):** Aligned Monitoring, Charts, AI Workspace/History, Git Status/History (including local author initials badges), SQL/Mongo Migrations, Schema Diff, Index Health, Bulk Operations, Settings (short-window scrollable layout), and solid `bg-popover` overlays/menus (`InputDialog`, `ShortcutsHelp`, `ConfirmDialog`, `WhatsNewDialog`, `BridgeFailed`).
+
+### Fixed
+
+- **Database Size Stats:** Fixed DuckDB `getDBStats` to query `duckdb_memory()` (`memory_usage_bytes`) and on-disk `.duckdb`/`.wal` files, and updated MongoDB `getDBStats` to read `totalSize` / `storageSize` / `dataSize` instead of non-existent `stats.size`.
+- **PostgreSQL Index Health & Monitoring:** Fixed `c.collnamespace` typo in `indexStatsService.ts`, added horizontal scrolling to `IndexHealthPanel` and `MonitoringDashboard` Active Queries, and renamed `TablesExplorerPanel` heading to `Tables`.
+- **Query Builder & MongoDB UI Polish:** Rebuilt `BuilderSidebar` containment and scrollable column dropdowns; synced `mongosh` `db.<collection>` prefix on collection switch in `MongoWorkspacePanel`; fixed `MongoExplainView` Raw Explain Tree flex collapse, `PipelinePreviewPane` / `MongoResultsViewer` split-pane overflow, `MongoCollectionRelationshipsTab` button alignment, `StagePreviewDialog` Refresh/Close overlap, and `MongoBulkExportDialog` footer spacing.
 
 ## [1.4.0] - 2026-11-29
 
