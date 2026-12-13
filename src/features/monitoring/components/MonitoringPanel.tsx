@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Activity, CircleAlert, RefreshCw } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,12 +15,6 @@ interface MonitoringPanelProps {
   databaseType?: string;
 }
 
-type ThroughputPoint = {
-  time: string;
-  qps: number;
-  connections: number;
-};
-
 function isMonitoringSupported(databaseType?: string) {
   const type = databaseType?.toLowerCase();
   return (
@@ -36,33 +30,13 @@ export function MonitoringPanel({ dbId, databaseName, databaseType }: Monitoring
   const supported = isMonitoringSupported(databaseType);
   const {
     snapshot: data,
+    history,
     error,
     isConnecting,
     isStreaming,
     refreshOnce,
     state,
   } = useMonitoringStream(dbId, supported);
-  const [history, setHistory] = useState<ThroughputPoint[]>([]);
-
-  useEffect(() => {
-    if (!data?.sampledAt) return;
-
-    setHistory((current) => {
-      const time = new Date(data.sampledAt).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-      const nextPoint = {
-        time,
-        qps: data.throughput.qps,
-        connections: data.connections.active,
-      };
-
-      if (current[current.length - 1]?.time === nextPoint.time) return current;
-      return [...current.slice(-29), nextPoint];
-    });
-  }, [data?.sampledAt]);
 
   const statusTone = useMemo(() => {
     if (!data?.health.ok) return "text-destructive";
