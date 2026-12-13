@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
   isNotificationsEnabled,
+  isTauriRuntime,
   notifyUser,
   setNotificationsEnabled,
 } from "@/services/notifications";
@@ -19,7 +20,12 @@ export default function NotificationSettings() {
     setNotificationsEnabled(checked);
   };
 
-  const handleSendTest = async () => {
+  const handleTestNotification = async () => {
+    if (!enabled) {
+      toast.info("Desktop notifications are disabled. Enable them above to receive alerts.");
+      return;
+    }
+
     setSendingTest(true);
     try {
       const sent = await notifyUser(
@@ -28,15 +34,16 @@ export default function NotificationSettings() {
         { force: false },
       );
 
-      if (!sent) {
-        if (!isNotificationsEnabled()) {
-          toast.info("Desktop notifications are disabled. Enable them to receive OS alerts.");
-        } else {
-          toast("RelWave Notifications", {
-            description:
-              "Desktop notifications are enabled and working (OS notifications unavailable in browser preview).",
-          });
-        }
+      if (sent) {
+        toast.success("Test notification sent.");
+      } else if (isTauriRuntime()) {
+        toast.error(
+          "Test notification failed. Please check OS notification permissions for RelWave.",
+        );
+      } else {
+        toast.info(
+          "Notifications are enabled, but native OS notifications are only available in the desktop app.",
+        );
       }
     } finally {
       setSendingTest(false);
@@ -80,7 +87,7 @@ export default function NotificationSettings() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void handleSendTest()}
+            onClick={() => void handleTestNotification()}
             disabled={sendingTest}
             className="shrink-0"
           >

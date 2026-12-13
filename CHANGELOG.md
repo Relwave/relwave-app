@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Shared Monitoring Stream Cache:** Added module-level WebSocket stream caching in `src/features/monitoring/hooks/useMonitoringStream.ts` with 5-minute idle disposal (`IDLE_DISCONNECT_MS = 300_000`) and `sampledAt` timestamp ordering guards for snapshots.
+- **Desktop Notifications:** Integrated `tauri-plugin-notification` via `src/services/notifications.ts` (with `isTauriRuntime()` detection and in-memory preference fallback) and `src/features/settings/components/NotificationSettings.tsx`.
+
 ### Changed
 
 - **Linear-Inspired UI Redesign (M1–M7):**

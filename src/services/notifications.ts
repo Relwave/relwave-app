@@ -1,25 +1,44 @@
 const NOTIFICATIONS_ENABLED_KEY = "relwave_notifications_enabled";
 
+let inMemoryPreference: boolean | null = null;
+
+/**
+ * Returns `true` when running inside the Tauri desktop webview runtime.
+ */
+export function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
 /**
  * Returns whether desktop notifications are enabled by user preference.
  * Defaults to `true` when unset; safe to call in non-browser environments.
  */
 export function isNotificationsEnabled(): boolean {
+  if (inMemoryPreference !== null) {
+    return inMemoryPreference;
+  }
+
   if (typeof window === "undefined") {
     return true;
   }
 
   try {
-    return window.localStorage.getItem(NOTIFICATIONS_ENABLED_KEY) !== "false";
+    const stored = window.localStorage.getItem(NOTIFICATIONS_ENABLED_KEY);
+    const enabled = stored !== "false";
+    inMemoryPreference = enabled;
+    return enabled;
   } catch {
+    inMemoryPreference = true;
     return true;
   }
 }
 
 /**
- * Persists the user's desktop notification preference in `localStorage`.
+ * Persists the user's desktop notification preference in memory and `localStorage`.
  */
 export function setNotificationsEnabled(enabled: boolean): void {
+  inMemoryPreference = enabled;
+
   if (typeof window === "undefined") {
     return;
   }
@@ -27,7 +46,7 @@ export function setNotificationsEnabled(enabled: boolean): void {
   try {
     window.localStorage.setItem(NOTIFICATIONS_ENABLED_KEY, String(enabled));
   } catch {
-    // Ignore storage errors in restricted environments.
+    // Ignore storage errors in restricted environments; inMemoryPreference retains the choice.
   }
 }
 
@@ -44,7 +63,7 @@ export async function notifyUser(
     return false;
   }
 
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+  if (!isTauriRuntime()) {
     return false;
   }
 

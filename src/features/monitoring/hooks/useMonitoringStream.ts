@@ -78,6 +78,12 @@ function getOrCreateEntry(dbId: string, databaseName?: string): StreamEntry {
 }
 
 function applySnapshot(entry: StreamEntry, nextSnapshot: MonitoringSnapshot) {
+  const nextTs = nextSnapshot?.sampledAt ? Date.parse(nextSnapshot.sampledAt) : NaN;
+  const currTs = entry.snapshot?.sampledAt ? Date.parse(entry.snapshot.sampledAt) : NaN;
+  if (!Number.isNaN(currTs) && (Number.isNaN(nextTs) || nextTs < currTs)) {
+    return;
+  }
+
   entry.snapshot = nextSnapshot;
   entry.error = null;
 

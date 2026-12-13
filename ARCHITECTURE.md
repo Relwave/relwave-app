@@ -814,3 +814,10 @@ Index utilization and health diagnostics are coordinated by `bridge/src/services
 ## Interface asset and styling boundary
 
 The production frontend bundles Geist Variable and its license in public/fonts. App.css owns semantic interface tokens; shared UI components consume these roles across workspaces. The isolated UI-enhance prototype remains a visual reference and supplies no production data or service implementation. Native window controls, React Query hooks, bridge RPC and persisted connection state remain owned by their existing layers.
+
+---
+
+## 11. Live Monitoring Stream Cache & Desktop Notifications
+
+- **Shared Monitoring Stream Cache (`src/features/monitoring/hooks/useMonitoringStream.ts`):** Maintains a module-level `streamEntries` map keyed by `dbId` so WebSocket connections and rolling throughput history (`MAX_HISTORY_POINTS = 30`) survive component unmounts. When all subscribers detach, an idle timer disposes the socket and entry after `IDLE_DISCONNECT_MS = 300_000` (5 minutes). `applySnapshot()` validates `sampledAt` timestamps to reject stale or out-of-order snapshots.
+- **Desktop Notifications (`tauri-plugin-notification`, `src/services/notifications.ts`, `src/features/settings/components/NotificationSettings.tsx`):** `notifyUser()` checks `isNotificationsEnabled()` (reading `localStorage` with an `inMemoryPreference` session fallback) and `isTauriRuntime()` before dynamically importing `@tauri-apps/plugin-notification`, requesting OS permission if needed, and dispatching native notifications. `NotificationSettings.tsx` exposes the preference toggle and a test-notification action with runtime-aware toast feedback.
