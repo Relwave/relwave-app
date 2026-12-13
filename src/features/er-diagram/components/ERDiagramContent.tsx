@@ -104,8 +104,9 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
     y: 0,
     zoom: 1,
   });
-  const [layoutMode, setLayoutMode] = useState<ERLayoutMode>("hierarchy-lr");
+  const [layoutMode, setLayoutMode] = useState<ERLayoutMode | null>(null);
   const layoutModeRef = useRef<ERLayoutMode>("hierarchy-lr");
+  const hasUserSelectedLayoutRef = useRef(false);
 
   // Exit annotation mode on Escape key
   useEffect(() => {
@@ -152,6 +153,9 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   //   - Table in saved layout but NOT in schema → ignored (removed table)
   useEffect(() => {
     if (filteredSchemaData && filteredSchemaData.schemas?.some((s) => s.tables?.length)) {
+      if (!hasUserSelectedLayoutRef.current) {
+        setLayoutMode(savedLayout?.nodes?.length ? null : layoutModeRef.current);
+      }
       const layoutNodes = savedLayout?.nodes ?? null;
       const { nodes: newNodes, edges: newEdges } = transformSchemaToER(
         filteredSchemaData,
@@ -349,6 +353,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   // Apply selected layout mode (ignores saved layout to generate fresh positions)
   const applyLayout = useCallback(
     (mode: ERLayoutMode) => {
+      hasUserSelectedLayoutRef.current = true;
       layoutModeRef.current = mode;
       setLayoutMode(mode);
       if (filteredSchemaData) {
@@ -421,9 +426,9 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
 
   const handleExport = useCallback(
     async (format: ExportFormat) => {
-      // When annotation mode is on, capture the full container (ReactFlow + annotations)
+      // Capture the full container (ReactFlow + annotations) whenever annotations are active or a project is open
       const flowContainer =
-        annotationMode && diagramContainerRef.current
+        (annotationMode || Boolean(projectId)) && diagramContainerRef.current
           ? diagramContainerRef.current
           : document.querySelector(".react-flow__renderer");
       if (!flowContainer) {
@@ -451,7 +456,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
         toast.error("Export Failed", { description: "Error capturing image data." });
       }
     },
-    [schemaData, annotationMode],
+    [schemaData, annotationMode, projectId],
   );
 
   // MiniMap node color based on schema

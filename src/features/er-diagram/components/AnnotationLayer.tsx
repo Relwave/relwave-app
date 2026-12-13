@@ -31,14 +31,6 @@ interface AnnotationLayerProps {
   ) => void;
 }
 
-function syncEditorCamera(editor: Editor | null, viewport?: ViewportState) {
-  if (!editor || !viewport || viewport.zoom <= 0) return;
-  editor.setCamera(
-    { x: viewport.x / viewport.zoom, y: viewport.y / viewport.zoom, z: viewport.zoom },
-    { immediate: true },
-  );
-}
-
 export default function AnnotationLayer({
   projectId,
   active,
@@ -53,6 +45,17 @@ export default function AnnotationLayer({
   const editorRef = useRef<Editor | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
+  const isSyncingCameraRef = useRef(false);
+
+  const syncEditorCamera = useCallback((editor: Editor | null, vp?: ViewportState) => {
+    if (!editor || !vp || vp.zoom <= 0) return;
+    isSyncingCameraRef.current = true;
+    try {
+      editor.setCamera({ x: vp.x / vp.zoom, y: vp.y / vp.zoom, z: vp.zoom }, { immediate: true });
+    } finally {
+      isSyncingCameraRef.current = false;
+    }
+  }, []);
 
   // Save current snapshot to backend (debounced)
   const scheduleSave = useCallback(() => {
@@ -81,6 +84,12 @@ export default function AnnotationLayer({
         colorScheme: resolveIsDark(themeRef.current) ? "dark" : "light",
       });
 
+      // Prevent tldraw from independently navigating its camera; React Flow owns the viewport
+      const cleanupCameraGuard = editor.sideEffects.registerBeforeChangeHandler(
+        "camera",
+        (prev, next) => (isSyncingCameraRef.current ? next : prev),
+      );
+
       // Load saved annotations
       if (projectId) {
         projectService
@@ -88,6 +97,7 @@ export default function AnnotationLayer({
           .then((file) => {
             if (file?.snapshot && Object.keys(file.snapshot).length > 0) {
               editor.loadSnapshot(file.snapshot);
+              syncEditorCamera(editor, viewportRef.current);
             }
             loadedRef.current = true;
           })
@@ -110,11 +120,12 @@ export default function AnnotationLayer({
       );
 
       return () => {
+        cleanupCameraGuard();
         unsubscribe();
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       };
     },
-    [projectId, scheduleSave],
+    [projectId, scheduleSave, syncEditorCamera],
   );
 
   // Sync tldraw color scheme with app theme
@@ -137,7 +148,7 @@ export default function AnnotationLayer({
   // Sync tldraw camera to React Flow viewport
   useEffect(() => {
     syncEditorCamera(editorRef.current, viewport);
-  }, [viewport]);
+  }, [viewport, syncEditorCamera]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -173,6 +184,7 @@ export default function AnnotationLayer({
         licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY}
         onMount={handleMount}
         hideUi={!active}
+        cameraOptions={{ wheelBehavior: "none", panSpeed: 0, zoomSpeed: 0 }}
         options={{ maxPages: 1 }}
       />
     </div>

@@ -309,8 +309,11 @@ export function GitHistoryGraph({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-          <div className="relative min-w-0 px-2 py-3">
+        <div className="flex-1 min-h-0 overflow-auto">
+          <div
+            style={{ minWidth: minimal ? graphWidth + 132 : undefined }}
+            className={cn("relative px-2 py-3", !minimal && "min-w-max")}
+          >
             <svg
               width={graphWidth}
               height={svgHeight}
@@ -406,8 +409,9 @@ export function GitHistoryGraph({
                       .split(/,\s*/)
                       .filter(Boolean)
                       .map((r) => {
-                        const isHead = r.includes("HEAD ->");
-                        return { label: r.replace("HEAD -> ", "").trim(), isHead };
+                        const trimmedRef = r.trim();
+                        const isHead = trimmedRef === "HEAD" || trimmedRef.startsWith("HEAD ->");
+                        return { label: trimmedRef.replace(/^HEAD ->\s*/, "").trim(), isHead };
                       })
                   : [];
 
