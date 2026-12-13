@@ -7,13 +7,14 @@ import {
   ThemeMode,
   Version,
   AnalyticsSettings,
+  NotificationSettings,
 } from "@/features/settings/components";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { loadAISettings } from "@/services/bridge/ai";
 
-type TabId = "general" | "ai" | "analytics" | "shortcuts" | "about";
+type TabId = "general" | "notifications" | "ai" | "analytics" | "shortcuts" | "about";
 
 interface Tab {
   id: TabId;
@@ -22,6 +23,7 @@ interface Tab {
 
 const TABS: Tab[] = [
   { id: "general", label: "General" },
+  { id: "notifications", label: "Notifications" },
   { id: "ai", label: "AI Providers" },
   { id: "analytics", label: "Analytics" },
   { id: "shortcuts", label: "Shortcuts" },
@@ -82,6 +84,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 <div className="space-y-8">
                   <ThemeMode />
                   <ColorVariant />
+                </div>
+              )}
+
+              {activeTab === "notifications" && (
+                <div className="space-y-8">
+                  <NotificationSettings />
                 </div>
               )}
 

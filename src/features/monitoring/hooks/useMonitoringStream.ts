@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MonitoringSnapshot } from "@/features/database/types";
 import { databaseService } from "@/services/bridge/database";
+import { notifyUser } from "@/services/notifications";
 
 type StreamState = "idle" | "connecting" | "open" | "closed" | "error";
 
@@ -15,11 +16,13 @@ export const IDLE_DISCONNECT_MS = 5 * 60 * 1000;
 const MAX_HISTORY_POINTS = 30;
 
 interface StreamEntry {
+  label: string;
   snapshot: MonitoringSnapshot | null;
   history: ThroughputPoint[];
   error: string | null;
   state: StreamState;
   socket: WebSocket | null;
+  notifiedSocket: WebSocket | null;
   connecting: boolean;
   disposed: boolean;
   idleTimer: ReturnType<typeof setTimeout> | null;
@@ -48,16 +51,23 @@ function notifySubscribers(entry: StreamEntry) {
   }
 }
 
-function getOrCreateEntry(dbId: string): StreamEntry {
+function getOrCreateEntry(dbId: string, databaseName?: string): StreamEntry {
   const existing = streamEntries.get(dbId);
-  if (existing) return existing;
+  if (existing) {
+    if (databaseName) {
+      existing.label = databaseName;
+    }
+    return existing;
+  }
 
   const created: StreamEntry = {
+    label: databaseName || dbId,
     snapshot: null,
     history: [],
     error: null,
     state: "idle",
     socket: null,
+    notifiedSocket: null,
     connecting: false,
     disposed: false,
     idleTimer: null,
@@ -126,7 +136,15 @@ function connectEntry(dbId: string, entry: StreamEntry) {
 
       socket.onopen = () => {
         if (entry.disposed || entry.socket !== socket) return;
+        const shouldNotify = entry.state !== "open" && entry.notifiedSocket !== socket;
         entry.state = "open";
+        if (shouldNotify) {
+          entry.notifiedSocket = socket;
+          void notifyUser(
+            "Monitoring Connected",
+            `Live WebSocket stream established for ${entry.label}.`,
+          );
+        }
         notifySubscribers(entry);
       };
 
@@ -182,8 +200,20 @@ function connectEntry(dbId: string, entry: StreamEntry) {
  * socket and recent throughput history alive for `IDLE_DISCONNECT_MS` after
  * all subscribers unmount.
  */
-export function useMonitoringStream(dbId: string | undefined, enabled: boolean) {
+export function useMonitoringStream(
+  dbId: string | undefined,
+  enabled: boolean,
+  databaseName?: string,
+) {
   const [viewState, setViewState] = useState<StreamViewState>(IDLE_VIEW_STATE);
+
+  useEffect(() => {
+    if (!dbId || !databaseName) return;
+    const entry = streamEntries.get(dbId);
+    if (entry) {
+      entry.label = databaseName;
+    }
+  }, [dbId, databaseName]);
 
   const refreshOnce = useCallback(async () => {
     if (!dbId || !enabled) return;
@@ -200,7 +230,7 @@ export function useMonitoringStream(dbId: string | undefined, enabled: boolean) 
       return;
     }
 
-    const entry = getOrCreateEntry(dbId);
+    const entry = getOrCreateEntry(dbId, databaseName);
     if (entry.idleTimer !== null) {
       clearTimeout(entry.idleTimer);
       entry.idleTimer = null;
@@ -236,12 +266,19 @@ export function useMonitoringStream(dbId: string | undefined, enabled: boolean) 
         entry.idleTimer = setTimeout(() => {
           entry.idleTimer = null;
           if (entry.subscribers.size > 0) return;
+          const wasOpen = entry.socket?.readyState === WebSocket.OPEN || entry.state === "open";
           entry.disposed = true;
           entry.connecting = false;
           entry.socket?.close();
           entry.socket = null;
           if (streamEntries.get(dbId) === entry) {
             streamEntries.delete(dbId);
+          }
+          if (wasOpen) {
+            void notifyUser(
+              "Monitoring Disconnected",
+              `Closed idle WebSocket stream for ${entry.label} after 5 minutes of inactivity.`,
+            );
           }
         }, IDLE_DISCONNECT_MS);
       }

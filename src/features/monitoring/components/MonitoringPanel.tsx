@@ -36,7 +36,7 @@ export function MonitoringPanel({ dbId, databaseName, databaseType }: Monitoring
     isStreaming,
     refreshOnce,
     state,
-  } = useMonitoringStream(dbId, supported);
+  } = useMonitoringStream(dbId, supported, databaseName);
 
   const statusTone = useMemo(() => {
     if (!data?.health.ok) return "text-destructive";
