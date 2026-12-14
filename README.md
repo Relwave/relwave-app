@@ -8,14 +8,14 @@
 
 _RelWave brings the power of native Git versioning, visual ER diagrams, and seamless schema management into one blazingly fast desktop application. Built for developers who demand more._
 
-[![Version](https://img.shields.io/badge/version-1.5.0-0066ff?style=for-the-badge&logo=semver)](https://github.com/Relwave/relwave-app/releases)
+[![Version](https://img.shields.io/badge/version-1.5.5-0066ff?style=for-the-badge&logo=semver)](https://github.com/Relwave/relwave-app/releases)
 [![License](https://img.shields.io/badge/license-MIT-00cc66?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-1f2937?style=for-the-badge&logo=windows)](https://github.com/Relwave/relwave-app/releases)
 [![Tauri](https://img.shields.io/badge/built%20with-Tauri-FFC131?style=for-the-badge&logo=tauri)](https://tauri.app/)
 
 <br/>
 
-<a href="https://www.producthunt.com/products/relwave?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-relwave" target="_blank" rel="noopener noreferrer"><img alt="RelWave - A local-first database client with Git-powered workflows | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1187949&amp;theme=light&amp;t=1783184136158"></a>
+<a href="https://www.producthunt.com/products/relwave?utm_source=badge-follow&utm_medium=badge&utm_source=badge-relwave" target="_blank"><img src="https://api.producthunt.com/widgets/embed-image/v1/follow.svg?product_id=1261972&theme=dark" alt="RelWave - A&#0032;local&#0045;first&#0032;database&#0032;client&#0032;with&#0032;Git&#0045;powered&#0032;workflows | Product Hunt" style="width: 250px; height: 54px;" width="250" height="54" /></a>
 
 <br/>
 
