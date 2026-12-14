@@ -459,6 +459,36 @@ This document records the foundational architectural decisions in the RelWave co
   - _Cons:_ Literal redaction may obscure domain-specific cardinality hints from the LLM; requires active AI provider configuration.
 - **Current Status:** Implemented in `bridge/src/ai/prompts/performance-copilot.ts`, `bridge/src/handlers/aiHandlers.ts`, and `src/features/workspace/components/ExplainPlanDialog.tsx`.
 
+---
+
+### ADR-029: Shared Module-Level Monitoring WebSocket Stream Cache with Idle Disposal
+
+- **Decision:** Manage live monitoring WebSocket connections and rolling throughput history in a module-level cache (`useMonitoringStream.ts`) that disposes idle streams after 5 minutes (`IDLE_DISCONNECT_MS = 300_000`) rather than tearing down sockets on component unmount.
+- **Context / Problem:** Switching tabs or panels in the workspace unmounts the monitoring view. Closing and reopening the WebSocket on every navigation loses recent throughput history, introduces reconnect latency, and triggers redundant connection notifications.
+- **Chosen Approach:**
+  - Store per-database stream entries (`socket`, `snapshot`, `history`, `subscribers`, `idleTimer`) in a module-level `Map` in `src/features/monitoring/hooks/useMonitoringStream.ts`.
+  - When the last subscriber unmounts, schedule a 5-minute idle timer (`IDLE_DISCONNECT_MS = 300_000`) to close the socket and remove the entry; cancel the timer if a subscriber reattaches before expiry.
+  - Guard `applySnapshot` against out-of-order or stale `refreshOnce` responses by comparing `sampledAt` timestamps before updating `snapshot` or `history`.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Instantaneous view restoration across tab switches, preserved 30-point throughput history, and automatic resource cleanup after inactivity.
+  - _Cons:_ Keeps an idle WebSocket open for up to 5 minutes after leaving the monitoring tab.
+- **Current Status:** Implemented in `src/features/monitoring/hooks/useMonitoringStream.ts`.
+
+---
+
+### ADR-030: Tauri Desktop Notification Integration with In-Memory Preference Fallback
+
+- **Decision:** Integrate `tauri-plugin-notification` behind `src/services/notifications.ts` with a runtime check (`isTauriRuntime()`), `localStorage` persistence backed by an in-memory preference fallback, and a dedicated settings panel (`NotificationSettings.tsx`).
+- **Context / Problem:** Background events such as monitoring WebSocket connections opening or closing after idle timeouts benefit from native OS notifications, while browser previews and restricted storage environments must degrade gracefully without throwing or losing session state.
+- **Chosen Approach:**
+  - Gate native notification calls on `isTauriRuntime()` (`"__TAURI_INTERNALS__" in window`) and dynamically import `@tauri-apps/plugin-notification`.
+  - Maintain `inMemoryPreference` alongside `localStorage` in `src/services/notifications.ts` so preference toggles remain effective within the session even if `localStorage` is unavailable.
+  - Provide `src/features/settings/components/NotificationSettings.tsx` to toggle alerts and send test notifications with distinct feedback for disabled state, Tauri permission failures, and non-desktop browser environments.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Native OS alerts in Tauri builds, zero runtime errors in browser previews, and resilient preference handling.
+  - _Cons:_ Browser previews cannot deliver native OS notifications and fall back to in-app toast feedback.
+- **Current Status:** Implemented in `src-tauri/`, `src/services/notifications.ts`, and `src/features/settings/components/NotificationSettings.tsx`.
+
 ## Approved visual foundation — production rollout
 
 The approved isolated M3 prototype is the visual reference. Production adopts its typography, surface roles and shared component proportions while retaining existing React state, bridge services and native controls. Prototype fixtures and simulated connection behavior remain isolated. Bundled Geist is served locally from public/fonts; interface action fill and foreground accent have separate roles to preserve contrast. See DESIGN_SYSTEM.md and UI-enhance/production/IMPLEMENTATION.md for implementation status. Native acceptance remains pending.

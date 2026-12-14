@@ -451,6 +451,9 @@ export class DatabaseService {
     if (!id) throw new Error("Missing id");
     await this.invalidateConnection(id);
     const res = await dbStoreInstance.deleteDB(id);
+    if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
+      await this.invalidateConnection(id);
+    }
 
     await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
     await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);

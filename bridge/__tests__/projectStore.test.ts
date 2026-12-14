@@ -455,6 +455,8 @@ describe("ProjectStore", () => {
         sql: "SELECT 1",
       });
 
+      await new Promise((resolve) => setTimeout(resolve, 15));
+
       const updated = await store.updateQuery(projectId, query.id, {
         name: "New Name",
         sql: "SELECT 2",

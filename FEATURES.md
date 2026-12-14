@@ -374,21 +374,18 @@ Comprehensive database schema visualization and management.
 
 Interactive entity-relationship diagram visualization.
 
-- ReactFlow-based interactive canvas
-- Automatic table node generation with column and type information
-- Minimap for large diagrams
+- ReactFlow-based interactive canvas with theme-aware controls and minimap
+- Automatic table node generation with column, PK/FK, and index badges
+- **3 Layout & Sorting Modes** — Left-to-Right Flow, Top-to-Bottom Hierarchy, and Alphabetical Grid
+- **Transparent `tldraw` Annotation Overlay** — draw notes directly on the live ER diagram with synchronized pan/zoom scrolling and PNG/SVG export
 - Pan, zoom, and fit-to-screen controls
 
 ### 7. Settings
 
-- Light, dark, and system-preference (auto) modes
-- **6 Curated Accent Themes** — Blue (default), Slate, Green, Purple, Orange, and Rose
-- Visual color preview with live UI element updates and swatch pickers
-- Persistent preferences via `localStorage`
-
-**Preview**
-
-- Live preview of buttons, text, badges, and border colors with the selected theme
+- **General** — Light, dark, and system-preference (auto) modes plus **6 Curated Accent Themes** (Blue, Slate, Green, Purple, Orange, Rose) with live preview
+- **Notifications** — toggle native OS desktop notifications (`tauri-plugin-notification`) on/off and send a test notification
+- **AI Providers, Analytics, Shortcuts, & About** — configure LLM providers, anonymous telemetry, developer mode, and in-app updates
+- Persistent preferences via `localStorage` and local encrypted stores
 
 ---
 
@@ -447,6 +444,7 @@ RelWave includes native Git integration powered by `simple-git`, providing a ful
 
 ### Additional Features
 
+- Minimal Git History sidebar alongside Changes with commit graph, copyable short hashes, `HEAD` indicator, and a right-side dropright for full commit details and revert actions
 - Automatic `.gitignore` generation when initializing repositories
 - Smart ignore rules for database credentials and application configuration
 - Full error forwarding with descriptive messages
@@ -573,7 +571,7 @@ RelWave includes a dedicated monitoring feature for live database and bridge hea
 ### The Architecture
 
 - The Poller (Backend): a background worker queries the database every 2–5 seconds (configurable). Use a separate monitoring connection pool.
-- The Stream: metrics are pushed to the UI via WebSockets for real-time charts; HTTP polling is available as a fallback.
+- The Stream: metrics are pushed to the UI via WebSockets for real-time charts; HTTP polling is available as a fallback. A shared module-level cache keeps the stream and 30-sample throughput history alive for **5 minutes** when switching panels, closing automatically on idle timeout with optional desktop notifications.
 - The Chart (Frontend): time-series charts (Recharts/ApexCharts) append incoming samples and support zoom/hover for details.
 
 ### 1. Application-Level Health Checks
