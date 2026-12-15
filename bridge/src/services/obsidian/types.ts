@@ -1,0 +1,86 @@
+export type ObsidianFileAction = "create" | "update" | "skip" | "conflict";
+
+export interface ObsidianExportOptions {
+  dbId: string;
+  vaultPath: string;
+  rootFolder?: string;
+  selectedObjects?: string[];
+  includeViews?: boolean;
+  includeIndexes?: boolean;
+  overwriteConflicts?: boolean;
+  projectId?: string;
+}
+
+export type ObsidianFrontmatterValue = string | number | boolean | string[];
+export type ObsidianFrontmatter = Record<string, ObsidianFrontmatterValue>;
+
+export interface ObsidianGeneratedNote {
+  objectId: string;
+  relativePath: string;
+  title: string;
+  frontmatter: ObsidianFrontmatter;
+  generatedBody: string;
+}
+
+export interface ObsidianPreviewItem {
+  objectId: string;
+  relativePath: string;
+  vaultRelativePath: string;
+  action: ObsidianFileAction;
+  reason?: string;
+}
+
+export interface ObsidianPreviewSummary {
+  create: number;
+  update: number;
+  skip: number;
+  conflict: number;
+  total: number;
+}
+
+export interface ObsidianPreviewResult {
+  dbId: string;
+  dbName: string;
+  vaultPath: string;
+  exportRoot: string;
+  items: ObsidianPreviewItem[];
+  summary: ObsidianPreviewSummary;
+}
+
+export interface ObsidianExportResult {
+  dbId: string;
+  dbName: string;
+  vaultPath: string;
+  exportRoot: string;
+  written: string[];
+  skipped: string[];
+  conflicts: string[];
+  manifestPath: string;
+  exportedAt: string;
+}
+
+export interface ObsidianManifestEntry {
+  objectId: string;
+  relativePath: string;
+  generatedHash: string;
+  updatedAt: string;
+}
+
+export interface ObsidianManifest {
+  version: 1;
+  dbId: string;
+  dbName: string;
+  dialect: string;
+  lastExportedAt: string;
+  entries: Record<string, ObsidianManifestEntry>;
+}
+
+export interface ObsidianStatusResult {
+  vaultPath: string;
+  vaultExists: boolean;
+  exportRoot: string;
+  manifestExists: boolean;
+  lastExportedAt: string | null;
+  trackedFiles: number;
+  dialect: string | null;
+}

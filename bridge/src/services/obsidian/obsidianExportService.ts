@@ -1,0 +1,339 @@
+import fs from "fs/promises";
+import fsSync from "fs";
+import path from "path";
+import { databaseServiceInstance, DatabaseService } from "../databaseService";
+import { QueryExecutor } from "../queryExecutor";
+import { MongoRelationshipEngine } from "../mongoRelationshipEngine";
+import { introspectLiveCanonicalAST } from "../liveSchemaIntrospector";
+import type { CanonicalSchemaAST } from "../../types/schemaDiff";
+import type { MongoListRelationshipsResult } from "../../types/mongo";
+import { resolveVaultSubpath, sanitizeFileSegment } from "./pathGuard";
+import { buildNoteContent, spliceGeneratedSection } from "./frontmatter";
+import { generateObsidianNotes } from "./markdownGenerator";
+import { atomicWriteFile, readManifest, writeManifest } from "./manifestStore";
+import type {
+  ObsidianExportOptions,
+  ObsidianExportResult,
+  ObsidianFileAction,
+  ObsidianGeneratedNote,
+  ObsidianManifest,
+  ObsidianManifestEntry,
+  ObsidianPreviewItem,
+  ObsidianPreviewResult,
+  ObsidianStatusResult,
+} from "./types";
+
+interface PlannedFile {
+  note: ObsidianGeneratedNote;
+  filePath: string;
+  vaultRelativePath: string;
+  action: ObsidianFileAction;
+  reason?: string;
+  contentToWrite?: string;
+  generatedHash: string;
+}
+
+function normalizeRootSegments(rootFolder?: string): string[] {
+  const raw = (rootFolder ?? "RelWave").trim() || "RelWave";
+  const segments = raw
+    .split(/[\\/]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) {
+    return ["RelWave"];
+  }
+  return segments.map((s) => {
+    if (s === "." || s === "..") {
+      throw new Error(`Invalid rootFolder segment: ${s}`);
+    }
+    return sanitizeFileSegment(s);
+  });
+}
+
+function toPosixPath(p: string): string {
+  return p.split(path.sep).join("/");
+}
+
+export class ObsidianExportService {
+  private dbService: DatabaseService;
+  private queryExecutor: QueryExecutor;
+  private mongoRelationshipEngine: MongoRelationshipEngine;
+
+  constructor(deps?: {
+    dbService?: DatabaseService;
+    queryExecutor?: QueryExecutor;
+    mongoRelationshipEngine?: MongoRelationshipEngine;
+  }) {
+    this.dbService = deps?.dbService ?? databaseServiceInstance;
+    this.queryExecutor = deps?.queryExecutor ?? new QueryExecutor();
+    this.mongoRelationshipEngine =
+      deps?.mongoRelationshipEngine ?? new MongoRelationshipEngine(this.dbService);
+  }
+
+  private async preparePlan(options: ObsidianExportOptions): Promise<{
+    dbName: string;
+    exportDir: string;
+    exportRoot: string;
+    ast: CanonicalSchemaAST;
+    existingManifest: ObsidianManifest | null;
+    planned: PlannedFile[];
+  }> {
+    if (!options.dbId) {
+      throw new Error("Missing required field: dbId");
+    }
+    if (!options.vaultPath || !options.vaultPath.trim()) {
+      throw new Error("Missing required field: vaultPath");
+    }
+
+    const db = await this.dbService.getDatabase(options.dbId);
+    if (!db) {
+      throw new Error(`Database not found: ${options.dbId}`);
+    }
+
+    const dbName = db.name || db.database || db.id;
+    const rootSegments = normalizeRootSegments(options.rootFolder);
+    const dbSlug = sanitizeFileSegment(dbName);
+    const exportRoot = [...rootSegments, dbSlug].join("/");
+    const exportDir = resolveVaultSubpath(options.vaultPath, ...rootSegments, dbSlug);
+
+    const ast = await introspectLiveCanonicalAST(
+      this.dbService,
+      this.queryExecutor,
+      options.dbId,
+    );
+
+    let mongoRelationships: MongoListRelationshipsResult | undefined;
+    if (ast.dialect === "mongodb") {
+      try {
+        mongoRelationships = await this.mongoRelationshipEngine.listRelationships(
+          options.dbId,
+          options.projectId,
+        );
+      } catch {
+        mongoRelationships = undefined;
+      }
+    }
+
+    const notes = generateObsidianNotes({
+      dbId: options.dbId,
+      dbName,
+      ast,
+      mongoRelationships,
+      includeViews: options.includeViews,
+      includeIndexes: options.includeIndexes,
+      selectedObjects: options.selectedObjects,
+    });
+
+    const existingManifest = await readManifest(exportDir);
+    const planned: PlannedFile[] = [];
+
+    for (const note of notes) {
+      const filePath = resolveVaultSubpath(exportDir, ...note.relativePath.split("/"));
+      const vaultRelativePath = `${exportRoot}/${note.relativePath}`;
+      const manifestEntry = existingManifest?.entries?.[note.relativePath];
+
+      let existingContent: string | null = null;
+      try {
+        existingContent = await fs.readFile(filePath, "utf8");
+      } catch (err: any) {
+        if (err?.code !== "ENOENT") {
+          throw err;
+        }
+      }
+
+      if (existingContent === null) {
+        const built = buildNoteContent({
+          frontmatter: note.frontmatter,
+          title: note.title,
+          generatedBody: note.generatedBody,
+        });
+        planned.push({
+          note,
+          filePath,
+          vaultRelativePath,
+          action: "create",
+          contentToWrite: built.content,
+          generatedHash: built.generatedHash,
+        });
+        continue;
+      }
+
+      const spliced = spliceGeneratedSection({
+        existingContent,
+        frontmatter: note.frontmatter,
+        title: note.title,
+        generatedBody: note.generatedBody,
+        expectedHash: manifestEntry?.generatedHash,
+        overwriteConflicts: options.overwriteConflicts,
+      });
+
+      if (spliced.status === "unchanged") {
+        planned.push({
+          note,
+          filePath,
+          vaultRelativePath,
+          action: "skip",
+          generatedHash: spliced.generatedHash,
+        });
+      } else if (spliced.status === "conflict") {
+        planned.push({
+          note,
+          filePath,
+          vaultRelativePath,
+          action: "conflict",
+          reason: spliced.reason,
+          generatedHash: spliced.generatedHash,
+        });
+      } else {
+        planned.push({
+          note,
+          filePath,
+          vaultRelativePath,
+          action: "update",
+          contentToWrite: spliced.content,
+          generatedHash: spliced.generatedHash,
+        });
+      }
+    }
+
+    return {
+      dbName,
+      exportDir,
+      exportRoot,
+      ast,
+      existingManifest,
+      planned,
+    };
+  }
+
+  async previewExport(options: ObsidianExportOptions): Promise<ObsidianPreviewResult> {
+    const { dbName, exportRoot, planned } = await this.preparePlan(options);
+
+    const items: ObsidianPreviewItem[] = planned.map((p) => ({
+      objectId: p.note.objectId,
+      relativePath: p.note.relativePath,
+      vaultRelativePath: p.vaultRelativePath,
+      action: p.action,
+      ...(p.reason ? { reason: p.reason } : {}),
+    }));
+
+    const summary = {
+      create: items.filter((i) => i.action === "create").length,
+      update: items.filter((i) => i.action === "update").length,
+      skip: items.filter((i) => i.action === "skip").length,
+      conflict: items.filter((i) => i.action === "conflict").length,
+      total: items.length,
+    };
+
+    return {
+      dbId: options.dbId,
+      dbName,
+      vaultPath: path.resolve(options.vaultPath),
+      exportRoot,
+      items,
+      summary,
+    };
+  }
+
+  async runExport(options: ObsidianExportOptions): Promise<ObsidianExportResult> {
+    const { dbName, exportDir, exportRoot, ast, existingManifest, planned } =
+      await this.preparePlan(options);
+
+    const exportedAt = new Date().toISOString();
+    const written: string[] = [];
+    const skipped: string[] = [];
+    const conflicts: string[] = [];
+
+    const nextEntries: Record<string, ObsidianManifestEntry> = {
+      ...(existingManifest?.entries || {}),
+    };
+
+    for (const item of planned) {
+      if (item.action === "create" || item.action === "update") {
+        await atomicWriteFile(item.filePath, item.contentToWrite!);
+        written.push(item.vaultRelativePath);
+        nextEntries[item.note.relativePath] = {
+          objectId: item.note.objectId,
+          relativePath: item.note.relativePath,
+          generatedHash: item.generatedHash,
+          updatedAt: exportedAt,
+        };
+      } else if (item.action === "skip") {
+        skipped.push(item.vaultRelativePath);
+        if (!nextEntries[item.note.relativePath]) {
+          nextEntries[item.note.relativePath] = {
+            objectId: item.note.objectId,
+            relativePath: item.note.relativePath,
+            generatedHash: item.generatedHash,
+            updatedAt: exportedAt,
+          };
+        }
+      } else {
+        conflicts.push(item.vaultRelativePath);
+      }
+    }
+
+    const nextManifest: ObsidianManifest = {
+      version: 1,
+      dbId: options.dbId,
+      dbName,
+      dialect: ast.dialect,
+      lastExportedAt: exportedAt,
+      entries: nextEntries,
+    };
+
+    const manifestAbsPath = await writeManifest(exportDir, nextManifest);
+    const resolvedVault = path.resolve(options.vaultPath);
+    const manifestPath = toPosixPath(path.relative(resolvedVault, manifestAbsPath));
+
+    return {
+      dbId: options.dbId,
+      dbName,
+      vaultPath: resolvedVault,
+      exportRoot,
+      written,
+      skipped,
+      conflicts,
+      manifestPath,
+      exportedAt,
+    };
+  }
+
+  async getStatus(
+    dbId: string,
+    vaultPath: string,
+    rootFolder?: string,
+  ): Promise<ObsidianStatusResult> {
+    if (!dbId) {
+      throw new Error("Missing required field: dbId");
+    }
+    if (!vaultPath || !vaultPath.trim()) {
+      throw new Error("Missing required field: vaultPath");
+    }
+
+    const resolvedVault = path.resolve(vaultPath);
+    const vaultExists = fsSync.existsSync(resolvedVault);
+
+    const db = await this.dbService.getDatabase(dbId);
+    const dbName = db?.name || db?.database || dbId;
+    const rootSegments = normalizeRootSegments(rootFolder);
+    const dbSlug = sanitizeFileSegment(dbName);
+    const exportRoot = [...rootSegments, dbSlug].join("/");
+    const exportDir = resolveVaultSubpath(resolvedVault, ...rootSegments, dbSlug);
+
+    let manifest: ObsidianManifest | null = null;
+    if (vaultExists && fsSync.existsSync(exportDir)) {
+      manifest = await readManifest(exportDir);
+    }
+
+    return {
+      vaultPath: resolvedVault,
+      vaultExists,
+      exportRoot,
+      manifestExists: manifest !== null,
+      lastExportedAt: manifest?.lastExportedAt ?? null,
+      trackedFiles: manifest ? Object.keys(manifest.entries).length : 0,
+      dialect: manifest?.dialect ?? null,
+    };
+  }
+}
