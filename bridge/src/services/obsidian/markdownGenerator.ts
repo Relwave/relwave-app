@@ -25,6 +25,8 @@ export interface GenerateObsidianNotesInput {
   mongoRelationships?: MongoListRelationshipsResult;
   includeViews?: boolean;
   includeIndexes?: boolean;
+  includeDiagrams?: boolean;
+  queryLinks?: Array<{ title: string; relativePath: string }>;
   selectedObjects?: string[];
 }
 
@@ -38,7 +40,7 @@ const DIALECT_LABELS: Record<CanonicalDialect, string> = {
   mongodb: "MongoDB",
 };
 
-function getEngineLabel(dialect: CanonicalDialect): string {
+export function getEngineLabel(dialect: CanonicalDialect): string {
   return DIALECT_LABELS[dialect] || dialect;
 }
 
@@ -46,7 +48,11 @@ function escapeTableCell(value: string): string {
   return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 }
 
-function buildSqlNoteStem(schemaName: string, objectName: string, multiSchema: boolean): string {
+export function buildSqlNoteStem(
+  schemaName: string,
+  objectName: string,
+  multiSchema: boolean,
+): string {
   return multiSchema
     ? sanitizeFileSegment(`${schemaName}.${objectName}`)
     : sanitizeFileSegment(objectName);
@@ -261,7 +267,7 @@ function generateSqlViewNote(
   };
 }
 
-type NormalizedMongoRel = {
+export type NormalizedMongoRel = {
   id: string;
   sourceCollection: string;
   sourceField: string;
@@ -271,7 +277,7 @@ type NormalizedMongoRel = {
   statusLabel: string;
 };
 
-function collectMongoRelationships(
+export function collectMongoRelationships(
   result?: MongoListRelationshipsResult,
 ): NormalizedMongoRel[] {
   if (!result) return [];
@@ -401,6 +407,29 @@ function generateMongoCollectionNote(
   };
 }
 
+function appendOverviewExtras(
+  overviewLines: string[],
+  includeDiagrams?: boolean,
+  queryLinks?: Array<{ title: string; relativePath: string }>,
+): void {
+  if (includeDiagrams) {
+    overviewLines.push(
+      "",
+      "## Diagrams",
+      "",
+      "- [[Diagrams/schema-mermaid|ER Diagram (Mermaid)]]",
+      "- [[Diagrams/schema.canvas|ER Canvas]]",
+    );
+  }
+  if (queryLinks && queryLinks.length > 0) {
+    overviewLines.push("", "## Saved Queries", "");
+    for (const q of queryLinks) {
+      const target = q.relativePath.replace(/\.md$/i, "");
+      overviewLines.push(`- [[${target}|${q.title}]]`);
+    }
+  }
+}
+
 /**
  * Pure Markdown generator converting a CanonicalSchemaAST (and optional MongoDB relationships)
  * into Obsidian notes. Never reads or emits credentials, hosts, or connection URIs.
@@ -440,6 +469,8 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
         overviewLines.push(`- [[${stem}]] (${col.type}, ${col.indexes.length} indexes)`);
       }
     }
+
+    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks);
 
     notes.push({
       objectId: "__overview__",
@@ -539,6 +570,8 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
       }
     }
   }
+
+  appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks);
 
   notes.push({
     objectId: "__overview__",

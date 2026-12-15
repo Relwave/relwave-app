@@ -5,17 +5,21 @@ import { databaseServiceInstance, DatabaseService } from "../databaseService";
 import { QueryExecutor } from "../queryExecutor";
 import { MongoRelationshipEngine } from "../mongoRelationshipEngine";
 import { introspectLiveCanonicalAST } from "../liveSchemaIntrospector";
+import { projectStoreInstance, type ERDiagramFile, type ProjectStore } from "../projectStore";
 import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { MongoListRelationshipsResult } from "../../types/mongo";
 import { resolveVaultSubpath, sanitizeFileSegment } from "./pathGuard";
-import { buildNoteContent, spliceGeneratedSection } from "./frontmatter";
-import { generateObsidianNotes } from "./markdownGenerator";
+import { buildNoteContent, sha256, spliceGeneratedSection } from "./frontmatter";
+import { buildSqlNoteStem, generateObsidianNotes } from "./markdownGenerator";
+import { generateQueryNotes } from "./queryExporter";
+import { generateMermaidErDiagram, generateObsidianCanvas } from "./diagramExporter";
 import { atomicWriteFile, readManifest, writeManifest } from "./manifestStore";
 import type {
   ObsidianExportOptions,
   ObsidianExportResult,
   ObsidianFileAction,
   ObsidianGeneratedNote,
+  ObsidianGeneratedRawFile,
   ObsidianManifest,
   ObsidianManifestEntry,
   ObsidianPreviewItem,
@@ -24,13 +28,36 @@ import type {
 } from "./types";
 
 interface PlannedFile {
-  note: ObsidianGeneratedNote;
+  objectId: string;
+  relativePath: string;
   filePath: string;
   vaultRelativePath: string;
   action: ObsidianFileAction;
   reason?: string;
   contentToWrite?: string;
   generatedHash: string;
+}
+
+function buildKnownObjectsMap(ast: CanonicalSchemaAST): Map<string, string> {
+  const map = new Map<string, string>();
+  if (ast.dialect === "mongodb") {
+    for (const col of ast.collections || []) {
+      map.set(col.name, sanitizeFileSegment(col.name));
+    }
+    return map;
+  }
+
+  const schemas = ast.schemas || [];
+  const multiSchema = schemas.length > 1;
+  for (const schema of schemas) {
+    for (const table of schema.tables) {
+      map.set(`${schema.name}.${table.name}`, buildSqlNoteStem(schema.name, table.name, multiSchema));
+    }
+    for (const view of schema.views) {
+      map.set(`${schema.name}.${view.name}`, buildSqlNoteStem(schema.name, view.name, multiSchema));
+    }
+  }
+  return map;
 }
 
 function normalizeRootSegments(rootFolder?: string): string[] {
@@ -58,16 +85,19 @@ export class ObsidianExportService {
   private dbService: DatabaseService;
   private queryExecutor: QueryExecutor;
   private mongoRelationshipEngine: MongoRelationshipEngine;
+  private projectStore: Pick<ProjectStore, "getProjectByDatabaseId" | "getQueries" | "getERDiagram">;
 
   constructor(deps?: {
     dbService?: DatabaseService;
     queryExecutor?: QueryExecutor;
     mongoRelationshipEngine?: MongoRelationshipEngine;
+    projectStore?: Pick<ProjectStore, "getProjectByDatabaseId" | "getQueries" | "getERDiagram">;
   }) {
     this.dbService = deps?.dbService ?? databaseServiceInstance;
     this.queryExecutor = deps?.queryExecutor ?? new QueryExecutor();
     this.mongoRelationshipEngine =
       deps?.mongoRelationshipEngine ?? new MongoRelationshipEngine(this.dbService);
+    this.projectStore = deps?.projectStore ?? projectStoreInstance;
   }
 
   private async preparePlan(options: ObsidianExportOptions): Promise<{
@@ -102,27 +132,77 @@ export class ObsidianExportService {
       options.dbId,
     );
 
+    const includeQueries = options.includeQueries !== false;
+    const includeDiagrams = options.includeDiagrams !== false;
+
+    let projectId = options.projectId;
+    if (!projectId && (includeQueries || includeDiagrams)) {
+      try {
+        const linkedProject = await this.projectStore.getProjectByDatabaseId(options.dbId);
+        projectId = linkedProject?.id;
+      } catch {
+        projectId = undefined;
+      }
+    }
+
     let mongoRelationships: MongoListRelationshipsResult | undefined;
     if (ast.dialect === "mongodb") {
       try {
         mongoRelationships = await this.mongoRelationshipEngine.listRelationships(
           options.dbId,
-          options.projectId,
+          projectId,
         );
       } catch {
         mongoRelationships = undefined;
       }
     }
 
-    const notes = generateObsidianNotes({
+    let queryNotes: ObsidianGeneratedNote[] = [];
+    if (includeQueries && projectId) {
+      try {
+        const queriesFile = await this.projectStore.getQueries(projectId);
+        if (queriesFile && queriesFile.queries.length > 0) {
+          queryNotes = generateQueryNotes(
+            options.dbId,
+            dbName,
+            ast.dialect,
+            queriesFile.queries,
+            buildKnownObjectsMap(ast),
+          );
+        }
+      } catch {
+        queryNotes = [];
+      }
+    }
+
+    const schemaNotes = generateObsidianNotes({
       dbId: options.dbId,
       dbName,
       ast,
       mongoRelationships,
       includeViews: options.includeViews,
       includeIndexes: options.includeIndexes,
+      includeDiagrams,
+      queryLinks: queryNotes.map((q) => ({ title: q.title, relativePath: q.relativePath })),
       selectedObjects: options.selectedObjects,
     });
+
+    const notes: ObsidianGeneratedNote[] = [...schemaNotes, ...queryNotes];
+    const rawFiles: ObsidianGeneratedRawFile[] = [];
+
+    if (includeDiagrams) {
+      notes.push(generateMermaidErDiagram(options.dbId, dbName, ast, mongoRelationships));
+
+      let erDiagram: ERDiagramFile | null = null;
+      if (projectId) {
+        try {
+          erDiagram = await this.projectStore.getERDiagram(projectId);
+        } catch {
+          erDiagram = null;
+        }
+      }
+      rawFiles.push(generateObsidianCanvas(ast, erDiagram, mongoRelationships));
+    }
 
     const existingManifest = await readManifest(exportDir);
     const planned: PlannedFile[] = [];
@@ -148,7 +228,8 @@ export class ObsidianExportService {
           generatedBody: note.generatedBody,
         });
         planned.push({
-          note,
+          objectId: note.objectId,
+          relativePath: note.relativePath,
           filePath,
           vaultRelativePath,
           action: "create",
@@ -169,7 +250,8 @@ export class ObsidianExportService {
 
       if (spliced.status === "unchanged") {
         planned.push({
-          note,
+          objectId: note.objectId,
+          relativePath: note.relativePath,
           filePath,
           vaultRelativePath,
           action: "skip",
@@ -177,7 +259,8 @@ export class ObsidianExportService {
         });
       } else if (spliced.status === "conflict") {
         planned.push({
-          note,
+          objectId: note.objectId,
+          relativePath: note.relativePath,
           filePath,
           vaultRelativePath,
           action: "conflict",
@@ -186,12 +269,78 @@ export class ObsidianExportService {
         });
       } else {
         planned.push({
-          note,
+          objectId: note.objectId,
+          relativePath: note.relativePath,
           filePath,
           vaultRelativePath,
           action: "update",
           contentToWrite: spliced.content,
           generatedHash: spliced.generatedHash,
+        });
+      }
+    }
+
+    for (const rawFile of rawFiles) {
+      const filePath = resolveVaultSubpath(exportDir, ...rawFile.relativePath.split("/"));
+      const vaultRelativePath = `${exportRoot}/${rawFile.relativePath}`;
+      const manifestEntry = existingManifest?.entries?.[rawFile.relativePath];
+      const newHash = sha256(rawFile.content);
+
+      let existingContent: string | null = null;
+      try {
+        existingContent = await fs.readFile(filePath, "utf8");
+      } catch (err: any) {
+        if (err?.code !== "ENOENT") {
+          throw err;
+        }
+      }
+
+      if (existingContent === null) {
+        planned.push({
+          objectId: rawFile.objectId,
+          relativePath: rawFile.relativePath,
+          filePath,
+          vaultRelativePath,
+          action: "create",
+          contentToWrite: rawFile.content,
+          generatedHash: newHash,
+        });
+        continue;
+      }
+
+      const currentHash = sha256(existingContent);
+      if (currentHash === newHash) {
+        planned.push({
+          objectId: rawFile.objectId,
+          relativePath: rawFile.relativePath,
+          filePath,
+          vaultRelativePath,
+          action: "skip",
+          generatedHash: newHash,
+        });
+      } else if (
+        manifestEntry?.generatedHash &&
+        currentHash !== manifestEntry.generatedHash &&
+        !options.overwriteConflicts
+      ) {
+        planned.push({
+          objectId: rawFile.objectId,
+          relativePath: rawFile.relativePath,
+          filePath,
+          vaultRelativePath,
+          action: "conflict",
+          reason: "Canvas file was modified outside RelWave",
+          generatedHash: newHash,
+        });
+      } else {
+        planned.push({
+          objectId: rawFile.objectId,
+          relativePath: rawFile.relativePath,
+          filePath,
+          vaultRelativePath,
+          action: "update",
+          contentToWrite: rawFile.content,
+          generatedHash: newHash,
         });
       }
     }
@@ -210,8 +359,8 @@ export class ObsidianExportService {
     const { dbName, exportRoot, planned } = await this.preparePlan(options);
 
     const items: ObsidianPreviewItem[] = planned.map((p) => ({
-      objectId: p.note.objectId,
-      relativePath: p.note.relativePath,
+      objectId: p.objectId,
+      relativePath: p.relativePath,
       vaultRelativePath: p.vaultRelativePath,
       action: p.action,
       ...(p.reason ? { reason: p.reason } : {}),
@@ -252,18 +401,18 @@ export class ObsidianExportService {
       if (item.action === "create" || item.action === "update") {
         await atomicWriteFile(item.filePath, item.contentToWrite!);
         written.push(item.vaultRelativePath);
-        nextEntries[item.note.relativePath] = {
-          objectId: item.note.objectId,
-          relativePath: item.note.relativePath,
+        nextEntries[item.relativePath] = {
+          objectId: item.objectId,
+          relativePath: item.relativePath,
           generatedHash: item.generatedHash,
           updatedAt: exportedAt,
         };
       } else if (item.action === "skip") {
         skipped.push(item.vaultRelativePath);
-        if (!nextEntries[item.note.relativePath]) {
-          nextEntries[item.note.relativePath] = {
-            objectId: item.note.objectId,
-            relativePath: item.note.relativePath,
+        if (!nextEntries[item.relativePath]) {
+          nextEntries[item.relativePath] = {
+            objectId: item.objectId,
+            relativePath: item.relativePath,
             generatedHash: item.generatedHash,
             updatedAt: exportedAt,
           };

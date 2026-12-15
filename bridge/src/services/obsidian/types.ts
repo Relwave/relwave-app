@@ -1,5 +1,13 @@
 export type ObsidianFileAction = "create" | "update" | "skip" | "conflict";
 
+export type ObsidianObjectType =
+  | "overview"
+  | "table"
+  | "view"
+  | "collection"
+  | "query"
+  | "diagram";
+
 export interface ObsidianExportOptions {
   dbId: string;
   vaultPath: string;
@@ -7,6 +15,8 @@ export interface ObsidianExportOptions {
   selectedObjects?: string[];
   includeViews?: boolean;
   includeIndexes?: boolean;
+  includeQueries?: boolean;
+  includeDiagrams?: boolean;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -20,6 +30,12 @@ export interface ObsidianGeneratedNote {
   title: string;
   frontmatter: ObsidianFrontmatter;
   generatedBody: string;
+}
+
+export interface ObsidianGeneratedRawFile {
+  objectId: string;
+  relativePath: string;
+  content: string;
 }
 
 export interface ObsidianPreviewItem {

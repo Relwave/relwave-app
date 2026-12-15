@@ -95,10 +95,42 @@ describe("ObsidianExportService", () => {
       })),
     };
 
+    const mockProjectStore = {
+      getProjectByDatabaseId: jest.fn(async () => ({
+        id: "proj-1",
+        version: 1,
+        databaseId: "db-1",
+        name: "App Project",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      })),
+      getQueries: jest.fn(async () => ({
+        version: 1,
+        projectId: "proj-1",
+        queries: [
+          {
+            id: "q-1",
+            name: "All Users",
+            description: "Fetch every user",
+            sql: "SELECT id FROM users;",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      })),
+      getERDiagram: jest.fn(async () => ({
+        version: 1,
+        projectId: "proj-1",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        nodes: [{ tableId: "public.users", x: 50, y: 75, width: 300, height: 180 }],
+      })),
+    };
+
     service = new ObsidianExportService({
       dbService: mockDbService,
       queryExecutor: mockQueryExecutor,
       mongoRelationshipEngine: mockMongoEngine,
+      projectStore: mockProjectStore,
     });
 
     mockedIntrospect.mockReset();
@@ -110,17 +142,17 @@ describe("ObsidianExportService", () => {
   });
 
   test("previewExport -> runExport -> idempotent skip -> user note preservation -> conflict handling", async () => {
-    // 1. Initial preview: all files should be "create"
+    // 1. Initial preview: Overview + users + query + mermaid + canvas = 5 files
     const preview1 = await service.previewExport({
       dbId: "db-1",
       vaultPath: vaultDir,
     });
     expect(preview1.summary).toEqual({
-      create: 2,
+      create: 5,
       update: 0,
       skip: 0,
       conflict: 0,
-      total: 2,
+      total: 5,
     });
 
     // 2. Run initial export
@@ -128,25 +160,36 @@ describe("ObsidianExportService", () => {
       dbId: "db-1",
       vaultPath: vaultDir,
     });
-    expect(export1.written).toHaveLength(2);
+    expect(export1.written).toHaveLength(5);
     expect(export1.conflicts).toHaveLength(0);
 
     const usersPath = path.join(vaultDir, "RelWave", "App-DB", "Tables", "users.md");
     const overviewPath = path.join(vaultDir, "RelWave", "App-DB", "Overview.md");
+    const queryPath = path.join(vaultDir, "RelWave", "App-DB", "Queries", "All-Users.md");
+    const mermaidPath = path.join(vaultDir, "RelWave", "App-DB", "Diagrams", "schema-mermaid.md");
+    const canvasPath = path.join(vaultDir, "RelWave", "App-DB", "Diagrams", "schema.canvas");
     expect(fs.existsSync(usersPath)).toBe(true);
     expect(fs.existsSync(overviewPath)).toBe(true);
+    expect(fs.existsSync(queryPath)).toBe(true);
+    expect(fs.existsSync(mermaidPath)).toBe(true);
+    expect(fs.existsSync(canvasPath)).toBe(true);
+
+    const canvasJson = JSON.parse(fs.readFileSync(canvasPath, "utf8"));
+    expect(canvasJson.nodes[0]).toMatchObject({ x: 50, y: 75, width: 300, height: 180 });
 
     // Ensure no credentials leaked
     const overviewContent = fs.readFileSync(overviewPath, "utf8");
     expect(overviewContent).not.toContain("secret.internal");
     expect(overviewContent).not.toContain("admin");
+    expect(overviewContent).toContain("[[Diagrams/schema-mermaid|ER Diagram (Mermaid)]]");
+    expect(overviewContent).toContain("[[Queries/All-Users|All Users]]");
 
-    // 3. Idempotent re-preview: all files should be "skip"
+    // 3. Idempotent re-preview: all 5 files (including .canvas) should be "skip"
     const preview2 = await service.previewExport({
       dbId: "db-1",
       vaultPath: vaultDir,
     });
-    expect(preview2.summary.skip).toBe(2);
+    expect(preview2.summary.skip).toBe(5);
     expect(preview2.summary.create).toBe(0);
 
     // 4. Add user-authored notes outside markers, then evolve schema
@@ -206,7 +249,17 @@ describe("ObsidianExportService", () => {
     expect(mockedIntrospect).not.toHaveBeenCalled();
     expect(status.vaultExists).toBe(true);
     expect(status.manifestExists).toBe(true);
-    expect(status.trackedFiles).toBe(2);
+    expect(status.trackedFiles).toBe(5);
     expect(status.dialect).toBe("postgresql");
+  });
+
+  test("respects includeQueries=false and includeDiagrams=false", async () => {
+    const preview = await service.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(preview.items.map((i) => i.relativePath)).toEqual(["Overview.md", "Tables/users.md"]);
   });
 });

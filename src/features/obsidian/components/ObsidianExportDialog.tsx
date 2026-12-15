@@ -43,6 +43,7 @@ export interface ObsidianExportDialogProps {
   dbId: string;
   dbName: string;
   selectedObjects?: string[];
+  projectId?: string;
 }
 
 const ACTION_BADGE_CLASS: Record<ObsidianFileAction, string> = {
@@ -65,6 +66,7 @@ export function ObsidianExportDialog({
   dbId,
   dbName,
   selectedObjects,
+  projectId,
 }: ObsidianExportDialogProps) {
   const hasSelection = Boolean(selectedObjects && selectedObjects.length > 0);
 
@@ -72,6 +74,8 @@ export function ObsidianExportDialog({
   const [rootFolder, setRootFolder] = useState("RelWave");
   const [includeViews, setIncludeViews] = useState(true);
   const [includeIndexes, setIncludeIndexes] = useState(true);
+  const [includeQueries, setIncludeQueries] = useState(true);
+  const [includeDiagrams, setIncludeDiagrams] = useState(true);
   const [overwriteConflicts, setOverwriteConflicts] = useState(false);
   const [scopeToSelection, setScopeToSelection] = useState(hasSelection);
 
@@ -84,12 +88,15 @@ export function ObsidianExportDialog({
   useEffect(() => {
     if (!isOpen) return;
     const settings = loadObsidianSettings();
+    const scoped = Boolean(selectedObjects && selectedObjects.length > 0);
     setVaultPath(resolveVaultForDatabase(dbId));
     setRootFolder(settings.rootFolder);
     setIncludeViews(settings.includeViews);
     setIncludeIndexes(settings.includeIndexes);
+    setIncludeQueries(scoped ? false : settings.includeQueries);
+    setIncludeDiagrams(scoped ? false : settings.includeDiagrams);
     setOverwriteConflicts(false);
-    setScopeToSelection(Boolean(selectedObjects && selectedObjects.length > 0));
+    setScopeToSelection(scoped);
     setPreview(null);
     setExportResult(null);
     setError(null);
@@ -118,7 +125,10 @@ export function ObsidianExportDialog({
         selectedObjects: effectiveSelectedObjects,
         includeViews,
         includeIndexes,
+        includeQueries,
+        includeDiagrams,
         overwriteConflicts,
+        ...(projectId ? { projectId } : {}),
       });
       setPreview(result);
     } catch (err) {
@@ -136,7 +146,10 @@ export function ObsidianExportDialog({
     effectiveSelectedObjects,
     includeViews,
     includeIndexes,
+    includeQueries,
+    includeDiagrams,
     overwriteConflicts,
+    projectId,
   ]);
 
   useEffect(() => {
@@ -184,7 +197,10 @@ export function ObsidianExportDialog({
         selectedObjects: effectiveSelectedObjects,
         includeViews,
         includeIndexes,
+        includeQueries,
+        includeDiagrams,
         overwriteConflicts,
+        ...(projectId ? { projectId } : {}),
       });
       setExportResult(result);
       toast.success(`Exported ${result.written.length} note(s) to Obsidian.`);
@@ -270,6 +286,28 @@ export function ObsidianExportDialog({
             />
             <Label htmlFor="export-include-indexes" className="text-xs cursor-pointer">
               Include Indexes
+            </Label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Switch
+              id="export-include-queries"
+              checked={includeQueries}
+              onCheckedChange={setIncludeQueries}
+            />
+            <Label htmlFor="export-include-queries" className="text-xs cursor-pointer">
+              Include Queries
+            </Label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Switch
+              id="export-include-diagrams"
+              checked={includeDiagrams}
+              onCheckedChange={setIncludeDiagrams}
+            />
+            <Label htmlFor="export-include-diagrams" className="text-xs cursor-pointer">
+              Include ER Diagrams
             </Label>
           </div>
 

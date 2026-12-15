@@ -1,5 +1,6 @@
 import { toPng, toSvg } from "html-to-image";
 import {
+  BookOpen,
   Check,
   ChevronDown,
   Cloud,
@@ -49,6 +50,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { projectService } from "@/services/bridge/project";
+import { useProject } from "@/features/project/hooks/useProjectQueries";
+import { ObsidianExportDialog } from "@/features/obsidian/components/ObsidianExportDialog";
 import { ERDiagramLoadingState } from "@/features/er-diagram/components/ERDiagramLoadingState";
 
 const AnnotationLayer = lazy(() => import("@/features/er-diagram/components/AnnotationLayer"));
@@ -99,6 +102,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   const [selectedSchema, setSelectedSchema] = useState<string>("__all__");
   const [isSyncing, setIsSyncing] = useState(false);
   const [annotationMode, setAnnotationMode] = useState(false);
+  const [obsidianDialogOpen, setObsidianDialogOpen] = useState(false);
   const [viewport, setViewport] = useState<{ x: number; y: number; zoom: number }>({
     x: 0,
     y: 0,
@@ -121,6 +125,8 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
   // Use the smart data source hook (offline-first + live fallback)
   const { schemaData, savedLayout, isLoading, dataSource, hasLiveSchema, syncFromDatabase } =
     useERDiagramData(dbId, projectId);
+  const { data: project } = useProject(projectId ?? undefined);
+  const effectiveDbId = dbId || project?.databaseId || undefined;
 
   const error =
     !isLoading && !schemaData
@@ -738,6 +744,25 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
                 {format.toUpperCase()}
               </Button>
             ))}
+            {effectiveDbId && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setObsidianDialogOpen(true)}
+                    className="h-7 text-ui border-border bg-background"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Obsidian
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={8}>
+                  Export schema, Mermaid ER, and Canvas to Obsidian
+                </TooltipContent>
+              </Tooltip>
+            )}
           </div>
         </div>
       </header>
@@ -862,6 +887,15 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
           </span>
         </div>
       </div>
+      {effectiveDbId && (
+        <ObsidianExportDialog
+          open={obsidianDialogOpen}
+          onOpenChange={setObsidianDialogOpen}
+          dbId={effectiveDbId}
+          dbName={schemaData.name || project?.name || "Database"}
+          projectId={projectId ?? undefined}
+        />
+      )}
     </TooltipProvider>
   );
 };

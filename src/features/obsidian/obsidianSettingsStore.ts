@@ -7,6 +7,8 @@ export interface ObsidianSettings {
   rootFolder: string;
   includeViews: boolean;
   includeIndexes: boolean;
+  includeQueries: boolean;
+  includeDiagrams: boolean;
   dbVaultOverrides: Record<string, string>;
 }
 
@@ -15,6 +17,8 @@ export const DEFAULT_OBSIDIAN_SETTINGS: ObsidianSettings = {
   rootFolder: "RelWave",
   includeViews: true,
   includeIndexes: true,
+  includeQueries: true,
+  includeDiagrams: true,
   dbVaultOverrides: {},
 };
 
@@ -59,6 +63,14 @@ function normalizeSettings(raw: Partial<ObsidianSettings> | null | undefined): O
       typeof raw?.includeIndexes === "boolean"
         ? raw.includeIndexes
         : DEFAULT_OBSIDIAN_SETTINGS.includeIndexes,
+    includeQueries:
+      typeof raw?.includeQueries === "boolean"
+        ? raw.includeQueries
+        : DEFAULT_OBSIDIAN_SETTINGS.includeQueries,
+    includeDiagrams:
+      typeof raw?.includeDiagrams === "boolean"
+        ? raw.includeDiagrams
+        : DEFAULT_OBSIDIAN_SETTINGS.includeDiagrams,
     dbVaultOverrides: sanitizeOverrides(raw?.dbVaultOverrides),
   };
 }

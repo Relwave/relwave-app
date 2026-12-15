@@ -60,6 +60,16 @@ export default function ObsidianSettingsSection() {
     setSettings(updated);
   };
 
+  const handleToggleQueries = (checked: boolean) => {
+    const updated = saveObsidianSettings({ includeQueries: checked });
+    setSettings(updated);
+  };
+
+  const handleToggleDiagrams = (checked: boolean) => {
+    const updated = saveObsidianSettings({ includeDiagrams: checked });
+    setSettings(updated);
+  };
+
   const hasVaultOrOverrides =
     settings.vaultPath.length > 0 || Object.keys(settings.dbVaultOverrides).length > 0;
 
@@ -163,6 +173,44 @@ export default function ObsidianSettingsSection() {
             id="obsidian-include-indexes"
             checked={settings.includeIndexes}
             onCheckedChange={handleToggleIndexes}
+            className="mt-1"
+          />
+        </div>
+
+        {/* Include Saved Queries */}
+        <div className="flex items-start justify-between gap-4 pt-4 border-t border-border">
+          <div className="space-y-1">
+            <Label htmlFor="obsidian-include-queries" className="text-ui font-medium">
+              Include saved queries
+            </Label>
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
+              Export saved project SQL and MongoDB queries as Markdown notes with wikilinks to
+              referenced tables.
+            </p>
+          </div>
+          <Switch
+            id="obsidian-include-queries"
+            checked={settings.includeQueries}
+            onCheckedChange={handleToggleQueries}
+            className="mt-1"
+          />
+        </div>
+
+        {/* Include ER Diagrams */}
+        <div className="flex items-start justify-between gap-4 pt-4 border-t border-border">
+          <div className="space-y-1">
+            <Label htmlFor="obsidian-include-diagrams" className="text-ui font-medium">
+              Include ER diagrams (Mermaid + Canvas)
+            </Label>
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
+              Generate Mermaid ER diagrams and native Obsidian .canvas boards from your schema and
+              saved diagram layout.
+            </p>
+          </div>
+          <Switch
+            id="obsidian-include-diagrams"
+            checked={settings.includeDiagrams}
+            onCheckedChange={handleToggleDiagrams}
             className="mt-1"
           />
         </div>
