@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Plus, Database, Trash2, Settings } from "lucide-react";
+import { Plus, Database, Trash2, Settings, BookOpen } from "lucide-react";
 import CreateTableDialog from "./CreateTableDialog";
 import AddIndexesDialog from "./AddIndexesDialog";
 import DropTableDialog from "./DropTableDialog";
 import AlterTableDialog from "./AlterTableDialog";
 import { AnalyzeSchemaButton } from "./AnalyzeSchemaButton";
+import { ObsidianExportDialog } from "@/features/obsidian/components/ObsidianExportDialog";
 
 interface SchemaExplorerHeaderProps {
   dbId: string;
@@ -39,6 +40,7 @@ const SchemaExplorerHeader = ({
   const [addIndexesOpen, setAddIndexesOpen] = useState(false);
   const [dropTableOpen, setDropTableOpen] = useState(false);
   const [alterTableOpen, setAlterTableOpen] = useState(false);
+  const [obsidianExportOpen, setObsidianExportOpen] = useState(false);
 
   const defaultSchema = selectedTable?.schema || database.schemas?.[0]?.name || "public";
 
@@ -61,6 +63,17 @@ const SchemaExplorerHeader = ({
             {database.schemas && database.schemas.length > 0 && (
               <AnalyzeSchemaButton schemaData={database as any} dbId={dbId} />
             )}
+
+            {/* Obsidian Export */}
+            <Button
+              onClick={() => setObsidianExportOpen(true)}
+              variant="outline"
+              className="gap-1.5 h-7"
+              size="sm"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Obsidian
+            </Button>
 
             {/* Table Actions - only show if table is selected */}
             {selectedTable && (
@@ -156,6 +169,17 @@ const SchemaExplorerHeader = ({
           onSuccess={onTableCreated}
         />
       )}
+
+      {/* Obsidian Export Dialog */}
+      <ObsidianExportDialog
+        open={obsidianExportOpen}
+        onOpenChange={setObsidianExportOpen}
+        dbId={dbId}
+        dbName={database.name}
+        selectedObjects={
+          selectedTable ? [`${selectedTable.schema}.${selectedTable.name}`] : undefined
+        }
+      />
     </div>
   );
 };

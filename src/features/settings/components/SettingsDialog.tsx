@@ -8,13 +8,14 @@ import {
   Version,
   AnalyticsSettings,
   NotificationSettings,
+  ObsidianSettingsSection,
 } from "@/features/settings/components";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { loadAISettings } from "@/services/bridge/ai";
 
-type TabId = "general" | "notifications" | "ai" | "analytics" | "shortcuts" | "about";
+type TabId = "general" | "notifications" | "obsidian" | "ai" | "analytics" | "shortcuts" | "about";
 
 interface Tab {
   id: TabId;
@@ -24,6 +25,7 @@ interface Tab {
 const TABS: Tab[] = [
   { id: "general", label: "General" },
   { id: "notifications", label: "Notifications" },
+  { id: "obsidian", label: "Obsidian" },
   { id: "ai", label: "AI Providers" },
   { id: "analytics", label: "Analytics" },
   { id: "shortcuts", label: "Shortcuts" },
@@ -90,6 +92,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               {activeTab === "notifications" && (
                 <div className="space-y-8">
                   <NotificationSettings />
+                </div>
+              )}
+
+              {activeTab === "obsidian" && (
+                <div className="space-y-8">
+                  <ObsidianSettingsSection />
                 </div>
               )}
 
