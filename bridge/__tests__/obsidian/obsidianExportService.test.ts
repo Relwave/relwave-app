@@ -596,12 +596,12 @@ describe("ObsidianExportService", () => {
       "utf8",
     );
 
-    await expect(
-      service.previewExport({ dbId: "db-1", vaultPath: vaultDir }),
-    ).rejects.toThrow(/belongs to a different database/i);
-    await expect(
-      service.runExport({ dbId: "db-1", vaultPath: vaultDir }),
-    ).rejects.toThrow(/belongs to a different database/i);
+    await expect(service.previewExport({ dbId: "db-1", vaultPath: vaultDir })).rejects.toThrow(
+      /belongs to a different database/i,
+    );
+    await expect(service.runExport({ dbId: "db-1", vaultPath: vaultDir })).rejects.toThrow(
+      /belongs to a different database/i,
+    );
   });
 
   test("treats existing files without a manifest baseline as conflicts for both markdown notes and canvas files", async () => {
@@ -751,13 +751,7 @@ describe("ObsidianExportService", () => {
 
     // Must not call generateText again when approvedAiMarkdown is provided
     expect(generateTextMock).toHaveBeenCalledTimes(1);
-    const aiPath = path.join(
-      vaultDir,
-      "RelWave",
-      dbFolder,
-      "Diagnostics",
-      "ai-schema-summary.md",
-    );
+    const aiPath = path.join(vaultDir, "RelWave", dbFolder, "Diagnostics", "ai-schema-summary.md");
     const writtenContent = fs.readFileSync(aiPath, "utf8");
     expect(writtenContent).toContain("Human-reviewed and approved summary.");
     expect(writtenContent).not.toContain("Initial AI draft.");

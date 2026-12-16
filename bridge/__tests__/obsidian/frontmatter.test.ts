@@ -102,7 +102,10 @@ describe("frontmatter & generated section splicing", () => {
       generatedBody: initialBody,
     });
 
-    const manuallyEdited = built.content.replace("| id | uuid |", "| id | bigint | <!-- manual -->");
+    const manuallyEdited = built.content.replace(
+      "| id | uuid |",
+      "| id | bigint | <!-- manual -->",
+    );
     const newBody = "## Columns\n\n| id | uuid |\n| created_at | timestamptz |";
 
     const conflictResult = spliceGeneratedSection({

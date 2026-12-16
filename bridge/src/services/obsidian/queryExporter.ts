@@ -6,9 +6,7 @@ import { sanitizeFileSegment } from "./pathGuard";
 import type { ObsidianGeneratedNote, ObsidianManifest } from "./types";
 
 export type KnownObsidianObjects =
-  | readonly string[]
-  | ReadonlySet<string>
-  | ReadonlyMap<string, string>;
+  readonly string[] | ReadonlySet<string> | ReadonlyMap<string, string>;
 
 interface KnownObjectLookup {
   exact: Map<string, string>;
@@ -65,7 +63,7 @@ export function resolveKnownCandidate(candidate: string, lookup: KnownObjectLook
 function stripIdentifierQuotes(raw: string): string {
   return raw
     .split(".")
-    .map((part) => part.trim().replace(/^[`"\[]+|[`"\]]+$/g, ""))
+    .map((part) => part.trim().replace(/^[`"\u005B]+|[`"\]]+$/g, ""))
     .filter(Boolean)
     .join(".");
 }
@@ -78,7 +76,7 @@ function extractSqlReferencedStems(sql: string, lookup: KnownObjectLookup): stri
 
   const matched = new Set<string>();
   const keywordPattern =
-    /\b(?:FROM|JOIN|INTO|UPDATE|TABLE|TRUNCATE)\b\s+([A-Za-z0-9_."`\[\]-]+(?:\s*,\s*[A-Za-z0-9_."`\[\]-]+)*)/gi;
+    /\b(?:FROM|JOIN|INTO|UPDATE|TABLE|TRUNCATE)\b\s+([A-Za-z0-9_."`[\]-]+(?:\s*,\s*[A-Za-z0-9_."`[\]-]+)*)/gi;
 
   let match: RegExpExecArray | null;
   while ((match = keywordPattern.exec(stripped)) !== null) {
@@ -124,10 +122,7 @@ function extractMongoReferencedStems(script: string, lookup: KnownObjectLookup):
   return Array.from(matched).sort((a, b) => a.localeCompare(b));
 }
 
-function allocateQueryPath(
-  query: SavedQuery,
-  usedPathsLower: Set<string>,
-): string {
+function allocateQueryPath(query: SavedQuery, usedPathsLower: Set<string>): string {
   const baseSlug = sanitizeFileSegment(query.name || "query");
   const primaryPath = `Queries/${baseSlug}.md`;
   if (!usedPathsLower.has(primaryPath.toLowerCase())) {

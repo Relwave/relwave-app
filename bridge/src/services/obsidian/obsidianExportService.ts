@@ -132,7 +132,10 @@ export class ObsidianExportService {
   private dbService: DatabaseService;
   private queryExecutor: QueryExecutor;
   private mongoRelationshipEngine: MongoRelationshipEngine;
-  private projectStore: Pick<ProjectStore, "getProjectByDatabaseId" | "getQueries" | "getERDiagram">;
+  private projectStore: Pick<
+    ProjectStore,
+    "getProjectByDatabaseId" | "getQueries" | "getERDiagram"
+  >;
   private aiService?: Pick<AIService, "resolveProvider">;
   private aiSettings?: AISettings;
 
@@ -183,11 +186,7 @@ export class ObsidianExportService {
     const exportRoot = [...rootSegments, dbSlug].join("/");
     const exportDir = resolveVaultSubpath(options.vaultPath, ...rootSegments, dbSlug);
 
-    const ast = await introspectLiveCanonicalAST(
-      this.dbService,
-      this.queryExecutor,
-      options.dbId,
-    );
+    const ast = await introspectLiveCanonicalAST(this.dbService, this.queryExecutor, options.dbId);
 
     const includeQueries = options.includeQueries !== false;
     const includeDiagrams = options.includeDiagrams !== false;

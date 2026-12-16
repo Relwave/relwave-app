@@ -27,7 +27,7 @@ function formatYamlScalar(value: string | number | boolean): string {
     str === "" ||
     str !== str.trim() ||
     /^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(str) ||
-    /[:#\[\]{}&*!|>'"%@`\n\r]/.test(str);
+    /[:#[\]{}&*!|>'"%@`\n\r]/.test(str);
 
   if (!needsQuotes) {
     return str;
@@ -64,11 +64,7 @@ function parseYamlScalar(raw: string): ObsidianFrontmatterValue {
     return Number(trimmed);
   }
   if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return trimmed
-      .slice(1, -1)
-      .replace(/\\n/g, "\n")
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, "\\");
+    return trimmed.slice(1, -1).replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
   }
   if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
     return trimmed.slice(1, -1).replace(/''/g, "'");
@@ -119,9 +115,7 @@ export function parseFrontmatterObject(rawFrontmatter: string | null): ObsidianF
       result[key] = [];
     } else if (rest.startsWith("[") && rest.endsWith("]")) {
       const inner = rest.slice(1, -1).trim();
-      result[key] = inner
-        ? inner.split(",").map((part) => String(parseYamlScalar(part)))
-        : [];
+      result[key] = inner ? inner.split(",").map((part) => String(parseYamlScalar(part))) : [];
     } else {
       result[key] = parseYamlScalar(rest);
     }
@@ -244,7 +238,9 @@ export function spliceGeneratedSection(
       GENERATED_START,
       newGenerated,
       GENERATED_END,
-      ...(trimmedExistingBody ? ["", trimmedExistingBody] : ["", "## Personal Notes", "", DEFAULT_PERSONAL_NOTES]),
+      ...(trimmedExistingBody
+        ? ["", trimmedExistingBody]
+        : ["", "## Personal Notes", "", DEFAULT_PERSONAL_NOTES]),
       "",
     ].join("\n");
 

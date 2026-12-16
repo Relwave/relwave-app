@@ -10,11 +10,7 @@ import type {
   CanonicalTable,
   CanonicalView,
 } from "../../types/schemaDiff";
-import type {
-  MongoInferredRelationship,
-  MongoListRelationshipsResult,
-  MongoRelationship,
-} from "../../types/mongo";
+import type { MongoListRelationshipsResult, MongoRelationship } from "../../types/mongo";
 import { sha256 } from "./frontmatter";
 import { sanitizeFileSegment } from "./pathGuard";
 import type { ObsidianGeneratedNote } from "./types";
@@ -61,11 +57,7 @@ export function buildSqlNoteStem(
     : sanitizeFileSegment(objectName);
 }
 
-function allocateUniqueStem(
-  baseStem: string,
-  objectId: string,
-  usedLower: Set<string>,
-): string {
+function allocateUniqueStem(baseStem: string, objectId: string, usedLower: Set<string>): string {
   if (!usedLower.has(baseStem.toLowerCase())) {
     usedLower.add(baseStem.toLowerCase());
     return baseStem;
@@ -95,7 +87,11 @@ export function buildSchemaStemMaps(ast: CanonicalSchemaAST): {
     const usedCollectionStems = new Set<string>();
     for (const col of ast.collections || []) {
       const baseStem = sanitizeFileSegment(col.name);
-      const uniqueStem = allocateUniqueStem(baseStem, `collection:${col.name}`, usedCollectionStems);
+      const uniqueStem = allocateUniqueStem(
+        baseStem,
+        `collection:${col.name}`,
+        usedCollectionStems,
+      );
       collectionNoteMap.set(col.name, uniqueStem);
     }
     return { collectionNoteMap, tableNoteMap, viewNoteMap };
@@ -181,7 +177,8 @@ function formatSqlColumnsTable(
     if (col.isSerial) badges.push("Serial");
 
     const keyText = badges.length > 0 ? badges.join(", ") : "—";
-    const defaultText = col.defaultValue !== null && col.defaultValue !== "" ? `\`${col.defaultValue}\`` : "—";
+    const defaultText =
+      col.defaultValue !== null && col.defaultValue !== "" ? `\`${col.defaultValue}\`` : "—";
 
     lines.push(
       `| ${escapeTableCell(col.name)} | ${escapeTableCell(col.type)} | ${col.nullable ? "Yes" : "No"} | ${escapeTableCell(keyText)} | ${escapeTableCell(defaultText)} |`,
@@ -243,7 +240,9 @@ function formatSqlIndexesSection(indexes: CanonicalIndex[]): string | null {
   ];
   for (const idx of indexes) {
     const cols = idx.columns.join(", ");
-    const kind = idx.partial ? `${idx.indexType || "btree"} (WHERE ${idx.partial})` : idx.indexType || "—";
+    const kind = idx.partial
+      ? `${idx.indexType || "btree"} (WHERE ${idx.partial})`
+      : idx.indexType || "—";
     lines.push(
       `| ${escapeTableCell(idx.name)} | ${escapeTableCell(cols)} | ${idx.unique ? "Yes" : "No"} | ${escapeTableCell(kind)} |`,
     );
@@ -549,7 +548,13 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
       }
     }
 
-    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks, input.diagnosticsLinks);
+    appendOverviewExtras(
+      overviewLines,
+      input.includeDiagrams,
+      input.queryLinks,
+      input.migrationLinks,
+      input.diagnosticsLinks,
+    );
 
     notes.push({
       objectId: "__overview__",

@@ -102,10 +102,7 @@ export function generateIndexHealthNote(
   if (report.duplicateIndexes.length === 0) {
     dupLines.push("_No duplicate or redundant indexes detected._");
   } else {
-    dupLines.push(
-      "| Table / Collection | Index | Redundant With | Reason |",
-      "|---|---|---|---|",
-    );
+    dupLines.push("| Table / Collection | Index | Redundant With | Reason |", "|---|---|---|---|");
     for (const pair of report.duplicateIndexes) {
       const targetRef = resolveObjectLink(pair.schema, pair.tableOrCollection, lookup);
       dupLines.push(

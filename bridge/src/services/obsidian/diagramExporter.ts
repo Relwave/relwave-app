@@ -1,11 +1,7 @@
 import type { MongoListRelationshipsResult } from "../../types/mongo";
 import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { ERDiagramFile, ERNode } from "../projectStore";
-import {
-  buildSqlNoteStem,
-  collectMongoRelationships,
-  getEngineLabel,
-} from "./markdownGenerator";
+import { buildSqlNoteStem, collectMongoRelationships, getEngineLabel } from "./markdownGenerator";
 import { sanitizeFileSegment } from "./pathGuard";
 import type { ObsidianGeneratedNote, ObsidianGeneratedRawFile } from "./types";
 
@@ -46,7 +42,10 @@ function sanitizeMermaidIdent(raw: string): string {
 }
 
 function sanitizeMermaidType(raw: string): string {
-  const cleaned = raw.trim().replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  const cleaned = raw
+    .trim()
+    .replace(/[^A-Za-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "");
   return cleaned || "unknown";
 }
 
@@ -286,10 +285,7 @@ export function generateObsidianCanvas(
         nodeIdByTableKey.set(tableKey, nodeId);
 
         const sortedCols = [...table.columns].sort((a, b) => a.ordinalPosition - b.ordinalPosition);
-        const textLines = [
-          multiSchema ? `### [[${stem}|${tableKey}]]` : `### [[${stem}]]`,
-          "",
-        ];
+        const textLines = [multiSchema ? `### [[${stem}|${tableKey}]]` : `### [[${stem}]]`, ""];
         for (const col of sortedCols) {
           const badges: string[] = [];
           if (col.isPrimaryKey) badges.push("PK");

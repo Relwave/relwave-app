@@ -1,5 +1,9 @@
 import { describe, expect, test } from "@jest/globals";
-import { buildNoteContent, GENERATED_END, GENERATED_START } from "../../src/services/obsidian/frontmatter";
+import {
+  buildNoteContent,
+  GENERATED_END,
+  GENERATED_START,
+} from "../../src/services/obsidian/frontmatter";
 import { generateQueryNotes } from "../../src/services/obsidian/queryExporter";
 import type { SavedQuery } from "../../src/services/projectStore";
 
@@ -42,7 +46,9 @@ describe("queryExporter", () => {
       engine: "PostgreSQL",
       "managed-by": "RelWave",
     });
-    expect(note.generatedBody).toContain("## Description\n\nLists recent orders joined with user emails.");
+    expect(note.generatedBody).toContain(
+      "## Description\n\nLists recent orders joined with user emails.",
+    );
     expect(note.generatedBody).toContain("```sql");
     expect(note.generatedBody).toContain("## Referenced Objects");
     expect(note.generatedBody).toContain("- [[orders]]");

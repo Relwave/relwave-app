@@ -215,7 +215,9 @@ describe("migrationExporter", () => {
       "Unsupported dialect operation",
     );
 
-    expect(note.generatedBody).toContain("Automatic script generation was unavailable: Unsupported dialect operation");
+    expect(note.generatedBody).toContain(
+      "Automatic script generation was unavailable: Unsupported dialect operation",
+    );
   });
 
   test("summarizeSchemaDiff counts renames without double-counting add/drop", () => {

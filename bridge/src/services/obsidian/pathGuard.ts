@@ -30,9 +30,11 @@ const WINDOWS_RESERVED_NAMES = new Set([
  * Sanitize a single filename or folder segment so it is safe across Windows, macOS, and Linux.
  */
 export function sanitizeFileSegment(name: string, fallback = "unnamed"): string {
-  const cleaned = String(name ?? "")
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+  const withoutControl = Array.from(String(name ?? "").trim(), (ch) =>
+    ch.charCodeAt(0) < 0x20 ? "-" : ch,
+  ).join("");
+  const cleaned = withoutControl
+    .replace(/[<>:"/\\|?*]/g, "-")
     .replace(/\s+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^[.\s-]+|[.\s-]+$/g, "");

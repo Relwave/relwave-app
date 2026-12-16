@@ -49,7 +49,10 @@ export function buildAiSchemaDocPrompt(
           })
           .join(", ");
         const fks = table.foreignKeys
-          .map((fk) => `${fk.columns.join(",")}->${fk.referencedTable}(${fk.referencedColumns.join(",")})`)
+          .map(
+            (fk) =>
+              `${fk.columns.join(",")}->${fk.referencedTable}(${fk.referencedColumns.join(",")})`,
+          )
           .join("; ");
         lines.push(
           `- Table \`${schema.name}.${table.name}\`: columns(${cols})${fks ? ` | FKs(${fks})` : ""}`,
@@ -180,7 +183,12 @@ export async function draftAiSchemaSummary(
 
     return { note, summaryMarkdown };
   } catch (err) {
-    const reason = err instanceof AIError ? err.originalMessage : err instanceof Error ? err.message : String(err);
+    const reason =
+      err instanceof AIError
+        ? err.originalMessage
+        : err instanceof Error
+          ? err.message
+          : String(err);
     return {
       warning: `AI schema summary skipped: ${reason}`,
     };
