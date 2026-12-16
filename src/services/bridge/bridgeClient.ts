@@ -354,6 +354,9 @@ function getTimeoutForMethod(method: string): number {
   // Schema operations can be very slow on large databases
   if (method === "db.getSchema") return 180000; // 3 minutes
 
+  // Obsidian schema preview/export operations can also be slow on large databases
+  if (method === "obsidian.previewExport" || method === "obsidian.export") return 180000; // 3 minutes
+
   // Table listing can be slow on MySQL
   if (method === "db.listTables") return 120000; // 2 minutes
 

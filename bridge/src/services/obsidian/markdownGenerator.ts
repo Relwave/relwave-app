@@ -15,6 +15,7 @@ import type {
   MongoListRelationshipsResult,
   MongoRelationship,
 } from "../../types/mongo";
+import { sha256 } from "./frontmatter";
 import { sanitizeFileSegment } from "./pathGuard";
 import type { ObsidianGeneratedNote } from "./types";
 
@@ -58,6 +59,69 @@ export function buildSqlNoteStem(
   return multiSchema
     ? sanitizeFileSegment(`${schemaName}.${objectName}`)
     : sanitizeFileSegment(objectName);
+}
+
+function allocateUniqueStem(
+  baseStem: string,
+  objectId: string,
+  usedLower: Set<string>,
+): string {
+  if (!usedLower.has(baseStem.toLowerCase())) {
+    usedLower.add(baseStem.toLowerCase());
+    return baseStem;
+  }
+
+  const shortHash = sha256(objectId).slice(0, 6);
+  let candidate = `${baseStem}-${shortHash}`;
+  let counter = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    candidate = `${baseStem}-${shortHash}-${counter}`;
+    counter++;
+  }
+  usedLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function buildSchemaStemMaps(ast: CanonicalSchemaAST): {
+  collectionNoteMap: Map<string, string>;
+  tableNoteMap: Map<string, string>;
+  viewNoteMap: Map<string, string>;
+} {
+  const collectionNoteMap = new Map<string, string>();
+  const tableNoteMap = new Map<string, string>();
+  const viewNoteMap = new Map<string, string>();
+
+  if (ast.dialect === "mongodb") {
+    const usedCollectionStems = new Set<string>();
+    for (const col of ast.collections || []) {
+      const baseStem = sanitizeFileSegment(col.name);
+      const uniqueStem = allocateUniqueStem(baseStem, `collection:${col.name}`, usedCollectionStems);
+      collectionNoteMap.set(col.name, uniqueStem);
+    }
+    return { collectionNoteMap, tableNoteMap, viewNoteMap };
+  }
+
+  const schemas = ast.schemas || [];
+  const multiSchema = schemas.length > 1;
+  const usedTableStems = new Set<string>();
+  const usedViewStems = new Set<string>();
+
+  for (const schema of schemas) {
+    for (const table of schema.tables) {
+      const key = `${schema.name}.${table.name}`;
+      const baseStem = buildSqlNoteStem(schema.name, table.name, multiSchema);
+      const uniqueStem = allocateUniqueStem(baseStem, `table:${key}`, usedTableStems);
+      tableNoteMap.set(key, uniqueStem);
+    }
+    for (const view of schema.views) {
+      const key = `${schema.name}.${view.name}`;
+      const baseStem = buildSqlNoteStem(schema.name, view.name, multiSchema);
+      const uniqueStem = allocateUniqueStem(baseStem, `view:${key}`, usedViewStems);
+      viewNoteMap.set(key, uniqueStem);
+    }
+  }
+
+  return { collectionNoteMap, tableNoteMap, viewNoteMap };
 }
 
 function matchesSelection(
@@ -464,10 +528,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
 
   if (input.ast.dialect === "mongodb") {
     const collections = input.ast.collections || [];
-    const collectionNoteMap = new Map<string, string>();
-    for (const col of collections) {
-      collectionNoteMap.set(col.name, sanitizeFileSegment(col.name));
-    }
+    const { collectionNoteMap } = buildSchemaStemMaps(input.ast);
 
     const relationships = collectMongoRelationships(input.mongoRelationships);
 
@@ -521,29 +582,15 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
 
   // SQL dialects
   const schemas = input.ast.schemas || [];
-  const multiSchema = schemas.length > 1;
-  const tableNoteMap = new Map<string, string>();
-  const viewNoteMap = new Map<string, string>();
+  const { tableNoteMap, viewNoteMap } = buildSchemaStemMaps(input.ast);
   const incomingByTarget = new Map<string, IncomingSqlFk[]>();
 
   let totalTables = 0;
   let totalViews = 0;
 
   for (const schema of schemas) {
-    for (const table of schema.tables) {
-      totalTables++;
-      tableNoteMap.set(
-        `${schema.name}.${table.name}`,
-        buildSqlNoteStem(schema.name, table.name, multiSchema),
-      );
-    }
-    for (const view of schema.views) {
-      totalViews++;
-      viewNoteMap.set(
-        `${schema.name}.${view.name}`,
-        buildSqlNoteStem(schema.name, view.name, multiSchema),
-      );
-    }
+    totalTables += schema.tables.length;
+    totalViews += schema.views.length;
   }
 
   for (const schema of schemas) {

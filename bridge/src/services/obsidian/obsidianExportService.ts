@@ -15,12 +15,12 @@ import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { MongoListRelationshipsResult } from "../../types/mongo";
 import { resolveVaultSubpath, sanitizeFileSegment } from "./pathGuard";
 import { buildNoteContent, sha256, spliceGeneratedSection } from "./frontmatter";
-import { buildSqlNoteStem, generateObsidianNotes } from "./markdownGenerator";
+import { buildSchemaStemMaps, generateObsidianNotes } from "./markdownGenerator";
 import { generateQueryNotes } from "./queryExporter";
 import { generateMigrationRunbookNote, summarizeSchemaDiff } from "./migrationExporter";
 import { generateMermaidErDiagram, generateObsidianCanvas } from "./diagramExporter";
 import { generateIndexHealthNote } from "./diagnosticsExporter";
-import { draftAiSchemaSummary } from "./aiDocsExporter";
+import { draftAiSchemaSummary, generateAiSchemaSummaryNote } from "./aiDocsExporter";
 import { atomicWriteFile, readManifest, writeManifest } from "./manifestStore";
 import type {
   ObsidianExportOptions,
@@ -45,26 +45,29 @@ interface PlannedFile {
   reason?: string;
   contentToWrite?: string;
   generatedHash: string;
+  plannedDiskHash: string | null;
+}
+
+export function buildDbExportFolderName(dbId: string, dbName: string): string {
+  const shortDbId = sha256(dbId).slice(0, 6);
+  return `${sanitizeFileSegment(dbName, "database")}-${shortDbId}`;
 }
 
 function buildKnownObjectsMap(ast: CanonicalSchemaAST): Map<string, string> {
   const map = new Map<string, string>();
+  const { collectionNoteMap, tableNoteMap, viewNoteMap } = buildSchemaStemMaps(ast);
   if (ast.dialect === "mongodb") {
-    for (const col of ast.collections || []) {
-      map.set(col.name, sanitizeFileSegment(col.name));
+    for (const [name, stem] of collectionNoteMap.entries()) {
+      map.set(name, stem);
     }
     return map;
   }
 
-  const schemas = ast.schemas || [];
-  const multiSchema = schemas.length > 1;
-  for (const schema of schemas) {
-    for (const table of schema.tables) {
-      map.set(`${schema.name}.${table.name}`, buildSqlNoteStem(schema.name, table.name, multiSchema));
-    }
-    for (const view of schema.views) {
-      map.set(`${schema.name}.${view.name}`, buildSqlNoteStem(schema.name, view.name, multiSchema));
-    }
+  for (const [key, stem] of tableNoteMap.entries()) {
+    map.set(key, stem);
+  }
+  for (const [key, stem] of viewNoteMap.entries()) {
+    map.set(key, stem);
   }
   return map;
 }
@@ -160,6 +163,7 @@ export class ObsidianExportService {
     schemaDiff?: ObsidianSchemaDiffSummary;
     removedObjects: string[];
     warnings: string[];
+    aiDraftMarkdown?: string;
   }> {
     if (!options.dbId) {
       throw new Error("Missing required field: dbId");
@@ -175,7 +179,7 @@ export class ObsidianExportService {
 
     const dbName = db.name || db.database || db.id;
     const rootSegments = normalizeRootSegments(options.rootFolder);
-    const dbSlug = sanitizeFileSegment(dbName);
+    const dbSlug = buildDbExportFolderName(options.dbId, dbName);
     const exportRoot = [...rootSegments, dbSlug].join("/");
     const exportDir = resolveVaultSubpath(options.vaultPath, ...rootSegments, dbSlug);
 
@@ -189,6 +193,11 @@ export class ObsidianExportService {
     const includeDiagrams = options.includeDiagrams !== false;
     const includeMigrations = options.includeMigrations !== false;
     const existingManifest = await readManifest(exportDir);
+    if (existingManifest && existingManifest.dbId !== options.dbId) {
+      throw new Error(
+        `Obsidian export directory "${exportRoot}" belongs to a different database (${existingManifest.dbId} !== ${options.dbId}).`,
+      );
+    }
     const knownObjects = buildKnownObjectsMap(ast);
     const removedObjects = findRemovedObjects(existingManifest, ast);
     const warnings: string[] = [];
@@ -267,6 +276,7 @@ export class ObsidianExportService {
             ast.dialect,
             queriesFile.queries,
             knownObjects,
+            existingManifest,
           );
         }
       } catch {
@@ -289,17 +299,32 @@ export class ObsidianExportService {
       }
     }
 
+    let aiDraftMarkdown: string | undefined;
     if (options.includeAiDocs) {
-      const aiResult = await draftAiSchemaSummary(ast, dbName, this.aiService, {
-        dbId: options.dbId,
-        timestamp: nowIso,
-        settings: this.aiSettings,
-      });
-      if (aiResult.note) {
-        diagnosticsNotes.push(aiResult.note);
-      }
-      if (aiResult.warning) {
-        warnings.push(aiResult.warning);
+      if (typeof options.approvedAiMarkdown === "string") {
+        diagnosticsNotes.push(
+          generateAiSchemaSummaryNote(
+            options.dbId,
+            dbName,
+            ast,
+            options.approvedAiMarkdown,
+            nowIso,
+          ),
+        );
+        aiDraftMarkdown = options.approvedAiMarkdown;
+      } else {
+        const aiResult = await draftAiSchemaSummary(ast, dbName, this.aiService, {
+          dbId: options.dbId,
+          timestamp: nowIso,
+          settings: this.aiSettings,
+        });
+        if (aiResult.note) {
+          diagnosticsNotes.push(aiResult.note);
+          aiDraftMarkdown = aiResult.summaryMarkdown;
+        }
+        if (aiResult.warning) {
+          warnings.push(aiResult.warning);
+        }
       }
     }
 
@@ -375,10 +400,12 @@ export class ObsidianExportService {
           action: "create",
           contentToWrite: built.content,
           generatedHash: built.generatedHash,
+          plannedDiskHash: null,
         });
         continue;
       }
 
+      const plannedDiskHash = sha256(existingContent);
       const spliced = spliceGeneratedSection({
         existingContent,
         frontmatter: note.frontmatter,
@@ -396,6 +423,7 @@ export class ObsidianExportService {
           vaultRelativePath,
           action: "skip",
           generatedHash: spliced.generatedHash,
+          plannedDiskHash,
         });
       } else if (spliced.status === "conflict") {
         planned.push({
@@ -406,6 +434,18 @@ export class ObsidianExportService {
           action: "conflict",
           reason: spliced.reason,
           generatedHash: spliced.generatedHash,
+          plannedDiskHash,
+        });
+      } else if (!manifestEntry && !options.overwriteConflicts) {
+        planned.push({
+          objectId: note.objectId,
+          relativePath: note.relativePath,
+          filePath,
+          vaultRelativePath,
+          action: "conflict",
+          reason: "Existing file has no RelWave manifest baseline",
+          generatedHash: spliced.generatedHash,
+          plannedDiskHash,
         });
       } else {
         planned.push({
@@ -416,6 +456,7 @@ export class ObsidianExportService {
           action: "update",
           contentToWrite: spliced.content,
           generatedHash: spliced.generatedHash,
+          plannedDiskHash,
         });
       }
     }
@@ -444,6 +485,7 @@ export class ObsidianExportService {
           action: "create",
           contentToWrite: rawFile.content,
           generatedHash: newHash,
+          plannedDiskHash: null,
         });
         continue;
       }
@@ -457,11 +499,11 @@ export class ObsidianExportService {
           vaultRelativePath,
           action: "skip",
           generatedHash: newHash,
+          plannedDiskHash: currentHash,
         });
       } else if (
-        manifestEntry?.generatedHash &&
-        currentHash !== manifestEntry.generatedHash &&
-        !options.overwriteConflicts
+        !options.overwriteConflicts &&
+        (!manifestEntry?.generatedHash || currentHash !== manifestEntry.generatedHash)
       ) {
         planned.push({
           objectId: rawFile.objectId,
@@ -469,8 +511,11 @@ export class ObsidianExportService {
           filePath,
           vaultRelativePath,
           action: "conflict",
-          reason: "Canvas file was modified outside RelWave",
+          reason: manifestEntry?.generatedHash
+            ? "Canvas file was modified outside RelWave"
+            : "Existing canvas file has no RelWave manifest baseline",
           generatedHash: newHash,
+          plannedDiskHash: currentHash,
         });
       } else {
         planned.push({
@@ -481,6 +526,7 @@ export class ObsidianExportService {
           action: "update",
           contentToWrite: rawFile.content,
           generatedHash: newHash,
+          plannedDiskHash: currentHash,
         });
       }
     }
@@ -495,11 +541,12 @@ export class ObsidianExportService {
       schemaDiff,
       removedObjects,
       warnings,
+      aiDraftMarkdown,
     };
   }
 
   async previewExport(options: ObsidianExportOptions): Promise<ObsidianPreviewResult> {
-    const { dbName, exportRoot, planned, schemaDiff, removedObjects, warnings } =
+    const { dbName, exportRoot, planned, schemaDiff, removedObjects, warnings, aiDraftMarkdown } =
       await this.preparePlan(options);
 
     const items: ObsidianPreviewItem[] = planned.map((p) => ({
@@ -528,7 +575,28 @@ export class ObsidianExportService {
       ...(schemaDiff ? { schemaDiff } : {}),
       ...(removedObjects.length > 0 ? { removedObjects } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(aiDraftMarkdown !== undefined ? { aiDraftMarkdown } : {}),
     };
+  }
+
+  private async hasConcurrentDiskChange(
+    filePath: string,
+    plannedDiskHash: string | null,
+  ): Promise<boolean> {
+    try {
+      const stat = fsSync.lstatSync(filePath);
+      if (stat.isSymbolicLink()) {
+        throw new Error(`Refusing to write to symlink target: ${filePath}`);
+      }
+      const currentContent = await fs.readFile(filePath, "utf8");
+      const currentHash = sha256(currentContent);
+      return plannedDiskHash === null || currentHash !== plannedDiskHash;
+    } catch (err: any) {
+      if (err?.code === "ENOENT") {
+        return plannedDiskHash !== null;
+      }
+      throw err;
+    }
   }
 
   async runExport(options: ObsidianExportOptions): Promise<ObsidianExportResult> {
@@ -555,7 +623,14 @@ export class ObsidianExportService {
 
     for (const item of planned) {
       if (item.action === "create" || item.action === "update") {
-        await atomicWriteFile(item.filePath, item.contentToWrite!);
+        if (
+          !options.overwriteConflicts &&
+          (await this.hasConcurrentDiskChange(item.filePath, item.plannedDiskHash))
+        ) {
+          conflicts.push(item.vaultRelativePath);
+          continue;
+        }
+        await atomicWriteFile(item.filePath, item.contentToWrite!, options.vaultPath);
         written.push(item.vaultRelativePath);
         nextEntries[item.relativePath] = {
           objectId: item.objectId,
@@ -588,7 +663,7 @@ export class ObsidianExportService {
       lastSchemaSnapshot: ast,
     };
 
-    const manifestAbsPath = await writeManifest(exportDir, nextManifest);
+    const manifestAbsPath = await writeManifest(exportDir, nextManifest, options.vaultPath);
     const resolvedVault = path.resolve(options.vaultPath);
     const manifestPath = toPosixPath(path.relative(resolvedVault, manifestAbsPath));
 
@@ -626,7 +701,7 @@ export class ObsidianExportService {
     const db = await this.dbService.getDatabase(dbId);
     const dbName = db?.name || db?.database || dbId;
     const rootSegments = normalizeRootSegments(rootFolder);
-    const dbSlug = sanitizeFileSegment(dbName);
+    const dbSlug = buildDbExportFolderName(dbId, dbName);
     const exportRoot = [...rootSegments, dbSlug].join("/");
     const exportDir = resolveVaultSubpath(resolvedVault, ...rootSegments, dbSlug);
 

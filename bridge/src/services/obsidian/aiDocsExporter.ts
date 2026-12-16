@@ -15,6 +15,7 @@ export interface DraftAiSchemaSummaryOptions {
 
 export interface DraftAiSchemaSummaryResult {
   note?: ObsidianGeneratedNote;
+  summaryMarkdown?: string;
   warning?: string;
 }
 
@@ -177,7 +178,7 @@ export async function draftAiSchemaSummary(
       options?.timestamp ?? new Date().toISOString(),
     );
 
-    return { note };
+    return { note, summaryMarkdown };
   } catch (err) {
     const reason = err instanceof AIError ? err.originalMessage : err instanceof Error ? err.message : String(err);
     return {

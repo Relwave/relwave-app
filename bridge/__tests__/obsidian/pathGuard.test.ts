@@ -2,6 +2,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, test } from "@jest/globals";
+import { atomicWriteFile } from "../../src/services/obsidian/manifestStore";
 import { resolveVaultSubpath, sanitizeFileSegment } from "../../src/services/obsidian/pathGuard";
 
 describe("pathGuard", () => {
@@ -65,5 +66,43 @@ describe("pathGuard", () => {
     expect(sanitizeFileSegment("CON")).toBe("_CON");
     expect(sanitizeFileSegment("nul.md")).toBe("_nul.md");
     expect(sanitizeFileSegment("public.user_events")).toBe("public.user_events");
+  });
+
+  test("atomicWriteFile writes inside vaultRoot and rejects symlink targets and escaping parent directories", async () => {
+    const validTarget = path.join(vaultDir, "RelWave", "note.md");
+    await atomicWriteFile(validTarget, "hello vault", vaultDir);
+    expect(fs.readFileSync(validTarget, "utf8")).toBe("hello vault");
+
+    // Reject symlink file target
+    const outsideFile = path.join(outsideDir, "secret.md");
+    fs.writeFileSync(outsideFile, "do not overwrite", "utf8");
+    const symlinkTarget = path.join(vaultDir, "link.md");
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideFile, symlinkTarget, "file");
+      symlinkCreated = true;
+    } catch (err: any) {
+      if (err?.code !== "EPERM") throw err;
+    }
+    if (symlinkCreated) {
+      await expect(atomicWriteFile(symlinkTarget, "pwned", vaultDir)).rejects.toThrow(/symlink/i);
+      expect(fs.readFileSync(outsideFile, "utf8")).toBe("do not overwrite");
+    }
+
+    // Reject symlink/junction parent directory escaping vaultRoot
+    const linkDir = path.join(vaultDir, "escape-dir");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    let dirLinkCreated = false;
+    try {
+      fs.symlinkSync(outsideDir, linkDir, linkType);
+      dirLinkCreated = true;
+    } catch (err: any) {
+      if (err?.code !== "EPERM") throw err;
+    }
+    if (dirLinkCreated) {
+      await expect(
+        atomicWriteFile(path.join(linkDir, "escaped.md"), "pwned", vaultDir),
+      ).rejects.toThrow(/escapes vault root/i);
+    }
   });
 });

@@ -382,4 +382,73 @@ describe("markdownGenerator", () => {
     const usersNote = notes.find((n) => n.relativePath === "Tables/users.md")!;
     expect(usersNote.generatedBody).not.toContain("idx_users_id");
   });
+
+  test("deduplicates colliding sanitized relativePaths across tables, views, and collections", () => {
+    const sqlAst: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          enums: [],
+          tables: [
+            {
+              name: "a b",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+            {
+              name: "a-b",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+          views: [
+            { name: "v 1", definition: "SELECT 1" },
+            { name: "v-1", definition: "SELECT 2" },
+          ],
+        },
+      ],
+    };
+
+    const sqlNotes = generateObsidianNotes({ dbId: "pg-col", dbName: "col", ast: sqlAst });
+    const tablePaths = sqlNotes
+      .filter((n) => n.relativePath.startsWith("Tables/"))
+      .map((n) => n.relativePath);
+    const viewPaths = sqlNotes
+      .filter((n) => n.relativePath.startsWith("Views/"))
+      .map((n) => n.relativePath);
+
+    expect(tablePaths).toHaveLength(2);
+    expect(new Set(tablePaths).size).toBe(2);
+    expect(tablePaths[0]).toBe("Tables/a-b.md");
+    expect(tablePaths[1]).toMatch(/^Tables\/a-b-[a-f0-9]{6}\.md$/);
+
+    expect(viewPaths).toHaveLength(2);
+    expect(new Set(viewPaths).size).toBe(2);
+    expect(viewPaths[0]).toBe("Views/v-1.md");
+    expect(viewPaths[1]).toMatch(/^Views\/v-1-[a-f0-9]{6}\.md$/);
+
+    const mongoAst: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        { name: "c 1", type: "collection", indexes: [] },
+        { name: "c-1", type: "collection", indexes: [] },
+      ],
+    };
+    const mongoNotes = generateObsidianNotes({ dbId: "m-col", dbName: "col", ast: mongoAst });
+    const colPaths = mongoNotes
+      .filter((n) => n.relativePath.startsWith("Collections/"))
+      .map((n) => n.relativePath);
+    expect(colPaths).toHaveLength(2);
+    expect(new Set(colPaths).size).toBe(2);
+    expect(colPaths[0]).toBe("Collections/c-1.md");
+    expect(colPaths[1]).toMatch(/^Collections\/c-1-[a-f0-9]{6}\.md$/);
+  });
 });

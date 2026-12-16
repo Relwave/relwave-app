@@ -2,7 +2,11 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, jest, test } from "@jest/globals";
-import { ObsidianExportService } from "../../src/services/obsidian/obsidianExportService";
+import {
+  buildDbExportFolderName,
+  ObsidianExportService,
+} from "../../src/services/obsidian/obsidianExportService";
+import { buildNoteContent } from "../../src/services/obsidian/frontmatter";
 import type { CanonicalSchemaAST } from "../../src/types/schemaDiff";
 
 jest.mock("../../src/services/liveSchemaIntrospector", () => ({
@@ -172,11 +176,14 @@ describe("ObsidianExportService", () => {
     expect(export1.written).toHaveLength(5);
     expect(export1.conflicts).toHaveLength(0);
 
-    const usersPath = path.join(vaultDir, "RelWave", "App-DB", "Tables", "users.md");
-    const overviewPath = path.join(vaultDir, "RelWave", "App-DB", "Overview.md");
-    const queryPath = path.join(vaultDir, "RelWave", "App-DB", "Queries", "All-Users.md");
-    const mermaidPath = path.join(vaultDir, "RelWave", "App-DB", "Diagrams", "schema-mermaid.md");
-    const canvasPath = path.join(vaultDir, "RelWave", "App-DB", "Diagrams", "schema.canvas");
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    expect(export1.exportRoot).toBe(`RelWave/${dbFolder}`);
+
+    const usersPath = path.join(vaultDir, "RelWave", dbFolder, "Tables", "users.md");
+    const overviewPath = path.join(vaultDir, "RelWave", dbFolder, "Overview.md");
+    const queryPath = path.join(vaultDir, "RelWave", dbFolder, "Queries", "All-Users.md");
+    const mermaidPath = path.join(vaultDir, "RelWave", dbFolder, "Diagrams", "schema-mermaid.md");
+    const canvasPath = path.join(vaultDir, "RelWave", dbFolder, "Diagrams", "schema.canvas");
     expect(fs.existsSync(usersPath)).toBe(true);
     expect(fs.existsSync(overviewPath)).toBe(true);
     expect(fs.existsSync(queryPath)).toBe(true);
@@ -215,7 +222,7 @@ describe("ObsidianExportService", () => {
       dbId: "db-1",
       vaultPath: vaultDir,
     });
-    expect(export2.written).toContain("RelWave/App-DB/Tables/users.md");
+    expect(export2.written).toContain(`RelWave/${dbFolder}/Tables/users.md`);
 
     const updatedUsers = fs.readFileSync(usersPath, "utf8");
     expect(updatedUsers).toContain("| email | text |");
@@ -237,7 +244,7 @@ describe("ObsidianExportService", () => {
       dbId: "db-1",
       vaultPath: vaultDir,
     });
-    expect(exportConflict.conflicts).toContain("RelWave/App-DB/Tables/users.md");
+    expect(exportConflict.conflicts).toContain(`RelWave/${dbFolder}/Tables/users.md`);
 
     // 6. Overwrite conflicts explicitly
     const exportOverwrite = await service.runExport({
@@ -246,7 +253,7 @@ describe("ObsidianExportService", () => {
       overwriteConflicts: true,
     });
     expect(exportOverwrite.conflicts).toHaveLength(0);
-    expect(exportOverwrite.written).toContain("RelWave/App-DB/Tables/users.md");
+    expect(exportOverwrite.written).toContain(`RelWave/${dbFolder}/Tables/users.md`);
 
     const overwrittenUsers = fs.readFileSync(usersPath, "utf8");
     expect(overwrittenUsers).toContain("| username | text |");
@@ -315,12 +322,13 @@ describe("ObsidianExportService", () => {
       includeDiagrams: false,
     });
 
-    const manifestPath = path.join(vaultDir, "RelWave", "App-DB", ".relwave-manifest.json");
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const manifestPath = path.join(vaultDir, "RelWave", dbFolder, ".relwave-manifest.json");
     const v1Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     expect(v1Manifest.lastSchemaSnapshot).toEqual(v1Ast);
 
     // Add user-authored notes to orders.md before orders is dropped in v2
-    const ordersPath = path.join(vaultDir, "RelWave", "App-DB", "Tables", "orders.md");
+    const ordersPath = path.join(vaultDir, "RelWave", dbFolder, "Tables", "orders.md");
     const ordersContent = fs.readFileSync(ordersPath, "utf8");
     fs.writeFileSync(
       ordersPath,
@@ -417,7 +425,7 @@ describe("ObsidianExportService", () => {
     expect(migWritten).toBeDefined();
 
     const overviewContent = fs.readFileSync(
-      path.join(vaultDir, "RelWave", "App-DB", "Overview.md"),
+      path.join(vaultDir, "RelWave", dbFolder, "Overview.md"),
       "utf8",
     );
     expect(overviewContent).toContain("## Migration Runbooks");
@@ -514,12 +522,13 @@ describe("ObsidianExportService", () => {
       includeAiDocs: true,
     });
 
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
     expect(exported.warnings).toBeUndefined();
-    expect(exported.written).toContain("RelWave/App-DB/Diagnostics/index-health.md");
-    expect(exported.written).toContain("RelWave/App-DB/Diagnostics/ai-schema-summary.md");
+    expect(exported.written).toContain(`RelWave/${dbFolder}/Diagnostics/index-health.md`);
+    expect(exported.written).toContain(`RelWave/${dbFolder}/Diagnostics/ai-schema-summary.md`);
 
     const overview = fs.readFileSync(
-      path.join(vaultDir, "RelWave", "App-DB", "Overview.md"),
+      path.join(vaultDir, "RelWave", dbFolder, "Overview.md"),
       "utf8",
     );
     expect(overview).toContain("## Diagnostics & AI Documentation");
@@ -568,5 +577,190 @@ describe("ObsidianExportService", () => {
     expect(warnExport.warnings).toEqual([
       "AI schema summary skipped: OpenAI API key is not configured.",
     ]);
+  });
+
+  test("rejects mismatched manifest.dbId when export directory already belongs to another database", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const exportDir = path.join(vaultDir, "RelWave", dbFolder);
+    fs.mkdirSync(exportDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(exportDir, ".relwave-manifest.json"),
+      JSON.stringify({
+        version: 1,
+        dbId: "other-db-999",
+        dbName: "App DB",
+        dialect: "postgresql",
+        lastExportedAt: "2026-01-01T00:00:00.000Z",
+        entries: {},
+      }),
+      "utf8",
+    );
+
+    await expect(
+      service.previewExport({ dbId: "db-1", vaultPath: vaultDir }),
+    ).rejects.toThrow(/belongs to a different database/i);
+    await expect(
+      service.runExport({ dbId: "db-1", vaultPath: vaultDir }),
+    ).rejects.toThrow(/belongs to a different database/i);
+  });
+
+  test("treats existing files without a manifest baseline as conflicts for both markdown notes and canvas files", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const exportDir = path.join(vaultDir, "RelWave", dbFolder);
+    fs.mkdirSync(path.join(exportDir, "Tables"), { recursive: true });
+    fs.mkdirSync(path.join(exportDir, "Diagrams"), { recursive: true });
+
+    // Pre-existing marked markdown note with different generated content and no manifest
+    const staleUsers = buildNoteContent({
+      frontmatter: {
+        type: "relwave-table",
+        "relwave-db-id": "db-1",
+        "relwave-object-id": "public.users",
+        schema: "public",
+        engine: "PostgreSQL",
+        "managed-by": "RelWave",
+      },
+      title: "users",
+      generatedBody: "## Columns\n\n| legacy_col | int |",
+    });
+    fs.writeFileSync(path.join(exportDir, "Tables", "users.md"), staleUsers.content, "utf8");
+    fs.writeFileSync(
+      path.join(exportDir, "Diagrams", "schema.canvas"),
+      JSON.stringify({ nodes: [{ id: "custom-user-node" }], edges: [] }),
+      "utf8",
+    );
+
+    const preview = await service.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: true,
+    });
+
+    const usersItem = preview.items.find((i) => i.relativePath === "Tables/users.md");
+    const canvasItem = preview.items.find((i) => i.relativePath === "Diagrams/schema.canvas");
+    expect(usersItem?.action).toBe("conflict");
+    expect(usersItem?.reason).toMatch(/manifest baseline/i);
+    expect(canvasItem?.action).toBe("conflict");
+    expect(canvasItem?.reason).toMatch(/manifest baseline/i);
+
+    const exported = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: true,
+    });
+    expect(exported.conflicts).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(exported.conflicts).toContain(`RelWave/${dbFolder}/Diagrams/schema.canvas`);
+
+    // Explicit overwriteConflicts=true resolves both
+    const overwritten = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: true,
+      overwriteConflicts: true,
+    });
+    expect(overwritten.conflicts).toHaveLength(0);
+    expect(overwritten.written).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(overwritten.written).toContain(`RelWave/${dbFolder}/Diagrams/schema.canvas`);
+  });
+
+  test("detects concurrent disk edits between preparePlan and runExport without clobbering", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    const usersPath = path.join(vaultDir, "RelWave", dbFolder, "Tables", "users.md");
+    mockedIntrospect.mockResolvedValue(makeAst("email"));
+
+    // Simulate a concurrent edit happening after preparePlan reads users.md but before runExport writes it
+    const originalPreparePlan = (service as any).preparePlan.bind(service);
+    jest.spyOn(service as any, "preparePlan").mockImplementationOnce(async (opts: any) => {
+      const plan = await originalPreparePlan(opts);
+      const current = fs.readFileSync(usersPath, "utf8");
+      fs.writeFileSync(usersPath, `${current}\nConcurrent user edit!\n`, "utf8");
+      return plan;
+    });
+
+    const exported = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    expect(exported.conflicts).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(exported.written).not.toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(fs.readFileSync(usersPath, "utf8")).toContain("Concurrent user edit!");
+  });
+
+  test("supports AI draft preview (aiDraftMarkdown) and writing reviewed approvedAiMarkdown without regenerating", async () => {
+    const generateTextMock = jest.fn(async () => "## Domain Overview\n\nInitial AI draft.");
+    const mockAiService = {
+      resolveProvider: jest.fn(() => ({
+        analyzeSchema: jest.fn(async () => ""),
+        explainQuery: jest.fn(async () => ""),
+        recommendChart: jest.fn(async () => ({
+          chartType: "bar" as const,
+          xAxis: "x",
+          yAxis: "y",
+          reasoning: "",
+        })),
+        testConnection: jest.fn(async () => ""),
+        generateText: generateTextMock,
+      })),
+    };
+
+    const serviceWithAi = new ObsidianExportService({
+      dbService: mockDbService,
+      queryExecutor: mockQueryExecutor,
+      mongoRelationshipEngine: mockMongoEngine,
+      projectStore: {
+        getProjectByDatabaseId: jest.fn(async () => null),
+        getQueries: jest.fn(async () => null),
+        getERDiagram: jest.fn(async () => null),
+      },
+      aiService: mockAiService,
+      aiSettings: { defaultProvider: "openai", openaiApiKey: "sk-test" },
+    });
+
+    const preview = await serviceWithAi.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+    });
+    expect(preview.aiDraftMarkdown).toBe("## Domain Overview\n\nInitial AI draft.");
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const exported = await serviceWithAi.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+      approvedAiMarkdown: "## Domain Overview\n\nHuman-reviewed and approved summary.",
+    });
+
+    // Must not call generateText again when approvedAiMarkdown is provided
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+    const aiPath = path.join(
+      vaultDir,
+      "RelWave",
+      dbFolder,
+      "Diagnostics",
+      "ai-schema-summary.md",
+    );
+    const writtenContent = fs.readFileSync(aiPath, "utf8");
+    expect(writtenContent).toContain("Human-reviewed and approved summary.");
+    expect(writtenContent).not.toContain("Initial AI draft.");
+    expect(exported.written).toContain(`RelWave/${dbFolder}/Diagnostics/ai-schema-summary.md`);
   });
 });

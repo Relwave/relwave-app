@@ -129,4 +129,69 @@ describe("frontmatter & generated section splicing", () => {
     expect(overwriteResult.content).toContain("| created_at | timestamptz |");
     expect(overwriteResult.content).not.toContain("<!-- manual -->");
   });
+
+  test("spliceGeneratedSection preserves user-defined frontmatter keys on update, frontmatter-only change, and overwrite", () => {
+    const initialBody = "## Columns\n\n| id | uuid |";
+    const built = buildNoteContent({
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: initialBody,
+    });
+
+    const withUserFm = built.content.replace(
+      "managed-by: RelWave\n---",
+      "managed-by: RelWave\nowner: platform-team\ntags:\n  - core\n  - pii\n---",
+    );
+
+    // 1. Body update preserves user-defined keys
+    const bodyUpdated = spliceGeneratedSection({
+      existingContent: withUserFm,
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: "## Columns\n\n| id | uuid |\n| email | text |",
+      expectedHash: built.generatedHash,
+    });
+    expect(bodyUpdated.status).toBe("updated");
+    expect(bodyUpdated.content).toContain("owner: platform-team");
+    expect(bodyUpdated.content).toContain("tags:\n  - core\n  - pii");
+
+    // 2. Body unchanged, RelWave-owned frontmatter key updated -> preserves user keys
+    const fmUpdated = spliceGeneratedSection({
+      existingContent: withUserFm,
+      frontmatter: { ...baseFrontmatter, schema: "auth" },
+      title: "users",
+      generatedBody: initialBody,
+      expectedHash: built.generatedHash,
+    });
+    expect(fmUpdated.status).toBe("updated");
+    expect(fmUpdated.content).toContain("schema: auth");
+    expect(fmUpdated.content).toContain("owner: platform-team");
+    expect(fmUpdated.content).toContain("tags:\n  - core\n  - pii");
+
+    // 3. Overwrite branch (missing markers + overwriteConflicts: true) preserves user keys
+    const noMarkersWithUserFm = [
+      "---",
+      "type: relwave-table",
+      "owner: data-eng",
+      "tags:",
+      "  - legacy",
+      "---",
+      "",
+      "# users",
+      "",
+      "Custom notes without markers.",
+    ].join("\n");
+
+    const overwritten = spliceGeneratedSection({
+      existingContent: noMarkersWithUserFm,
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: initialBody,
+      overwriteConflicts: true,
+    });
+    expect(overwritten.status).toBe("updated");
+    expect(overwritten.content).toContain("owner: data-eng");
+    expect(overwritten.content).toContain("tags:\n  - legacy");
+    expect(overwritten.content).toContain("relwave-db-id: db-1");
+  });
 });

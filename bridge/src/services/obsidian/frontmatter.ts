@@ -56,6 +56,80 @@ export function serializeFrontmatter(data: ObsidianFrontmatter): string {
   return lines.join("\n");
 }
 
+function parseYamlScalar(raw: string): ObsidianFrontmatterValue {
+  const trimmed = raw.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\n/g, "\n")
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, "\\");
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+
+/**
+ * Parse a YAML frontmatter block (`---\n...\n---`) into a key-value map supporting
+ * scalars, inline arrays (`[a, b]`), and multi-line YAML lists (`- item`).
+ */
+export function parseFrontmatterObject(rawFrontmatter: string | null): ObsidianFrontmatter {
+  if (!rawFrontmatter) return {};
+  const lines = normalizeLineEndings(rawFrontmatter).split("\n");
+  if (lines[0]?.trim() !== "---") return {};
+
+  const result: ObsidianFrontmatter = {};
+  let currentListKey: string | null = null;
+
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "---") break;
+    if (!line.trim() || line.trim().startsWith("#")) continue;
+
+    const listMatch = line.match(/^\s+-\s+(.*)$/);
+    if (listMatch && currentListKey) {
+      const existing = result[currentListKey];
+      const item = String(parseYamlScalar(listMatch[1]));
+      if (Array.isArray(existing)) {
+        existing.push(item);
+      } else {
+        result[currentListKey] = [item];
+      }
+      continue;
+    }
+
+    currentListKey = null;
+    const kvMatch = line.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (!kvMatch) continue;
+
+    const key = kvMatch[1];
+    const rest = kvMatch[2].trim();
+
+    if (rest === "") {
+      result[key] = [];
+      currentListKey = key;
+    } else if (rest === "[]") {
+      result[key] = [];
+    } else if (rest.startsWith("[") && rest.endsWith("]")) {
+      const inner = rest.slice(1, -1).trim();
+      result[key] = inner
+        ? inner.split(",").map((part) => String(parseYamlScalar(part)))
+        : [];
+    } else {
+      result[key] = parseYamlScalar(rest);
+    }
+  }
+
+  return result;
+}
+
 export function parseFrontmatter(markdown: string): {
   rawFrontmatter: string | null;
   body: string;
@@ -141,7 +215,12 @@ export function spliceGeneratedSection(
   const normalizedExisting = normalizeLineEndings(options.existingContent);
   const newGenerated = normalizeLineEndings(options.generatedBody).trim();
   const newHash = sha256(newGenerated);
-  const newFrontmatter = serializeFrontmatter(options.frontmatter);
+  const { rawFrontmatter, body: existingBody } = parseFrontmatter(normalizedExisting);
+  const existingFrontmatter = parseFrontmatterObject(rawFrontmatter);
+  const mergedFrontmatter = serializeFrontmatter({
+    ...existingFrontmatter,
+    ...options.frontmatter,
+  });
 
   const startIdx = normalizedExisting.indexOf(GENERATED_START);
   const endIdx = normalizedExisting.indexOf(GENERATED_END);
@@ -156,10 +235,9 @@ export function spliceGeneratedSection(
       };
     }
 
-    const { body: existingBody } = parseFrontmatter(normalizedExisting);
     const trimmedExistingBody = existingBody.trim();
     const content = [
-      newFrontmatter,
+      mergedFrontmatter,
       "",
       `# ${options.title}`,
       "",
@@ -196,8 +274,7 @@ export function spliceGeneratedSection(
     };
   }
 
-  const { rawFrontmatter, body: existingBody } = parseFrontmatter(normalizedExisting);
-  const frontmatterChanged = rawFrontmatter !== newFrontmatter;
+  const frontmatterChanged = rawFrontmatter !== mergedFrontmatter;
 
   if (currentHash === newHash && !frontmatterChanged) {
     return {
@@ -216,7 +293,7 @@ export function spliceGeneratedSection(
 
   const rebuiltBody = `${beforeMarkers}${GENERATED_START}\n${newGenerated}\n${GENERATED_END}${afterMarkers}`;
   const normalizedBody = rebuiltBody.startsWith("\n") ? rebuiltBody : `\n${rebuiltBody}`;
-  const splicedContent = `${newFrontmatter}\n${normalizedBody}`;
+  const splicedContent = `${mergedFrontmatter}\n${normalizedBody}`;
 
   return {
     status: "updated",

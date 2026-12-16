@@ -114,11 +114,44 @@ describe("queryExporter", () => {
     const first = generateQueryNotes("db-1", "App DB", "sqlite", queries, []);
     const second = generateQueryNotes("db-1", "App DB", "sqlite", queries, []);
 
-    expect(first.map((n) => n.relativePath)).toEqual([
-      "Queries/Daily-Summary.md",
-      "Queries/Daily-Summary-2.md",
-      "Queries/daily-summary-3.md",
-    ]);
+    const paths = first.map((n) => n.relativePath);
+    expect(new Set(paths).size).toBe(3);
+    expect(paths[0]).toBe("Queries/Daily-Summary.md");
+    expect(paths[1]).toMatch(/^Queries\/Daily-Summary-[a-f0-9]{6}\.md$/);
+    expect(paths[2]).toMatch(/^Queries\/daily-summary-[a-f0-9]{6}\.md$/);
     expect(first).toEqual(second);
+
+    // Deleting an earlier query (q-a) does not shift q-c's deterministic suffix
+    const withoutFirst = generateQueryNotes("db-1", "App DB", "sqlite", queries.slice(1), []);
+    expect(withoutFirst.find((n) => n.objectId === "query:q-c")?.relativePath).toBe(paths[2]);
+
+    // Passing existingManifest preserves established paths for all surviving query IDs
+    const manifest = {
+      version: 1 as const,
+      dbId: "db-1",
+      dbName: "App DB",
+      dialect: "sqlite",
+      lastExportedAt: "2026-01-03T00:00:00.000Z",
+      entries: Object.fromEntries(
+        first.map((n) => [
+          n.relativePath,
+          {
+            objectId: n.objectId,
+            relativePath: n.relativePath,
+            generatedHash: "h",
+            updatedAt: "2026-01-03T00:00:00.000Z",
+          },
+        ]),
+      ),
+    };
+    const withManifest = generateQueryNotes(
+      "db-1",
+      "App DB",
+      "sqlite",
+      queries.slice(1),
+      [],
+      manifest,
+    );
+    expect(withManifest.map((n) => n.relativePath)).toEqual([paths[1], paths[2]]);
   });
 });

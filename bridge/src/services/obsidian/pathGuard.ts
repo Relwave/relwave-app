@@ -29,7 +29,7 @@ const WINDOWS_RESERVED_NAMES = new Set([
 /**
  * Sanitize a single filename or folder segment so it is safe across Windows, macOS, and Linux.
  */
-export function sanitizeFileSegment(name: string): string {
+export function sanitizeFileSegment(name: string, fallback = "unnamed"): string {
   const cleaned = String(name ?? "")
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
@@ -38,7 +38,7 @@ export function sanitizeFileSegment(name: string): string {
     .replace(/^[.\s-]+|[.\s-]+$/g, "");
 
   if (!cleaned || cleaned === "." || cleaned === "..") {
-    return "unnamed";
+    return fallback;
   }
 
   const base = cleaned.split(".")[0].toUpperCase();
@@ -49,7 +49,7 @@ export function sanitizeFileSegment(name: string): string {
   return cleaned;
 }
 
-function isInsideRoot(root: string, candidate: string): boolean {
+export function isInsideRoot(root: string, candidate: string): boolean {
   const rel = path.relative(root, candidate);
   if (rel === "") return true;
   if (rel === ".." || rel.startsWith(`..${path.sep}`)) return false;

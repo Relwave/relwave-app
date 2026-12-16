@@ -13,6 +13,7 @@ import {
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -80,6 +81,7 @@ export function ObsidianExportDialog({
   const [includeMigrations, setIncludeMigrations] = useState(true);
   const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [includeAiDocs, setIncludeAiDocs] = useState(false);
+  const [aiDraftApproved, setAiDraftApproved] = useState(false);
   const [overwriteConflicts, setOverwriteConflicts] = useState(false);
   const [scopeToSelection, setScopeToSelection] = useState(hasSelection);
 
@@ -102,6 +104,7 @@ export function ObsidianExportDialog({
     setIncludeMigrations(scoped ? false : settings.includeMigrations);
     setIncludeDiagnostics(scoped ? false : settings.includeDiagnostics);
     setIncludeAiDocs(scoped ? false : settings.includeAiDocs);
+    setAiDraftApproved(false);
     setOverwriteConflicts(false);
     setScopeToSelection(scoped);
     setPreview(null);
@@ -123,6 +126,7 @@ export function ObsidianExportDialog({
     }
 
     setIsPreviewLoading(true);
+    setAiDraftApproved(false);
     setError(null);
     try {
       const result = await previewObsidianExport({
@@ -137,6 +141,9 @@ export function ObsidianExportDialog({
         includeMigrations,
         includeDiagnostics,
         includeAiDocs,
+        ...(includeAiDocs && aiDraftApproved && preview?.aiDraftMarkdown
+          ? { approvedAiMarkdown: preview.aiDraftMarkdown }
+          : {}),
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -215,6 +222,9 @@ export function ObsidianExportDialog({
         includeMigrations,
         includeDiagnostics,
         includeAiDocs,
+        ...(includeAiDocs && aiDraftApproved && preview?.aiDraftMarkdown
+          ? { approvedAiMarkdown: preview.aiDraftMarkdown }
+          : {}),
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -242,6 +252,7 @@ export function ObsidianExportDialog({
   };
 
   const conflictCount = preview?.summary.conflict ?? 0;
+  const requiresAiApproval = Boolean(includeAiDocs && preview?.aiDraftMarkdown);
 
   const warnings = useMemo(() => {
     const combined = [...(exportResult?.warnings ?? []), ...(preview?.warnings ?? [])];
@@ -487,6 +498,34 @@ export function ObsidianExportDialog({
           </div>
         )}
 
+        {/* AI Draft Review */}
+        {requiresAiApproval && preview?.aiDraftMarkdown && (
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                AI-Generated Summary Draft
+              </span>
+              <span className="text-[11px] text-muted-foreground">Review before exporting</span>
+            </div>
+            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2.5 font-mono text-xs text-foreground">
+              {preview.aiDraftMarkdown}
+            </pre>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="export-ai-draft-approved"
+                checked={aiDraftApproved}
+                onCheckedChange={(checked) => setAiDraftApproved(checked === true)}
+              />
+              <Label
+                htmlFor="export-ai-draft-approved"
+                className="text-xs cursor-pointer leading-snug"
+              >
+                I have reviewed the AI-generated summary and want to include it in this export
+              </Label>
+            </div>
+          </div>
+        )}
+
         {/* Preview Summary + File List */}
         <div className="flex-1 min-h-0 flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -572,7 +611,12 @@ export function ObsidianExportDialog({
           </Button>
           <Button
             type="button"
-            disabled={!vaultPath.trim() || isPreviewLoading || isExporting}
+            disabled={
+              !vaultPath.trim() ||
+              isPreviewLoading ||
+              isExporting ||
+              (requiresAiApproval && !aiDraftApproved)
+            }
             onClick={() => void handleRunExport()}
             className="gap-1.5 bg-action text-action-foreground"
           >

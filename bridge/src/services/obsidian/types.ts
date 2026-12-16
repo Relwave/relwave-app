@@ -25,6 +25,7 @@ export interface ObsidianExportOptions {
   includeMigrations?: boolean;
   includeDiagnostics?: boolean;
   includeAiDocs?: boolean;
+  approvedAiMarkdown?: string;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -83,6 +84,7 @@ export interface ObsidianPreviewResult {
   schemaDiff?: ObsidianSchemaDiffSummary;
   removedObjects?: string[];
   warnings?: string[];
+  aiDraftMarkdown?: string;
 }
 
 export interface ObsidianExportResult {
@@ -98,6 +100,7 @@ export interface ObsidianExportResult {
   schemaDiff?: ObsidianSchemaDiffSummary;
   removedObjects?: string[];
   warnings?: string[];
+  aiDraftMarkdown?: string;
 }
 
 export interface ObsidianManifestEntry {

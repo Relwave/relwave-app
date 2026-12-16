@@ -1,8 +1,9 @@
 import type { CanonicalDialect } from "../../types/schemaDiff";
 import type { SavedQuery } from "../projectStore";
+import { sha256 } from "./frontmatter";
 import { getEngineLabel } from "./markdownGenerator";
 import { sanitizeFileSegment } from "./pathGuard";
-import type { ObsidianGeneratedNote } from "./types";
+import type { ObsidianGeneratedNote, ObsidianManifest } from "./types";
 
 export type KnownObsidianObjects =
   | readonly string[]
@@ -123,25 +124,33 @@ function extractMongoReferencedStems(script: string, lookup: KnownObjectLookup):
   return Array.from(matched).sort((a, b) => a.localeCompare(b));
 }
 
-function allocateUniqueSlug(name: string, usedLower: Set<string>): string {
-  const baseSlug = sanitizeFileSegment(name || "query");
-  if (!usedLower.has(baseSlug.toLowerCase())) {
-    usedLower.add(baseSlug.toLowerCase());
-    return baseSlug;
+function allocateQueryPath(
+  query: SavedQuery,
+  usedPathsLower: Set<string>,
+): string {
+  const baseSlug = sanitizeFileSegment(query.name || "query");
+  const primaryPath = `Queries/${baseSlug}.md`;
+  if (!usedPathsLower.has(primaryPath.toLowerCase())) {
+    usedPathsLower.add(primaryPath.toLowerCase());
+    return primaryPath;
   }
 
+  const shortIdHash = sha256(query.id).slice(0, 6);
+  let candidate = `Queries/${baseSlug}-${shortIdHash}.md`;
   let counter = 2;
-  while (usedLower.has(`${baseSlug}-${counter}`.toLowerCase())) {
+  while (usedPathsLower.has(candidate.toLowerCase())) {
+    candidate = `Queries/${baseSlug}-${shortIdHash}-${counter}.md`;
     counter++;
   }
-  const uniqueSlug = `${baseSlug}-${counter}`;
-  usedLower.add(uniqueSlug.toLowerCase());
-  return uniqueSlug;
+  usedPathsLower.add(candidate.toLowerCase());
+  return candidate;
 }
 
 /**
  * Pure Markdown generator converting saved project queries into Obsidian notes
  * under `Queries/<slug>.md`, linking referenced tables/collections via `[[wikilinks]]`.
+ * Reuses existing manifest paths by `query:<id>` and disambiguates collisions with a
+ * deterministic `query.id` hash suffix so deleting an earlier query never shifts another's path.
  */
 export function generateQueryNotes(
   dbId: string,
@@ -149,18 +158,47 @@ export function generateQueryNotes(
   dialect: CanonicalDialect,
   queries: SavedQuery[],
   knownObjects: KnownObsidianObjects,
+  existingManifest?: ObsidianManifest | null,
 ): ObsidianGeneratedNote[] {
   if (queries.length === 0) return [];
 
   const lookup = buildKnownObjectLookup(knownObjects);
   const engineLabel = getEngineLabel(dialect);
   const lang = dialect === "mongodb" ? "javascript" : "sql";
-  const usedSlugs = new Set<string>();
+
+  const manifestPathByObjectId = new Map<string, string>();
+  if (existingManifest?.entries) {
+    for (const entry of Object.values(existingManifest.entries)) {
+      if (entry.objectId.startsWith("query:") && entry.relativePath) {
+        manifestPathByObjectId.set(entry.objectId, entry.relativePath);
+      }
+    }
+  }
+
+  const usedPathsLower = new Set<string>();
+  const assignedPathById = new Map<string, string>();
+
+  // Reserve existing manifest paths first so new queries never steal an established path.
+  for (const query of queries) {
+    const existingPath = manifestPathByObjectId.get(`query:${query.id}`);
+    if (existingPath && !usedPathsLower.has(existingPath.toLowerCase())) {
+      usedPathsLower.add(existingPath.toLowerCase());
+      assignedPathById.set(query.id, existingPath);
+    }
+  }
+
+  for (const query of queries) {
+    if (!assignedPathById.has(query.id)) {
+      assignedPathById.set(query.id, allocateQueryPath(query, usedPathsLower));
+    }
+  }
+
   const notes: ObsidianGeneratedNote[] = [];
 
   for (const query of queries) {
-    const slug = allocateUniqueSlug(query.name, usedSlugs);
-    const title = query.name?.trim() || slug;
+    const relativePath = assignedPathById.get(query.id)!;
+    const baseSlug = sanitizeFileSegment(query.name || "query");
+    const title = query.name?.trim() || baseSlug;
     const code = query.sql?.trim() || (dialect === "mongodb" ? "// Empty query" : "-- Empty query");
 
     const referencedStems =
@@ -183,7 +221,7 @@ export function generateQueryNotes(
 
     notes.push({
       objectId: `query:${query.id}`,
-      relativePath: `Queries/${slug}.md`,
+      relativePath,
       title,
       frontmatter: {
         type: "relwave-query",
