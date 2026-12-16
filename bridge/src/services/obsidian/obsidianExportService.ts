@@ -5,6 +5,8 @@ import { databaseServiceInstance, DatabaseService } from "../databaseService";
 import { QueryExecutor } from "../queryExecutor";
 import { MongoRelationshipEngine } from "../mongoRelationshipEngine";
 import { introspectLiveCanonicalAST } from "../liveSchemaIntrospector";
+import { diffSchemas } from "../schemaDiffEngine";
+import { generateMigrationFromDiff, type GeneratedMigrationResult } from "../migrationGenerator";
 import { projectStoreInstance, type ERDiagramFile, type ProjectStore } from "../projectStore";
 import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { MongoListRelationshipsResult } from "../../types/mongo";
@@ -12,6 +14,7 @@ import { resolveVaultSubpath, sanitizeFileSegment } from "./pathGuard";
 import { buildNoteContent, sha256, spliceGeneratedSection } from "./frontmatter";
 import { buildSqlNoteStem, generateObsidianNotes } from "./markdownGenerator";
 import { generateQueryNotes } from "./queryExporter";
+import { generateMigrationRunbookNote, summarizeSchemaDiff } from "./migrationExporter";
 import { generateMermaidErDiagram, generateObsidianCanvas } from "./diagramExporter";
 import { atomicWriteFile, readManifest, writeManifest } from "./manifestStore";
 import type {
@@ -24,6 +27,7 @@ import type {
   ObsidianManifestEntry,
   ObsidianPreviewItem,
   ObsidianPreviewResult,
+  ObsidianSchemaDiffSummary,
   ObsidianStatusResult,
 } from "./types";
 
@@ -58,6 +62,41 @@ function buildKnownObjectsMap(ast: CanonicalSchemaAST): Map<string, string> {
     }
   }
   return map;
+}
+
+function collectPresentSchemaObjectIds(ast: CanonicalSchemaAST): Set<string> {
+  const ids = new Set<string>();
+  if (ast.dialect === "mongodb") {
+    for (const col of ast.collections || []) {
+      ids.add(`collection:${col.name}`);
+    }
+    return ids;
+  }
+  for (const schema of ast.schemas || []) {
+    for (const table of schema.tables) {
+      ids.add(`table:${schema.name}.${table.name}`);
+    }
+    for (const view of schema.views) {
+      ids.add(`view:${schema.name}.${view.name}`);
+    }
+  }
+  return ids;
+}
+
+function findRemovedObjects(manifest: ObsidianManifest | null, ast: CanonicalSchemaAST): string[] {
+  if (!manifest) return [];
+  const present = collectPresentSchemaObjectIds(ast);
+  const removed = new Set<string>();
+  for (const entry of Object.values(manifest.entries)) {
+    const isSchemaObject =
+      entry.objectId.startsWith("table:") ||
+      entry.objectId.startsWith("collection:") ||
+      entry.objectId.startsWith("view:");
+    if (isSchemaObject && !present.has(entry.objectId)) {
+      removed.add(entry.objectId);
+    }
+  }
+  return Array.from(removed).sort((a, b) => a.localeCompare(b));
 }
 
 function normalizeRootSegments(rootFolder?: string): string[] {
@@ -107,6 +146,8 @@ export class ObsidianExportService {
     ast: CanonicalSchemaAST;
     existingManifest: ObsidianManifest | null;
     planned: PlannedFile[];
+    schemaDiff?: ObsidianSchemaDiffSummary;
+    removedObjects: string[];
   }> {
     if (!options.dbId) {
       throw new Error("Missing required field: dbId");
@@ -134,6 +175,50 @@ export class ObsidianExportService {
 
     const includeQueries = options.includeQueries !== false;
     const includeDiagrams = options.includeDiagrams !== false;
+    const includeMigrations = options.includeMigrations !== false;
+    const existingManifest = await readManifest(exportDir);
+    const knownObjects = buildKnownObjectsMap(ast);
+    const removedObjects = findRemovedObjects(existingManifest, ast);
+
+    let schemaDiff: ObsidianSchemaDiffSummary | undefined;
+    const migrationNotes: ObsidianGeneratedNote[] = [];
+
+    if (
+      existingManifest?.lastSchemaSnapshot &&
+      existingManifest.lastSchemaSnapshot.dialect === ast.dialect
+    ) {
+      const diff = diffSchemas(existingManifest.lastSchemaSnapshot, ast, {
+        detectRenames: true,
+        sourceLabel: existingManifest.lastExportedAt,
+        targetLabel: "current",
+      });
+      schemaDiff = summarizeSchemaDiff(diff);
+
+      if (diff.summary.total > 0 && includeMigrations) {
+        let migrationResult: GeneratedMigrationResult | null = null;
+        let migrationError: string | undefined;
+        try {
+          migrationResult = generateMigrationFromDiff(
+            diff,
+            existingManifest.lastSchemaSnapshot,
+            ast,
+          );
+        } catch (err) {
+          migrationError = err instanceof Error ? err.message : String(err);
+        }
+        migrationNotes.push(
+          generateMigrationRunbookNote(
+            options.dbId,
+            dbName,
+            diff,
+            migrationResult,
+            knownObjects,
+            new Date().toISOString(),
+            migrationError,
+          ),
+        );
+      }
+    }
 
     let projectId = options.projectId;
     if (!projectId && (includeQueries || includeDiagrams)) {
@@ -167,7 +252,7 @@ export class ObsidianExportService {
             dbName,
             ast.dialect,
             queriesFile.queries,
-            buildKnownObjectsMap(ast),
+            knownObjects,
           );
         }
       } catch {
@@ -184,10 +269,14 @@ export class ObsidianExportService {
       includeIndexes: options.includeIndexes,
       includeDiagrams,
       queryLinks: queryNotes.map((q) => ({ title: q.title, relativePath: q.relativePath })),
+      migrationLinks: migrationNotes.map((m) => ({
+        title: m.title,
+        relativePath: m.relativePath,
+      })),
       selectedObjects: options.selectedObjects,
     });
 
-    const notes: ObsidianGeneratedNote[] = [...schemaNotes, ...queryNotes];
+    const notes: ObsidianGeneratedNote[] = [...schemaNotes, ...queryNotes, ...migrationNotes];
     const rawFiles: ObsidianGeneratedRawFile[] = [];
 
     if (includeDiagrams) {
@@ -204,7 +293,6 @@ export class ObsidianExportService {
       rawFiles.push(generateObsidianCanvas(ast, erDiagram, mongoRelationships));
     }
 
-    const existingManifest = await readManifest(exportDir);
     const planned: PlannedFile[] = [];
 
     for (const note of notes) {
@@ -352,11 +440,14 @@ export class ObsidianExportService {
       ast,
       existingManifest,
       planned,
+      schemaDiff,
+      removedObjects,
     };
   }
 
   async previewExport(options: ObsidianExportOptions): Promise<ObsidianPreviewResult> {
-    const { dbName, exportRoot, planned } = await this.preparePlan(options);
+    const { dbName, exportRoot, planned, schemaDiff, removedObjects } =
+      await this.preparePlan(options);
 
     const items: ObsidianPreviewItem[] = planned.map((p) => ({
       objectId: p.objectId,
@@ -381,12 +472,22 @@ export class ObsidianExportService {
       exportRoot,
       items,
       summary,
+      ...(schemaDiff ? { schemaDiff } : {}),
+      ...(removedObjects.length > 0 ? { removedObjects } : {}),
     };
   }
 
   async runExport(options: ObsidianExportOptions): Promise<ObsidianExportResult> {
-    const { dbName, exportDir, exportRoot, ast, existingManifest, planned } =
-      await this.preparePlan(options);
+    const {
+      dbName,
+      exportDir,
+      exportRoot,
+      ast,
+      existingManifest,
+      planned,
+      schemaDiff,
+      removedObjects,
+    } = await this.preparePlan(options);
 
     const exportedAt = new Date().toISOString();
     const written: string[] = [];
@@ -429,6 +530,7 @@ export class ObsidianExportService {
       dialect: ast.dialect,
       lastExportedAt: exportedAt,
       entries: nextEntries,
+      lastSchemaSnapshot: ast,
     };
 
     const manifestAbsPath = await writeManifest(exportDir, nextManifest);
@@ -445,6 +547,8 @@ export class ObsidianExportService {
       conflicts,
       manifestPath,
       exportedAt,
+      ...(schemaDiff ? { schemaDiff } : {}),
+      ...(removedObjects.length > 0 ? { removedObjects } : {}),
     };
   }
 

@@ -27,6 +27,7 @@ export interface GenerateObsidianNotesInput {
   includeIndexes?: boolean;
   includeDiagrams?: boolean;
   queryLinks?: Array<{ title: string; relativePath: string }>;
+  migrationLinks?: Array<{ title: string; relativePath: string }>;
   selectedObjects?: string[];
 }
 
@@ -411,6 +412,7 @@ function appendOverviewExtras(
   overviewLines: string[],
   includeDiagrams?: boolean,
   queryLinks?: Array<{ title: string; relativePath: string }>,
+  migrationLinks?: Array<{ title: string; relativePath: string }>,
 ): void {
   if (includeDiagrams) {
     overviewLines.push(
@@ -426,6 +428,13 @@ function appendOverviewExtras(
     for (const q of queryLinks) {
       const target = q.relativePath.replace(/\.md$/i, "");
       overviewLines.push(`- [[${target}|${q.title}]]`);
+    }
+  }
+  if (migrationLinks && migrationLinks.length > 0) {
+    overviewLines.push("", "## Migration Runbooks", "");
+    for (const m of migrationLinks) {
+      const target = m.relativePath.replace(/\.md$/i, "");
+      overviewLines.push(`- [[${target}|${m.title}]]`);
     }
   }
 }
@@ -470,7 +479,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
       }
     }
 
-    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks);
+    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks);
 
     notes.push({
       objectId: "__overview__",
@@ -571,7 +580,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
     }
   }
 
-  appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks);
+  appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks);
 
   notes.push({
     objectId: "__overview__",

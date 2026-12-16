@@ -2,7 +2,8 @@ import { bridgeRequest } from "./bridgeClient";
 
 export type ObsidianFileAction = "create" | "update" | "skip" | "conflict";
 
-export type ObsidianObjectType = "overview" | "table" | "view" | "collection" | "query" | "diagram";
+export type ObsidianObjectType =
+  "overview" | "table" | "view" | "collection" | "query" | "diagram" | "migration";
 
 export interface ObsidianExportOptions {
   dbId: string;
@@ -13,6 +14,7 @@ export interface ObsidianExportOptions {
   includeIndexes?: boolean;
   includeQueries?: boolean;
   includeDiagrams?: boolean;
+  includeMigrations?: boolean;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -33,6 +35,17 @@ export interface ObsidianPreviewSummary {
   total: number;
 }
 
+export interface ObsidianSchemaDiffSummary {
+  total: number;
+  safe: number;
+  warning: number;
+  destructive: number;
+  added: number;
+  modified: number;
+  removed: number;
+  renamed: number;
+}
+
 export interface ObsidianPreviewResult {
   dbId: string;
   dbName: string;
@@ -40,6 +53,8 @@ export interface ObsidianPreviewResult {
   exportRoot: string;
   items: ObsidianPreviewItem[];
   summary: ObsidianPreviewSummary;
+  schemaDiff?: ObsidianSchemaDiffSummary;
+  removedObjects?: string[];
 }
 
 export interface ObsidianExportResult {
@@ -52,6 +67,7 @@ export interface ObsidianExportResult {
   conflicts: string[];
   manifestPath: string;
   exportedAt: string;
+  schemaDiff?: ObsidianSchemaDiffSummary;
 }
 
 export interface ObsidianStatusResult {

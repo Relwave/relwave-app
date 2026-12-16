@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FolderOpen,
+  GitCompareArrows,
   Loader2,
   RefreshCw,
 } from "lucide-react";
@@ -76,6 +77,7 @@ export function ObsidianExportDialog({
   const [includeIndexes, setIncludeIndexes] = useState(true);
   const [includeQueries, setIncludeQueries] = useState(true);
   const [includeDiagrams, setIncludeDiagrams] = useState(true);
+  const [includeMigrations, setIncludeMigrations] = useState(true);
   const [overwriteConflicts, setOverwriteConflicts] = useState(false);
   const [scopeToSelection, setScopeToSelection] = useState(hasSelection);
 
@@ -95,6 +97,7 @@ export function ObsidianExportDialog({
     setIncludeIndexes(settings.includeIndexes);
     setIncludeQueries(scoped ? false : settings.includeQueries);
     setIncludeDiagrams(scoped ? false : settings.includeDiagrams);
+    setIncludeMigrations(scoped ? false : settings.includeMigrations);
     setOverwriteConflicts(false);
     setScopeToSelection(scoped);
     setPreview(null);
@@ -127,6 +130,7 @@ export function ObsidianExportDialog({
         includeIndexes,
         includeQueries,
         includeDiagrams,
+        includeMigrations,
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -148,6 +152,7 @@ export function ObsidianExportDialog({
     includeIndexes,
     includeQueries,
     includeDiagrams,
+    includeMigrations,
     overwriteConflicts,
     projectId,
   ]);
@@ -199,6 +204,7 @@ export function ObsidianExportDialog({
         includeIndexes,
         includeQueries,
         includeDiagrams,
+        includeMigrations,
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -311,6 +317,17 @@ export function ObsidianExportDialog({
             </Label>
           </div>
 
+          <div className="flex items-center gap-2">
+            <Switch
+              id="export-include-migrations"
+              checked={includeMigrations}
+              onCheckedChange={setIncludeMigrations}
+            />
+            <Label htmlFor="export-include-migrations" className="text-xs cursor-pointer">
+              Include Runbooks
+            </Label>
+          </div>
+
           {hasSelection && (
             <div className="flex items-center gap-2">
               <Switch
@@ -346,6 +363,55 @@ export function ObsidianExportDialog({
           <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {/* Schema Diff Banner */}
+        {preview?.schemaDiff && preview.schemaDiff.total > 0 && (
+          <div className="flex flex-col gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300">
+                <GitCompareArrows className="h-3.5 w-3.5 shrink-0" />
+                <span>Schema changes since last export ({preview.schemaDiff.total})</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                {preview.schemaDiff.safe > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  >
+                    {preview.schemaDiff.safe} safe
+                  </Badge>
+                )}
+                {preview.schemaDiff.warning > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  >
+                    {preview.schemaDiff.warning} warning
+                  </Badge>
+                )}
+                {preview.schemaDiff.destructive > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="border-destructive/40 bg-destructive/15 text-destructive"
+                  >
+                    {preview.schemaDiff.destructive} destructive
+                  </Badge>
+                )}
+              </div>
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              {preview.schemaDiff.added} added · {preview.schemaDiff.modified} modified ·{" "}
+              {preview.schemaDiff.removed} removed · {preview.schemaDiff.renamed} renamed
+            </div>
+            {preview.removedObjects && preview.removedObjects.length > 0 && (
+              <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                {preview.removedObjects.length} removed object(s) (
+                {preview.removedObjects.join(", ")}) — existing user notes in your vault are
+                preserved and never auto-deleted.
+              </div>
+            )}
           </div>
         )}
 

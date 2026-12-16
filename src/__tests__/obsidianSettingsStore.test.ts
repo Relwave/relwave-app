@@ -57,6 +57,7 @@ describe("obsidianSettingsStore", () => {
       rootFolder: "  DatabaseDocs  ",
       includeViews: false,
       includeQueries: false,
+      includeMigrations: false,
     });
 
     assert.equal(saved.vaultPath, "/Users/dev/Notes");
@@ -65,6 +66,7 @@ describe("obsidianSettingsStore", () => {
     assert.equal(saved.includeIndexes, true);
     assert.equal(saved.includeQueries, false);
     assert.equal(saved.includeDiagrams, true);
+    assert.equal(saved.includeMigrations, false);
 
     const reloaded = loadObsidianSettings();
     assert.deepEqual(reloaded, saved);
@@ -90,6 +92,7 @@ describe("obsidianSettingsStore", () => {
       includeIndexes: false,
       includeQueries: false,
       includeDiagrams: false,
+      includeMigrations: false,
     });
     setDatabaseVaultOverride("db-1", "/vault/db1");
 
@@ -101,6 +104,7 @@ describe("obsidianSettingsStore", () => {
     assert.equal(cleared.includeIndexes, false);
     assert.equal(cleared.includeQueries, false);
     assert.equal(cleared.includeDiagrams, false);
+    assert.equal(cleared.includeMigrations, false);
     assert.equal(resolveVaultForDatabase("db-1"), "");
   });
 

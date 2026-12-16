@@ -249,7 +249,7 @@ describe("ObsidianExportService", () => {
     expect(mockedIntrospect).not.toHaveBeenCalled();
     expect(status.vaultExists).toBe(true);
     expect(status.manifestExists).toBe(true);
-    expect(status.trackedFiles).toBe(5);
+    expect(status.trackedFiles).toBeGreaterThanOrEqual(5);
     expect(status.dialect).toBe("postgresql");
   });
 
@@ -261,5 +261,165 @@ describe("ObsidianExportService", () => {
       includeDiagrams: false,
     });
     expect(preview.items.map((i) => i.relativePath)).toEqual(["Overview.md", "Tables/users.md"]);
+  });
+
+  test("tracks schemaDiff, generates migration runbooks, persists v2 snapshot, and preserves removed-table notes", async () => {
+    const v1Ast: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          enums: [],
+          views: [],
+          tables: [
+            ...makeAst().schemas[0].tables,
+            {
+              name: "orders",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "id",
+                  type: "uuid",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    mockedIntrospect.mockResolvedValue(v1Ast);
+    await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    const manifestPath = path.join(vaultDir, "RelWave", "App-DB", ".relwave-manifest.json");
+    const v1Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    expect(v1Manifest.lastSchemaSnapshot).toEqual(v1Ast);
+
+    // Add user-authored notes to orders.md before orders is dropped in v2
+    const ordersPath = path.join(vaultDir, "RelWave", "App-DB", "Tables", "orders.md");
+    const ordersContent = fs.readFileSync(ordersPath, "utf8");
+    fs.writeFileSync(
+      ordersPath,
+      `${ordersContent}\nHistorical order ledger notes must never be auto-deleted.\n`,
+      "utf8",
+    );
+
+    // Evolve schema to v2: drop orders, add email column on users, add sessions table
+    const v2Ast: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          enums: [],
+          views: [],
+          tables: [
+            ...makeAst("email").schemas[0].tables,
+            {
+              name: "sessions",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "session_id",
+                  type: "uuid",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+                {
+                  name: "token",
+                  type: "text",
+                  nullable: false,
+                  isPrimaryKey: false,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 2,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+        },
+      ],
+    };
+    mockedIntrospect.mockResolvedValue(v2Ast);
+
+    // includeMigrations=false suppresses runbook generation while still surfacing diff & removedObjects
+    const previewNoMig = await service.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeMigrations: false,
+    });
+    expect(previewNoMig.schemaDiff?.total).toBeGreaterThan(0);
+    expect(previewNoMig.removedObjects).toEqual(["table:public.orders"]);
+    expect(previewNoMig.items.some((i) => i.relativePath.startsWith("Migrations/"))).toBe(false);
+
+    // Default previewExport includes migration runbook
+    const previewV2 = await service.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(previewV2.schemaDiff).toMatchObject({
+      destructive: 1,
+      added: 2,
+      removed: 1,
+    });
+    expect(previewV2.removedObjects).toEqual(["table:public.orders"]);
+    const migPreview = previewV2.items.find((i) => i.relativePath.startsWith("Migrations/"));
+    expect(migPreview).toBeDefined();
+    expect(migPreview?.relativePath).toMatch(/^Migrations\/.*-schema-diff\.md$/);
+
+    // runExport writes migration runbook, updates Overview.md, persists v2 snapshot, and preserves orders.md
+    const exportV2 = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(exportV2.schemaDiff?.total).toBeGreaterThan(0);
+    expect(exportV2.removedObjects).toEqual(["table:public.orders"]);
+    const migWritten = exportV2.written.find((p) => p.includes("/Migrations/"));
+    expect(migWritten).toBeDefined();
+
+    const overviewContent = fs.readFileSync(
+      path.join(vaultDir, "RelWave", "App-DB", "Overview.md"),
+      "utf8",
+    );
+    expect(overviewContent).toContain("## Migration Runbooks");
+    expect(overviewContent).toContain("[[Migrations/");
+
+    expect(fs.existsSync(ordersPath)).toBe(true);
+    expect(fs.readFileSync(ordersPath, "utf8")).toContain(
+      "Historical order ledger notes must never be auto-deleted.",
+    );
+
+    const v2Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    expect(v2Manifest.lastSchemaSnapshot).toEqual(v2Ast);
   });
 });

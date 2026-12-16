@@ -14,7 +14,7 @@ interface KnownObjectLookup {
   unqualified: Map<string, string[]>;
 }
 
-function buildKnownObjectLookup(knownObjects: KnownObsidianObjects): KnownObjectLookup {
+export function buildKnownObjectLookup(knownObjects: KnownObsidianObjects): KnownObjectLookup {
   const exact = new Map<string, string>();
   const unqualified = new Map<string, string[]>();
 
@@ -47,7 +47,7 @@ function buildKnownObjectLookup(knownObjects: KnownObsidianObjects): KnownObject
   return { exact, unqualified };
 }
 
-function resolveKnownCandidate(candidate: string, lookup: KnownObjectLookup): string[] {
+export function resolveKnownCandidate(candidate: string, lookup: KnownObjectLookup): string[] {
   const cleaned = candidate.trim().toLowerCase();
   if (!cleaned) return [];
 

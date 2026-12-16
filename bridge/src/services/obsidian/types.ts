@@ -1,3 +1,5 @@
+import type { CanonicalSchemaAST } from "../../types/schemaDiff";
+
 export type ObsidianFileAction = "create" | "update" | "skip" | "conflict";
 
 export type ObsidianObjectType =
@@ -6,7 +8,8 @@ export type ObsidianObjectType =
   | "view"
   | "collection"
   | "query"
-  | "diagram";
+  | "diagram"
+  | "migration";
 
 export interface ObsidianExportOptions {
   dbId: string;
@@ -17,6 +20,7 @@ export interface ObsidianExportOptions {
   includeIndexes?: boolean;
   includeQueries?: boolean;
   includeDiagrams?: boolean;
+  includeMigrations?: boolean;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -54,6 +58,17 @@ export interface ObsidianPreviewSummary {
   total: number;
 }
 
+export interface ObsidianSchemaDiffSummary {
+  total: number;
+  safe: number;
+  warning: number;
+  destructive: number;
+  added: number;
+  modified: number;
+  removed: number;
+  renamed: number;
+}
+
 export interface ObsidianPreviewResult {
   dbId: string;
   dbName: string;
@@ -61,6 +76,8 @@ export interface ObsidianPreviewResult {
   exportRoot: string;
   items: ObsidianPreviewItem[];
   summary: ObsidianPreviewSummary;
+  schemaDiff?: ObsidianSchemaDiffSummary;
+  removedObjects?: string[];
 }
 
 export interface ObsidianExportResult {
@@ -73,6 +90,8 @@ export interface ObsidianExportResult {
   conflicts: string[];
   manifestPath: string;
   exportedAt: string;
+  schemaDiff?: ObsidianSchemaDiffSummary;
+  removedObjects?: string[];
 }
 
 export interface ObsidianManifestEntry {
@@ -89,6 +108,7 @@ export interface ObsidianManifest {
   dialect: string;
   lastExportedAt: string;
   entries: Record<string, ObsidianManifestEntry>;
+  lastSchemaSnapshot?: CanonicalSchemaAST;
 }
 
 export interface ObsidianStatusResult {

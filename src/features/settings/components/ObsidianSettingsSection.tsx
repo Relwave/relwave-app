@@ -70,6 +70,11 @@ export default function ObsidianSettingsSection() {
     setSettings(updated);
   };
 
+  const handleToggleMigrations = (checked: boolean) => {
+    const updated = saveObsidianSettings({ includeMigrations: checked });
+    setSettings(updated);
+  };
+
   const hasVaultOrOverrides =
     settings.vaultPath.length > 0 || Object.keys(settings.dbVaultOverrides).length > 0;
 
@@ -211,6 +216,25 @@ export default function ObsidianSettingsSection() {
             id="obsidian-include-diagrams"
             checked={settings.includeDiagrams}
             onCheckedChange={handleToggleDiagrams}
+            className="mt-1"
+          />
+        </div>
+
+        {/* Include Schema-Diff Runbooks */}
+        <div className="flex items-start justify-between gap-4 pt-4 border-t border-border">
+          <div className="space-y-1">
+            <Label htmlFor="obsidian-include-migrations" className="text-ui font-medium">
+              Include schema-diff runbooks
+            </Label>
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
+              Generate timestamped migration and schema-diff runbook notes whenever schema changes
+              are detected since the previous export.
+            </p>
+          </div>
+          <Switch
+            id="obsidian-include-migrations"
+            checked={settings.includeMigrations}
+            onCheckedChange={handleToggleMigrations}
             className="mt-1"
           />
         </div>
