@@ -492,3 +492,18 @@ This document records the foundational architectural decisions in the RelWave co
 ## Approved visual foundation — production rollout
 
 The approved isolated M3 prototype is the visual reference. Production adopts its typography, surface roles and shared component proportions while retaining existing React state, bridge services and native controls. Prototype fixtures and simulated connection behavior remain isolated. Bundled Geist is served locally from public/fonts; interface action fill and foreground accent have separate roles to preserve contrast. See DESIGN_SYSTEM.md and UI-enhance/production/IMPLEMENTATION.md for implementation status. Native acceptance remains pending.
+
+---
+
+### ADR-031: Bridge-Owned One-Way Obsidian Vault Export with Non-Destructive Marker Splicing
+
+- **Decision:** Implement Obsidian integration as a bridge-owned, one-way **RelWave → Obsidian** documentation pipeline (`bridge/src/services/obsidian/`) using YAML frontmatter + `<!-- RELWAVE:GENERATED:START/END -->` markers, `.relwave-manifest.json` snapshot tracking, and an explicit UI preview/approval workflow (`ObsidianExportDialog.tsx`), keeping RelWave's local JSON stores (`dbStore.ts`, `projectStore.ts`) as the sole source of truth.
+- **Context / Problem:** Developers want interconnected Markdown documentation, ER canvases, query notes, and migration runbooks in Obsidian without coupling RelWave's operational state to external Markdown files, risking credential leakage, or overwriting personal notes on refresh.
+- **Chosen Approach:**
+  - Keep all filesystem I/O, path-traversal/symlink checks (`pathGuard.ts` + write-time `lstatSync`/`realpathSync` verification in `manifestStore.ts`), and Markdown/Canvas generation inside `bridge/`, exposed via `obsidian.previewExport`, `obsidian.export`, and `obsidian.getStatus` with a 180s RPC timeout for live schema introspection.
+  - Allocate stable, collision-free note paths per database (`${slug}-${hash}`) and per object (`objectId`), preserve user-added YAML frontmatter properties and notes outside generated markers, treat missing baselines or concurrent disk edits as conflicts unless `overwriteConflicts` is set, and never auto-delete vault notes for removed database objects.
+  - Gate AI-generated summaries (`aiDocsExporter.ts`) behind explicit preview inspection and approval (`approvedAiMarkdown`) so `runExport` never writes unreviewed AI text.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Zero Obsidian plugin or local HTTP server required; user notes and frontmatter remain safe across refreshes; credentials are never written to Markdown.
+  - _Cons:_ One-way sync only (edits to personal notes in Obsidian stay in Obsidian and are not synced back to RelWave metadata).
+- **Current Status:** Implemented in `bridge/src/services/obsidian/`, `bridge/src/handlers/obsidianHandlers.ts`, `src/services/bridge/obsidian.ts`, `src/features/obsidian/`, and `src/features/settings/components/ObsidianSettingsSection.tsx`.

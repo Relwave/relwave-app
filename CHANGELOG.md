@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Obsidian Vault Integration (Phases M1–M5):**
+  - **Bridge Export Engine (`bridge/src/services/obsidian/`):** Added `ObsidianExportService` (`obsidian.previewExport`, `obsidian.export`, `obsidian.getStatus` via `ObsidianHandlers`) with vault path-traversal and symlink-escape protection (`pathGuard.ts`), atomic `.relwave-manifest.json` tracking (`manifestStore.ts`), and non-destructive YAML frontmatter + `<!-- RELWAVE:GENERATED:START/END -->` splicing (`frontmatter.ts`) that preserves user frontmatter keys and personal notes.
+  - **Schema, Queries, Diagrams & Runbooks:** Generated interlinked `Overview.md`, `Tables/*.md`, `Collections/*.md`, `Views/*.md` (`markdownGenerator.ts`), `Queries/*.md` with `[[wikilinks]]` (`queryExporter.ts`), Mermaid `erDiagram` + native Obsidian `Diagrams/schema.canvas` from saved ER positions (`diagramExporter.ts`), and `Migrations/*-schema-diff.md` runbooks (`migrationExporter.ts`) via `diffSchemas` and `generateMigrationFromDiff` while preserving notes for removed objects.
+  - **Index Health & Opt-In AI Drafts:** Added `Diagnostics/index-health.md` (`diagnosticsExporter.ts`) from `collectIndexHealth`, and `Diagnostics/ai-schema-summary.md` (`aiDocsExporter.ts`) gated behind explicit user review and approval in the export dialog.
+  - **Frontend Settings & Export UI:** Added **Settings → Obsidian** (`ObsidianSettingsSection.tsx`) with Tauri folder picker (`@tauri-apps/plugin-dialog`), per-database vault overrides (`obsidianSettingsStore.ts`), `ObsidianExportDialog.tsx` with `create`/`update`/`skip`/`conflict` previews and **Open in Obsidian** (`@tauri-apps/plugin-opener`), and workspace triggers in `SchemaExplorerHeader.tsx` and `ERDiagramContent.tsx` using `ObsidianIcon.tsx`.
+
+### Changed
+
+- **Migrations Panel Layout:** Removed the outer `<Card>` wrapper in `MigrationsPanel.tsx` to match full-bleed workspace panels and wrapped header actions so **Generate from Diff** stays inside narrow panes.
+
+### Fixed
+
+- **Dialog Titlebar Clearance & Sidebar Tree Truncation:** Offset `ObsidianExportDialog.tsx` and `SettingsDialog.tsx` below `TitleBar` (`--title-bar-height`) with scrollable content and pinned headers/footers, and replaced Radix `ScrollArea` in `TreeViewPanel.tsx` + added `flex-1 min-w-0` in `TableTreeItem.tsx` so SQLite `VIEW` and `FK` badges remain visible.
+
 ## [1.5.5] - 2026-12-14
 
 ### Added
