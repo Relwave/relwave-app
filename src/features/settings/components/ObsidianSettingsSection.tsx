@@ -75,6 +75,16 @@ export default function ObsidianSettingsSection() {
     setSettings(updated);
   };
 
+  const handleToggleDiagnostics = (checked: boolean) => {
+    const updated = saveObsidianSettings({ includeDiagnostics: checked });
+    setSettings(updated);
+  };
+
+  const handleToggleAiDocs = (checked: boolean) => {
+    const updated = saveObsidianSettings({ includeAiDocs: checked });
+    setSettings(updated);
+  };
+
   const hasVaultOrOverrides =
     settings.vaultPath.length > 0 || Object.keys(settings.dbVaultOverrides).length > 0;
 
@@ -235,6 +245,44 @@ export default function ObsidianSettingsSection() {
             id="obsidian-include-migrations"
             checked={settings.includeMigrations}
             onCheckedChange={handleToggleMigrations}
+            className="mt-1"
+          />
+        </div>
+
+        {/* Include Index Health Report */}
+        <div className="flex items-start justify-between gap-4 pt-4 border-t border-border">
+          <div className="space-y-1">
+            <Label htmlFor="obsidian-include-diagnostics" className="text-ui font-medium">
+              Include Index Health report
+            </Label>
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
+              Generate a Diagnostics/index-health.md report highlighting unused and duplicate
+              indexes with links back to your tables and collections.
+            </p>
+          </div>
+          <Switch
+            id="obsidian-include-diagnostics"
+            checked={settings.includeDiagnostics}
+            onCheckedChange={handleToggleDiagnostics}
+            className="mt-1"
+          />
+        </div>
+
+        {/* Include AI Schema Summary */}
+        <div className="flex items-start justify-between gap-4 pt-4 border-t border-border">
+          <div className="space-y-1">
+            <Label htmlFor="obsidian-include-ai-docs" className="text-ui font-medium">
+              Include AI schema summary
+            </Label>
+            <p className="text-ui text-muted-foreground leading-relaxed max-w-[90%]">
+              Use your configured AI provider to generate an optional schema overview note
+              (Diagnostics/ai-schema-summary.md) from metadata only.
+            </p>
+          </div>
+          <Switch
+            id="obsidian-include-ai-docs"
+            checked={settings.includeAiDocs}
+            onCheckedChange={handleToggleAiDocs}
             className="mt-1"
           />
         </div>

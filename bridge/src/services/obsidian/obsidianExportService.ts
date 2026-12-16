@@ -8,6 +8,9 @@ import { introspectLiveCanonicalAST } from "../liveSchemaIntrospector";
 import { diffSchemas } from "../schemaDiffEngine";
 import { generateMigrationFromDiff, type GeneratedMigrationResult } from "../migrationGenerator";
 import { projectStoreInstance, type ERDiagramFile, type ProjectStore } from "../projectStore";
+import { collectIndexHealth } from "../indexStatsService";
+import type { AIService } from "../aiService";
+import type { AISettings } from "../../types/ai";
 import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { MongoListRelationshipsResult } from "../../types/mongo";
 import { resolveVaultSubpath, sanitizeFileSegment } from "./pathGuard";
@@ -16,6 +19,8 @@ import { buildSqlNoteStem, generateObsidianNotes } from "./markdownGenerator";
 import { generateQueryNotes } from "./queryExporter";
 import { generateMigrationRunbookNote, summarizeSchemaDiff } from "./migrationExporter";
 import { generateMermaidErDiagram, generateObsidianCanvas } from "./diagramExporter";
+import { generateIndexHealthNote } from "./diagnosticsExporter";
+import { draftAiSchemaSummary } from "./aiDocsExporter";
 import { atomicWriteFile, readManifest, writeManifest } from "./manifestStore";
 import type {
   ObsidianExportOptions,
@@ -125,18 +130,24 @@ export class ObsidianExportService {
   private queryExecutor: QueryExecutor;
   private mongoRelationshipEngine: MongoRelationshipEngine;
   private projectStore: Pick<ProjectStore, "getProjectByDatabaseId" | "getQueries" | "getERDiagram">;
+  private aiService?: Pick<AIService, "resolveProvider">;
+  private aiSettings?: AISettings;
 
   constructor(deps?: {
     dbService?: DatabaseService;
     queryExecutor?: QueryExecutor;
     mongoRelationshipEngine?: MongoRelationshipEngine;
     projectStore?: Pick<ProjectStore, "getProjectByDatabaseId" | "getQueries" | "getERDiagram">;
+    aiService?: Pick<AIService, "resolveProvider">;
+    aiSettings?: AISettings;
   }) {
     this.dbService = deps?.dbService ?? databaseServiceInstance;
     this.queryExecutor = deps?.queryExecutor ?? new QueryExecutor();
     this.mongoRelationshipEngine =
       deps?.mongoRelationshipEngine ?? new MongoRelationshipEngine(this.dbService);
     this.projectStore = deps?.projectStore ?? projectStoreInstance;
+    this.aiService = deps?.aiService;
+    this.aiSettings = deps?.aiSettings;
   }
 
   private async preparePlan(options: ObsidianExportOptions): Promise<{
@@ -148,6 +159,7 @@ export class ObsidianExportService {
     planned: PlannedFile[];
     schemaDiff?: ObsidianSchemaDiffSummary;
     removedObjects: string[];
+    warnings: string[];
   }> {
     if (!options.dbId) {
       throw new Error("Missing required field: dbId");
@@ -179,6 +191,8 @@ export class ObsidianExportService {
     const existingManifest = await readManifest(exportDir);
     const knownObjects = buildKnownObjectsMap(ast);
     const removedObjects = findRemovedObjects(existingManifest, ast);
+    const warnings: string[] = [];
+    const nowIso = new Date().toISOString();
 
     let schemaDiff: ObsidianSchemaDiffSummary | undefined;
     const migrationNotes: ObsidianGeneratedNote[] = [];
@@ -260,6 +274,35 @@ export class ObsidianExportService {
       }
     }
 
+    const diagnosticsNotes: ObsidianGeneratedNote[] = [];
+    if (options.includeDiagnostics) {
+      try {
+        const report = await this.dbService.withConnection(options.dbId, (conn, _db, dbType) =>
+          collectIndexHealth(conn, dbType),
+        );
+        diagnosticsNotes.push(
+          generateIndexHealthNote(options.dbId, dbName, report, knownObjects, nowIso),
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        warnings.push(`Index health report skipped: ${msg}`);
+      }
+    }
+
+    if (options.includeAiDocs) {
+      const aiResult = await draftAiSchemaSummary(ast, dbName, this.aiService, {
+        dbId: options.dbId,
+        timestamp: nowIso,
+        settings: this.aiSettings,
+      });
+      if (aiResult.note) {
+        diagnosticsNotes.push(aiResult.note);
+      }
+      if (aiResult.warning) {
+        warnings.push(aiResult.warning);
+      }
+    }
+
     const schemaNotes = generateObsidianNotes({
       dbId: options.dbId,
       dbName,
@@ -273,10 +316,19 @@ export class ObsidianExportService {
         title: m.title,
         relativePath: m.relativePath,
       })),
+      diagnosticsLinks: diagnosticsNotes.map((d) => ({
+        title: d.title,
+        relativePath: d.relativePath,
+      })),
       selectedObjects: options.selectedObjects,
     });
 
-    const notes: ObsidianGeneratedNote[] = [...schemaNotes, ...queryNotes, ...migrationNotes];
+    const notes: ObsidianGeneratedNote[] = [
+      ...schemaNotes,
+      ...queryNotes,
+      ...migrationNotes,
+      ...diagnosticsNotes,
+    ];
     const rawFiles: ObsidianGeneratedRawFile[] = [];
 
     if (includeDiagrams) {
@@ -442,11 +494,12 @@ export class ObsidianExportService {
       planned,
       schemaDiff,
       removedObjects,
+      warnings,
     };
   }
 
   async previewExport(options: ObsidianExportOptions): Promise<ObsidianPreviewResult> {
-    const { dbName, exportRoot, planned, schemaDiff, removedObjects } =
+    const { dbName, exportRoot, planned, schemaDiff, removedObjects, warnings } =
       await this.preparePlan(options);
 
     const items: ObsidianPreviewItem[] = planned.map((p) => ({
@@ -474,6 +527,7 @@ export class ObsidianExportService {
       summary,
       ...(schemaDiff ? { schemaDiff } : {}),
       ...(removedObjects.length > 0 ? { removedObjects } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 
@@ -487,6 +541,7 @@ export class ObsidianExportService {
       planned,
       schemaDiff,
       removedObjects,
+      warnings,
     } = await this.preparePlan(options);
 
     const exportedAt = new Date().toISOString();
@@ -549,6 +604,7 @@ export class ObsidianExportService {
       exportedAt,
       ...(schemaDiff ? { schemaDiff } : {}),
       ...(removedObjects.length > 0 ? { removedObjects } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 

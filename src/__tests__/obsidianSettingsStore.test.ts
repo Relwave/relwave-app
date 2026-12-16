@@ -45,7 +45,10 @@ describe("obsidianSettingsStore", () => {
   });
 
   it("returns default settings when storage is empty or malformed", () => {
-    assert.deepEqual(loadObsidianSettings(), DEFAULT_OBSIDIAN_SETTINGS);
+    const defaults = loadObsidianSettings();
+    assert.deepEqual(defaults, DEFAULT_OBSIDIAN_SETTINGS);
+    assert.equal(defaults.includeDiagnostics, false);
+    assert.equal(defaults.includeAiDocs, false);
 
     globalThis.localStorage.setItem(OBSIDIAN_SETTINGS_KEY, "{invalid-json");
     assert.deepEqual(loadObsidianSettings(), DEFAULT_OBSIDIAN_SETTINGS);
@@ -58,6 +61,8 @@ describe("obsidianSettingsStore", () => {
       includeViews: false,
       includeQueries: false,
       includeMigrations: false,
+      includeDiagnostics: true,
+      includeAiDocs: true,
     });
 
     assert.equal(saved.vaultPath, "/Users/dev/Notes");
@@ -67,6 +72,8 @@ describe("obsidianSettingsStore", () => {
     assert.equal(saved.includeQueries, false);
     assert.equal(saved.includeDiagrams, true);
     assert.equal(saved.includeMigrations, false);
+    assert.equal(saved.includeDiagnostics, true);
+    assert.equal(saved.includeAiDocs, true);
 
     const reloaded = loadObsidianSettings();
     assert.deepEqual(reloaded, saved);
@@ -93,6 +100,8 @@ describe("obsidianSettingsStore", () => {
       includeQueries: false,
       includeDiagrams: false,
       includeMigrations: false,
+      includeDiagnostics: true,
+      includeAiDocs: true,
     });
     setDatabaseVaultOverride("db-1", "/vault/db1");
 
@@ -105,6 +114,8 @@ describe("obsidianSettingsStore", () => {
     assert.equal(cleared.includeQueries, false);
     assert.equal(cleared.includeDiagrams, false);
     assert.equal(cleared.includeMigrations, false);
+    assert.equal(cleared.includeDiagnostics, true);
+    assert.equal(cleared.includeAiDocs, true);
     assert.equal(resolveVaultForDatabase("db-1"), "");
   });
 

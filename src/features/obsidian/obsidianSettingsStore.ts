@@ -10,6 +10,8 @@ export interface ObsidianSettings {
   includeQueries: boolean;
   includeDiagrams: boolean;
   includeMigrations: boolean;
+  includeDiagnostics: boolean;
+  includeAiDocs: boolean;
   dbVaultOverrides: Record<string, string>;
 }
 
@@ -21,6 +23,8 @@ export const DEFAULT_OBSIDIAN_SETTINGS: ObsidianSettings = {
   includeQueries: true,
   includeDiagrams: true,
   includeMigrations: true,
+  includeDiagnostics: false,
+  includeAiDocs: false,
   dbVaultOverrides: {},
 };
 
@@ -77,6 +81,14 @@ function normalizeSettings(raw: Partial<ObsidianSettings> | null | undefined): O
       typeof raw?.includeMigrations === "boolean"
         ? raw.includeMigrations
         : DEFAULT_OBSIDIAN_SETTINGS.includeMigrations,
+    includeDiagnostics:
+      typeof raw?.includeDiagnostics === "boolean"
+        ? raw.includeDiagnostics
+        : DEFAULT_OBSIDIAN_SETTINGS.includeDiagnostics,
+    includeAiDocs:
+      typeof raw?.includeAiDocs === "boolean"
+        ? raw.includeAiDocs
+        : DEFAULT_OBSIDIAN_SETTINGS.includeAiDocs,
     dbVaultOverrides: sanitizeOverrides(raw?.dbVaultOverrides),
   };
 }

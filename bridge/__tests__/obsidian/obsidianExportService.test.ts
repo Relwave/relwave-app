@@ -9,10 +9,19 @@ jest.mock("../../src/services/liveSchemaIntrospector", () => ({
   introspectLiveCanonicalAST: jest.fn(),
 }));
 
+jest.mock("../../src/services/indexStatsService", () => ({
+  collectIndexHealth: jest.fn(),
+}));
+
 import { introspectLiveCanonicalAST } from "../../src/services/liveSchemaIntrospector";
+import { collectIndexHealth } from "../../src/services/indexStatsService";
+import { AIError } from "../../src/ai/providers/types";
 
 const mockedIntrospect = introspectLiveCanonicalAST as jest.MockedFunction<
   typeof introspectLiveCanonicalAST
+>;
+const mockedCollectIndexHealth = collectIndexHealth as jest.MockedFunction<
+  typeof collectIndexHealth
 >;
 
 function makeAst(extraColumn?: string): CanonicalSchemaAST {
@@ -421,5 +430,143 @@ describe("ObsidianExportService", () => {
 
     const v2Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     expect(v2Manifest.lastSchemaSnapshot).toEqual(v2Ast);
+  });
+
+  test("includeDiagnostics and includeAiDocs generate notes, link them in Overview.md, and surface non-fatal warnings when AI is unconfigured", async () => {
+    mockedIntrospect.mockResolvedValue(makeAst());
+    mockDbService.withConnection = jest.fn(async (_dbId: string, op: any) =>
+      op({ fake: true }, { id: "db-1" }, "postgres"),
+    );
+    mockedCollectIndexHealth.mockResolvedValue({
+      dialect: "postgres",
+      indexes: [],
+      unusedIndexes: [
+        {
+          schema: "public",
+          tableOrCollection: "users",
+          indexName: "idx_users_unused",
+          columns: ["id"],
+          isUnique: false,
+          isPrimary: false,
+          scans: 0,
+          sizeBytes: 4096,
+          status: "unused",
+        },
+      ],
+      duplicateIndexes: [],
+      summary: {
+        total: 2,
+        unusedCount: 1,
+        duplicateCount: 0,
+        totalSizeBytes: 8192,
+      },
+    });
+
+    const mockAiService = {
+      resolveProvider: jest.fn(() => ({
+        analyzeSchema: jest.fn(async () => ""),
+        explainQuery: jest.fn(async () => ""),
+        recommendChart: jest.fn(async () => ({
+          chartType: "bar" as const,
+          xAxis: "x",
+          yAxis: "y",
+          reasoning: "",
+        })),
+        testConnection: jest.fn(async () => ""),
+        generateText: jest.fn(async () => "## Domain Overview\n\nSummarizes [[users]]."),
+      })),
+    };
+
+    const serviceWithAi = new ObsidianExportService({
+      dbService: mockDbService,
+      queryExecutor: mockQueryExecutor,
+      mongoRelationshipEngine: mockMongoEngine,
+      projectStore: {
+        getProjectByDatabaseId: jest.fn(async () => null),
+        getQueries: jest.fn(async () => null),
+        getERDiagram: jest.fn(async () => null),
+      },
+      aiService: mockAiService,
+      aiSettings: { defaultProvider: "openai", openaiApiKey: "sk-test" },
+    });
+
+    const preview = await serviceWithAi.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeDiagnostics: true,
+      includeAiDocs: true,
+    });
+
+    expect(preview.warnings).toBeUndefined();
+    expect(preview.items.some((i) => i.relativePath === "Diagnostics/index-health.md")).toBe(true);
+    expect(preview.items.some((i) => i.relativePath === "Diagnostics/ai-schema-summary.md")).toBe(
+      true,
+    );
+
+    const exported = await serviceWithAi.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeDiagnostics: true,
+      includeAiDocs: true,
+    });
+
+    expect(exported.warnings).toBeUndefined();
+    expect(exported.written).toContain("RelWave/App-DB/Diagnostics/index-health.md");
+    expect(exported.written).toContain("RelWave/App-DB/Diagnostics/ai-schema-summary.md");
+
+    const overview = fs.readFileSync(
+      path.join(vaultDir, "RelWave", "App-DB", "Overview.md"),
+      "utf8",
+    );
+    expect(overview).toContain("## Diagnostics & AI Documentation");
+    expect(overview).toContain("[[Diagnostics/index-health|Index Health]]");
+    expect(overview).toContain("[[Diagnostics/ai-schema-summary|AI Schema Summary]]");
+
+    // Graceful unconfigured-AI fallback returns warning without failing export
+    const unconfiguredService = new ObsidianExportService({
+      dbService: mockDbService,
+      queryExecutor: mockQueryExecutor,
+      mongoRelationshipEngine: mockMongoEngine,
+      projectStore: {
+        getProjectByDatabaseId: jest.fn(async () => null),
+        getQueries: jest.fn(async () => null),
+        getERDiagram: jest.fn(async () => null),
+      },
+      aiService: {
+        resolveProvider: jest.fn(() => {
+          throw new AIError("MISSING_API_KEY", "openai", "OpenAI API key is not configured.");
+        }),
+      },
+      aiSettings: { defaultProvider: "openai" },
+    });
+
+    const warnPreview = await unconfiguredService.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+    });
+    expect(warnPreview.warnings).toEqual([
+      "AI schema summary skipped: OpenAI API key is not configured.",
+    ]);
+    expect(
+      warnPreview.items.some((i) => i.relativePath === "Diagnostics/ai-schema-summary.md"),
+    ).toBe(false);
+
+    const warnExport = await unconfiguredService.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+    });
+    expect(warnExport.warnings).toEqual([
+      "AI schema summary skipped: OpenAI API key is not configured.",
+    ]);
   });
 });

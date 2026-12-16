@@ -78,6 +78,8 @@ export function ObsidianExportDialog({
   const [includeQueries, setIncludeQueries] = useState(true);
   const [includeDiagrams, setIncludeDiagrams] = useState(true);
   const [includeMigrations, setIncludeMigrations] = useState(true);
+  const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
+  const [includeAiDocs, setIncludeAiDocs] = useState(false);
   const [overwriteConflicts, setOverwriteConflicts] = useState(false);
   const [scopeToSelection, setScopeToSelection] = useState(hasSelection);
 
@@ -98,6 +100,8 @@ export function ObsidianExportDialog({
     setIncludeQueries(scoped ? false : settings.includeQueries);
     setIncludeDiagrams(scoped ? false : settings.includeDiagrams);
     setIncludeMigrations(scoped ? false : settings.includeMigrations);
+    setIncludeDiagnostics(scoped ? false : settings.includeDiagnostics);
+    setIncludeAiDocs(scoped ? false : settings.includeAiDocs);
     setOverwriteConflicts(false);
     setScopeToSelection(scoped);
     setPreview(null);
@@ -131,6 +135,8 @@ export function ObsidianExportDialog({
         includeQueries,
         includeDiagrams,
         includeMigrations,
+        includeDiagnostics,
+        includeAiDocs,
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -153,6 +159,8 @@ export function ObsidianExportDialog({
     includeQueries,
     includeDiagrams,
     includeMigrations,
+    includeDiagnostics,
+    includeAiDocs,
     overwriteConflicts,
     projectId,
   ]);
@@ -205,6 +213,8 @@ export function ObsidianExportDialog({
         includeQueries,
         includeDiagrams,
         includeMigrations,
+        includeDiagnostics,
+        includeAiDocs,
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -232,6 +242,11 @@ export function ObsidianExportDialog({
   };
 
   const conflictCount = preview?.summary.conflict ?? 0;
+
+  const warnings = useMemo(() => {
+    const combined = [...(exportResult?.warnings ?? []), ...(preview?.warnings ?? [])];
+    return Array.from(new Set(combined.filter((w) => Boolean(w && w.trim()))));
+  }, [exportResult?.warnings, preview?.warnings]);
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
@@ -328,6 +343,28 @@ export function ObsidianExportDialog({
             </Label>
           </div>
 
+          <div className="flex items-center gap-2">
+            <Switch
+              id="export-include-diagnostics"
+              checked={includeDiagnostics}
+              onCheckedChange={setIncludeDiagnostics}
+            />
+            <Label htmlFor="export-include-diagnostics" className="text-xs cursor-pointer">
+              Include Index Health
+            </Label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Switch
+              id="export-include-ai-docs"
+              checked={includeAiDocs}
+              onCheckedChange={setIncludeAiDocs}
+            />
+            <Label htmlFor="export-include-ai-docs" className="text-xs cursor-pointer">
+              Include AI Summary
+            </Label>
+          </div>
+
           {hasSelection && (
             <div className="flex items-center gap-2">
               <Switch
@@ -363,6 +400,18 @@ export function ObsidianExportDialog({
           <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {/* Warnings Banner */}
+        {warnings.length > 0 && (
+          <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              {warnings.map((warning) => (
+                <div key={warning}>{warning}</div>
+              ))}
+            </div>
           </div>
         )}
 

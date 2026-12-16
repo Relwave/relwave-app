@@ -3,7 +3,15 @@ import { bridgeRequest } from "./bridgeClient";
 export type ObsidianFileAction = "create" | "update" | "skip" | "conflict";
 
 export type ObsidianObjectType =
-  "overview" | "table" | "view" | "collection" | "query" | "diagram" | "migration";
+  | "overview"
+  | "table"
+  | "view"
+  | "collection"
+  | "query"
+  | "diagram"
+  | "migration"
+  | "diagnostics"
+  | "ai";
 
 export interface ObsidianExportOptions {
   dbId: string;
@@ -15,6 +23,8 @@ export interface ObsidianExportOptions {
   includeQueries?: boolean;
   includeDiagrams?: boolean;
   includeMigrations?: boolean;
+  includeDiagnostics?: boolean;
+  includeAiDocs?: boolean;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -55,6 +65,7 @@ export interface ObsidianPreviewResult {
   summary: ObsidianPreviewSummary;
   schemaDiff?: ObsidianSchemaDiffSummary;
   removedObjects?: string[];
+  warnings?: string[];
 }
 
 export interface ObsidianExportResult {
@@ -68,6 +79,7 @@ export interface ObsidianExportResult {
   manifestPath: string;
   exportedAt: string;
   schemaDiff?: ObsidianSchemaDiffSummary;
+  warnings?: string[];
 }
 
 export interface ObsidianStatusResult {

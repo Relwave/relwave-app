@@ -28,6 +28,7 @@ export interface GenerateObsidianNotesInput {
   includeDiagrams?: boolean;
   queryLinks?: Array<{ title: string; relativePath: string }>;
   migrationLinks?: Array<{ title: string; relativePath: string }>;
+  diagnosticsLinks?: Array<{ title: string; relativePath: string }>;
   selectedObjects?: string[];
 }
 
@@ -413,6 +414,7 @@ function appendOverviewExtras(
   includeDiagrams?: boolean,
   queryLinks?: Array<{ title: string; relativePath: string }>,
   migrationLinks?: Array<{ title: string; relativePath: string }>,
+  diagnosticsLinks?: Array<{ title: string; relativePath: string }>,
 ): void {
   if (includeDiagrams) {
     overviewLines.push(
@@ -435,6 +437,13 @@ function appendOverviewExtras(
     for (const m of migrationLinks) {
       const target = m.relativePath.replace(/\.md$/i, "");
       overviewLines.push(`- [[${target}|${m.title}]]`);
+    }
+  }
+  if (diagnosticsLinks && diagnosticsLinks.length > 0) {
+    overviewLines.push("", "## Diagnostics & AI Documentation", "");
+    for (const d of diagnosticsLinks) {
+      const target = d.relativePath.replace(/\.md$/i, "");
+      overviewLines.push(`- [[${target}|${d.title}]]`);
     }
   }
 }
@@ -479,7 +488,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
       }
     }
 
-    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks);
+    appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks, input.diagnosticsLinks);
 
     notes.push({
       objectId: "__overview__",
@@ -580,7 +589,13 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
     }
   }
 
-  appendOverviewExtras(overviewLines, input.includeDiagrams, input.queryLinks, input.migrationLinks);
+  appendOverviewExtras(
+    overviewLines,
+    input.includeDiagrams,
+    input.queryLinks,
+    input.migrationLinks,
+    input.diagnosticsLinks,
+  );
 
   notes.push({
     objectId: "__overview__",

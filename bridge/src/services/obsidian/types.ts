@@ -9,7 +9,9 @@ export type ObsidianObjectType =
   | "collection"
   | "query"
   | "diagram"
-  | "migration";
+  | "migration"
+  | "diagnostics"
+  | "ai";
 
 export interface ObsidianExportOptions {
   dbId: string;
@@ -21,6 +23,8 @@ export interface ObsidianExportOptions {
   includeQueries?: boolean;
   includeDiagrams?: boolean;
   includeMigrations?: boolean;
+  includeDiagnostics?: boolean;
+  includeAiDocs?: boolean;
   overwriteConflicts?: boolean;
   projectId?: string;
 }
@@ -78,6 +82,7 @@ export interface ObsidianPreviewResult {
   summary: ObsidianPreviewSummary;
   schemaDiff?: ObsidianSchemaDiffSummary;
   removedObjects?: string[];
+  warnings?: string[];
 }
 
 export interface ObsidianExportResult {
@@ -92,6 +97,7 @@ export interface ObsidianExportResult {
   exportedAt: string;
   schemaDiff?: ObsidianSchemaDiffSummary;
   removedObjects?: string[];
+  warnings?: string[];
 }
 
 export interface ObsidianManifestEntry {
