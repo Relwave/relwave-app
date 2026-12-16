@@ -261,8 +261,8 @@ export function ObsidianExportDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[680px] max-h-[85vh] flex flex-col gap-4">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-[700px] max-h-[min(760px,calc(100dvh-2rem))] p-0 gap-0 overflow-hidden flex flex-col">
+        <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-primary" />
             Export to Obsidian
@@ -274,338 +274,340 @@ export function ObsidianExportDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* Vault Path Picker */}
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium">Target Vault</Label>
-          <div className="flex items-center gap-2">
-            <Input
-              readOnly
-              value={vaultPath}
-              placeholder="No Obsidian vault configured — choose a folder"
-              className="flex-1 font-mono text-xs"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void handlePickVault()}
-              className="gap-1.5 shrink-0"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              {vaultPath ? "Override" : "Choose Vault"}
-            </Button>
-          </div>
-        </div>
-
-        {/* Options */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border border-border bg-card px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-views"
-              checked={includeViews}
-              onCheckedChange={setIncludeViews}
-            />
-            <Label htmlFor="export-include-views" className="text-xs cursor-pointer">
-              Include Views
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-indexes"
-              checked={includeIndexes}
-              onCheckedChange={setIncludeIndexes}
-            />
-            <Label htmlFor="export-include-indexes" className="text-xs cursor-pointer">
-              Include Indexes
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-queries"
-              checked={includeQueries}
-              onCheckedChange={setIncludeQueries}
-            />
-            <Label htmlFor="export-include-queries" className="text-xs cursor-pointer">
-              Include Queries
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-diagrams"
-              checked={includeDiagrams}
-              onCheckedChange={setIncludeDiagrams}
-            />
-            <Label htmlFor="export-include-diagrams" className="text-xs cursor-pointer">
-              Include ER Diagrams
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-migrations"
-              checked={includeMigrations}
-              onCheckedChange={setIncludeMigrations}
-            />
-            <Label htmlFor="export-include-migrations" className="text-xs cursor-pointer">
-              Include Runbooks
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-diagnostics"
-              checked={includeDiagnostics}
-              onCheckedChange={setIncludeDiagnostics}
-            />
-            <Label htmlFor="export-include-diagnostics" className="text-xs cursor-pointer">
-              Include Index Health
-            </Label>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              id="export-include-ai-docs"
-              checked={includeAiDocs}
-              onCheckedChange={setIncludeAiDocs}
-            />
-            <Label htmlFor="export-include-ai-docs" className="text-xs cursor-pointer">
-              Include AI Summary
-            </Label>
-          </div>
-
-          {hasSelection && (
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
+          {/* Vault Path Picker */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium">Target Vault</Label>
             <div className="flex items-center gap-2">
-              <Switch
-                id="export-selected-only"
-                checked={scopeToSelection}
-                onCheckedChange={setScopeToSelection}
+              <Input
+                readOnly
+                value={vaultPath}
+                placeholder="No Obsidian vault configured — choose a folder"
+                className="flex-1 font-mono text-xs"
               />
-              <Label htmlFor="export-selected-only" className="text-xs cursor-pointer">
-                Selected Only ({selectedObjects?.join(", ")})
-              </Label>
-            </div>
-          )}
-
-          {(conflictCount > 0 || overwriteConflicts) && (
-            <div className="flex items-center gap-2">
-              <Switch
-                id="export-overwrite-conflicts"
-                checked={overwriteConflicts}
-                onCheckedChange={setOverwriteConflicts}
-              />
-              <Label
-                htmlFor="export-overwrite-conflicts"
-                className="text-xs cursor-pointer text-amber-600 dark:text-amber-400"
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handlePickVault()}
+                className="gap-1.5 shrink-0"
               >
-                Overwrite Conflicts
+                <FolderOpen className="h-3.5 w-3.5" />
+                {vaultPath ? "Override" : "Choose Vault"}
+              </Button>
+            </div>
+          </div>
+
+          {/* Options */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 rounded-md border border-border bg-card px-3.5 py-3">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-views"
+                checked={includeViews}
+                onCheckedChange={setIncludeViews}
+              />
+              <Label htmlFor="export-include-views" className="text-xs cursor-pointer">
+                Include Views
               </Label>
             </div>
-          )}
-        </div>
 
-        {/* Error Banner */}
-        {error && (
-          <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Warnings Banner */}
-        {warnings.length > 0 && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              {warnings.map((warning) => (
-                <div key={warning}>{warning}</div>
-              ))}
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-indexes"
+                checked={includeIndexes}
+                onCheckedChange={setIncludeIndexes}
+              />
+              <Label htmlFor="export-include-indexes" className="text-xs cursor-pointer">
+                Include Indexes
+              </Label>
             </div>
-          </div>
-        )}
 
-        {/* Schema Diff Banner */}
-        {preview?.schemaDiff && preview.schemaDiff.total > 0 && (
-          <div className="flex flex-col gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300">
-                <GitCompareArrows className="h-3.5 w-3.5 shrink-0" />
-                <span>Schema changes since last export ({preview.schemaDiff.total})</span>
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-queries"
+                checked={includeQueries}
+                onCheckedChange={setIncludeQueries}
+              />
+              <Label htmlFor="export-include-queries" className="text-xs cursor-pointer">
+                Include Queries
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-diagrams"
+                checked={includeDiagrams}
+                onCheckedChange={setIncludeDiagrams}
+              />
+              <Label htmlFor="export-include-diagrams" className="text-xs cursor-pointer">
+                Include ER Diagrams
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-migrations"
+                checked={includeMigrations}
+                onCheckedChange={setIncludeMigrations}
+              />
+              <Label htmlFor="export-include-migrations" className="text-xs cursor-pointer">
+                Include Runbooks
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-diagnostics"
+                checked={includeDiagnostics}
+                onCheckedChange={setIncludeDiagnostics}
+              />
+              <Label htmlFor="export-include-diagnostics" className="text-xs cursor-pointer">
+                Include Index Health
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="export-include-ai-docs"
+                checked={includeAiDocs}
+                onCheckedChange={setIncludeAiDocs}
+              />
+              <Label htmlFor="export-include-ai-docs" className="text-xs cursor-pointer">
+                Include AI Summary
+              </Label>
+            </div>
+
+            {hasSelection && (
+              <div className="flex items-center gap-2 col-span-2 sm:col-span-3 pt-1 border-t border-border/60">
+                <Switch
+                  id="export-selected-only"
+                  checked={scopeToSelection}
+                  onCheckedChange={setScopeToSelection}
+                />
+                <Label htmlFor="export-selected-only" className="text-xs cursor-pointer truncate">
+                  Selected Only ({selectedObjects?.join(", ")})
+                </Label>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-                {preview.schemaDiff.safe > 0 && (
-                  <Badge
-                    variant="outline"
-                    className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                  >
-                    {preview.schemaDiff.safe} safe
-                  </Badge>
-                )}
-                {preview.schemaDiff.warning > 0 && (
-                  <Badge
-                    variant="outline"
-                    className="border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                  >
-                    {preview.schemaDiff.warning} warning
-                  </Badge>
-                )}
-                {preview.schemaDiff.destructive > 0 && (
-                  <Badge
-                    variant="outline"
-                    className="border-destructive/40 bg-destructive/15 text-destructive"
-                  >
-                    {preview.schemaDiff.destructive} destructive
-                  </Badge>
-                )}
-              </div>
-            </div>
-            <div className="text-[11px] text-muted-foreground">
-              {preview.schemaDiff.added} added · {preview.schemaDiff.modified} modified ·{" "}
-              {preview.schemaDiff.removed} removed · {preview.schemaDiff.renamed} renamed
-            </div>
-            {preview.removedObjects && preview.removedObjects.length > 0 && (
-              <div className="text-[11px] text-amber-700 dark:text-amber-300">
-                {preview.removedObjects.length} removed object(s) (
-                {preview.removedObjects.join(", ")}) — existing user notes in your vault are
-                preserved and never auto-deleted.
+            )}
+
+            {(conflictCount > 0 || overwriteConflicts) && (
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="export-overwrite-conflicts"
+                  checked={overwriteConflicts}
+                  onCheckedChange={setOverwriteConflicts}
+                />
+                <Label
+                  htmlFor="export-overwrite-conflicts"
+                  className="text-xs cursor-pointer text-amber-600 dark:text-amber-400"
+                >
+                  Overwrite Conflicts
+                </Label>
               </div>
             )}
           </div>
-        )}
 
-        {/* Export Result Banner */}
-        {exportResult && (
-          <div className="flex items-center justify-between gap-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
-            <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>
-                Exported {exportResult.written.length} written, {exportResult.skipped.length}{" "}
-                skipped, {exportResult.conflicts.length} conflict(s).
-              </span>
+          {/* Error Banner */}
+          {error && (
+            <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void handleOpenInObsidian()}
-              className="gap-1.5 h-7 shrink-0"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open in Obsidian
-            </Button>
-          </div>
-        )}
+          )}
 
-        {/* AI Draft Review */}
-        {requiresAiApproval && preview?.aiDraftMarkdown && (
-          <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
-                AI-Generated Summary Draft
-              </span>
-              <span className="text-[11px] text-muted-foreground">Review before exporting</span>
+          {/* Warnings Banner */}
+          {warnings.length > 0 && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                {warnings.map((warning) => (
+                  <div key={warning}>{warning}</div>
+                ))}
+              </div>
             </div>
-            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2.5 font-mono text-xs text-foreground">
-              {preview.aiDraftMarkdown}
-            </pre>
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id="export-ai-draft-approved"
-                checked={aiDraftApproved}
-                onCheckedChange={(checked) => setAiDraftApproved(checked === true)}
-              />
-              <Label
-                htmlFor="export-ai-draft-approved"
-                className="text-xs cursor-pointer leading-snug"
-              >
-                I have reviewed the AI-generated summary and want to include it in this export
-              </Label>
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* Preview Summary + File List */}
-        <div className="flex-1 min-h-0 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs font-medium text-muted-foreground mr-1">Preview:</span>
-              {preview ? (
-                <>
-                  <Badge variant="outline" className={ACTION_BADGE_CLASS.create}>
-                    {preview.summary.create} create
-                  </Badge>
-                  <Badge variant="outline" className={ACTION_BADGE_CLASS.update}>
-                    {preview.summary.update} update
-                  </Badge>
-                  <Badge variant="outline" className={ACTION_BADGE_CLASS.skip}>
-                    {preview.summary.skip} skip
-                  </Badge>
-                  <Badge variant="outline" className={ACTION_BADGE_CLASS.conflict}>
-                    {preview.summary.conflict} conflict
-                  </Badge>
-                </>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  {vaultPath ? "Waiting for preview…" : "Select a vault to preview changes."}
-                </span>
+          {/* Schema Diff Banner */}
+          {preview?.schemaDiff && preview.schemaDiff.total > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 font-medium text-sky-700 dark:text-sky-300">
+                  <GitCompareArrows className="h-3.5 w-3.5 shrink-0" />
+                  <span>Schema changes since last export ({preview.schemaDiff.total})</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                  {preview.schemaDiff.safe > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    >
+                      {preview.schemaDiff.safe} safe
+                    </Badge>
+                  )}
+                  {preview.schemaDiff.warning > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    >
+                      {preview.schemaDiff.warning} warning
+                    </Badge>
+                  )}
+                  {preview.schemaDiff.destructive > 0 && (
+                    <Badge
+                      variant="outline"
+                      className="border-destructive/40 bg-destructive/15 text-destructive"
+                    >
+                      {preview.schemaDiff.destructive} destructive
+                    </Badge>
+                  )}
+                </div>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {preview.schemaDiff.added} added · {preview.schemaDiff.modified} modified ·{" "}
+                {preview.schemaDiff.removed} removed · {preview.schemaDiff.renamed} renamed
+              </div>
+              {preview.removedObjects && preview.removedObjects.length > 0 && (
+                <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                  {preview.removedObjects.length} removed object(s) (
+                  {preview.removedObjects.join(", ")}) — existing user notes in your vault are
+                  preserved and never auto-deleted.
+                </div>
               )}
             </div>
+          )}
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={!vaultPath || isPreviewLoading}
-              onClick={() => void refreshPreview()}
-              className="h-7 gap-1.5 text-xs"
-            >
-              <RefreshCw className={`h-3 w-3 ${isPreviewLoading ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-          </div>
-
-          <div className="flex-1 min-h-[160px] max-h-[260px] overflow-y-auto rounded-md border border-border bg-background divide-y divide-border">
-            {isPreviewLoading && !preview ? (
-              <div className="flex items-center justify-center h-32 gap-2 text-xs text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Scanning vault and schema…
+          {/* Export Result Banner */}
+          {exportResult && (
+            <div className="flex items-center justify-between gap-3 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  Exported {exportResult.written.length} written, {exportResult.skipped.length}{" "}
+                  skipped, {exportResult.conflicts.length} conflict(s).
+                </span>
               </div>
-            ) : preview && preview.items.length > 0 ? (
-              preview.items.map((item) => (
-                <div
-                  key={`${item.objectId}:${item.relativePath}`}
-                  className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleOpenInObsidian()}
+                className="gap-1.5 h-7 shrink-0"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open in Obsidian
+              </Button>
+            </div>
+          )}
+
+          {/* AI Draft Review */}
+          {requiresAiApproval && preview?.aiDraftMarkdown && (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-card p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">
+                  AI-Generated Summary Draft
+                </span>
+                <span className="text-[11px] text-muted-foreground">Review before exporting</span>
+              </div>
+              <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-2.5 font-mono text-xs text-foreground">
+                {preview.aiDraftMarkdown}
+              </pre>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="export-ai-draft-approved"
+                  checked={aiDraftApproved}
+                  onCheckedChange={(checked) => setAiDraftApproved(checked === true)}
+                />
+                <Label
+                  htmlFor="export-ai-draft-approved"
+                  className="text-xs cursor-pointer leading-snug"
                 >
-                  <div className="min-w-0">
-                    <div className="font-mono truncate text-foreground">
-                      {item.vaultRelativePath || item.relativePath}
-                    </div>
-                    {item.reason && (
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {item.reason}
-                      </div>
-                    )}
-                  </div>
-                  <Badge
-                    variant="outline"
-                    className={`shrink-0 ${ACTION_BADGE_CLASS[item.action]}`}
-                  >
-                    {item.action}
-                  </Badge>
-                </div>
-              ))
-            ) : (
-              <div className="flex items-center justify-center h-32 text-xs text-muted-foreground">
-                {vaultPath ? "No notes to display." : "No vault selected."}
+                  I have reviewed the AI-generated summary and want to include it in this export
+                </Label>
               </div>
-            )}
+            </div>
+          )}
+
+          {/* Preview Summary + File List */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs font-medium text-muted-foreground mr-1">Preview:</span>
+                {preview ? (
+                  <>
+                    <Badge variant="outline" className={ACTION_BADGE_CLASS.create}>
+                      {preview.summary.create} create
+                    </Badge>
+                    <Badge variant="outline" className={ACTION_BADGE_CLASS.update}>
+                      {preview.summary.update} update
+                    </Badge>
+                    <Badge variant="outline" className={ACTION_BADGE_CLASS.skip}>
+                      {preview.summary.skip} skip
+                    </Badge>
+                    <Badge variant="outline" className={ACTION_BADGE_CLASS.conflict}>
+                      {preview.summary.conflict} conflict
+                    </Badge>
+                  </>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    {vaultPath ? "Waiting for preview…" : "Select a vault to preview changes."}
+                  </span>
+                )}
+              </div>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!vaultPath || isPreviewLoading}
+                onClick={() => void refreshPreview()}
+                className="h-7 gap-1.5 text-xs"
+              >
+                <RefreshCw className={`h-3 w-3 ${isPreviewLoading ? "animate-spin" : ""}`} />
+                Refresh
+              </Button>
+            </div>
+
+            <div className="max-h-[240px] min-h-[120px] overflow-y-auto rounded-md border border-border bg-background divide-y divide-border">
+              {isPreviewLoading && !preview ? (
+                <div className="flex items-center justify-center h-32 gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Scanning vault and schema…
+                </div>
+              ) : preview && preview.items.length > 0 ? (
+                preview.items.map((item) => (
+                  <div
+                    key={`${item.objectId}:${item.relativePath}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono truncate text-foreground">
+                        {item.vaultRelativePath || item.relativePath}
+                      </div>
+                      {item.reason && (
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {item.reason}
+                        </div>
+                      )}
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className={`shrink-0 ${ACTION_BADGE_CLASS[item.action]}`}
+                    >
+                      {item.action}
+                    </Badge>
+                  </div>
+                ))
+              ) : (
+                <div className="flex items-center justify-center h-32 text-xs text-muted-foreground">
+                  {vaultPath ? "No notes to display." : "No vault selected."}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+        <div className="flex items-center justify-end gap-2 px-6 py-3.5 border-t border-border bg-background shrink-0">
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
             Close
           </Button>
