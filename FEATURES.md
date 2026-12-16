@@ -857,6 +857,17 @@ All database and Git operations use a JSON-RPC protocol over stdin/stdout. The b
 
 ---
 
-**Last Updated:** November 2026 (v1.3.0)
+### Obsidian Vault Integration
+
+RelWave optionally exports connected SQL and MongoDB databases into a local Obsidian vault as an interlinked Markdown knowledge base without altering RelWave's local JSON storage:
+
+- **Vault Configuration (`Settings → Obsidian`):** Pick a global Obsidian vault directory via native Tauri folder dialogs, customize the target subfolder (default `RelWave`), or set per-database vault overrides.
+- **Non-Destructive Exports:** Preserves user-defined YAML frontmatter keys and manual Markdown outside `<!-- RELWAVE:GENERATED:START/END -->` markers, tracks hashes in `.relwave-manifest.json`, and flags conflicts or concurrent disk edits before writing.
+- **Schema, Queries & Visual Boards:** Generates `Overview.md`, `Tables/*.md`, `Collections/*.md` (including inferred MongoDB relationships), `Views/*.md`, `Queries/*.md` with `[[wikilinks]]`, Mermaid `erDiagram` (`Diagrams/schema-mermaid.md`), and native Obsidian `Diagrams/schema.canvas` boards mapped from saved ER diagram positions.
+- **Schema-Diff Runbooks & Diagnostics:** Detects schema drift since the last export to generate `Migrations/*-schema-diff.md` runbooks without deleting removed-object notes, optionally exports `Diagnostics/index-health.md`, and supports opt-in AI schema summaries (`Diagnostics/ai-schema-summary.md`) gated behind explicit preview approval.
+
+---
+
+**Last Updated:** December 2026 (Post-v1.5.5)
 
 This document is maintained alongside the application and updated with each release.

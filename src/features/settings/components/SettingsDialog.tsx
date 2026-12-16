@@ -8,13 +8,14 @@ import {
   Version,
   AnalyticsSettings,
   NotificationSettings,
+  ObsidianSettingsSection,
 } from "@/features/settings/components";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { loadAISettings } from "@/services/bridge/ai";
 
-type TabId = "general" | "notifications" | "ai" | "analytics" | "shortcuts" | "about";
+type TabId = "general" | "notifications" | "obsidian" | "ai" | "analytics" | "shortcuts" | "about";
 
 interface Tab {
   id: TabId;
@@ -24,6 +25,7 @@ interface Tab {
 const TABS: Tab[] = [
   { id: "general", label: "General" },
   { id: "notifications", label: "Notifications" },
+  { id: "obsidian", label: "Obsidian" },
   { id: "ai", label: "AI Providers" },
   { id: "analytics", label: "Analytics" },
   { id: "shortcuts", label: "Shortcuts" },
@@ -47,7 +49,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   return (
     <Dialog modal={false} open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[90vw] sm:max-w-[1100px] p-0 gap-0 overflow-hidden bg-popover border-overlay-border rounded-[10px] shadow-lg h-[min(720px,calc(100dvh-2rem))] min-h-0 max-h-[calc(100dvh-2rem)] flex flex-col duration-300 ease-out data-[state=open]:slide-in-from-top-2 data-[state=closed]:slide-out-to-top-2 transition-[background-color,border-color,box-shadow] [&>button]:top-4 [&>button]:right-6 [&>button]:text-muted-foreground [&>button:hover]:text-foreground [&>button]:p-1.5 [&>button]:rounded-md [&>button:hover]:bg-accent [&>button]:transition-colors">
+      <DialogContent className="top-[calc(50%+var(--title-bar-height)/2)] w-[90vw] sm:max-w-[1100px] p-0 gap-0 overflow-hidden bg-popover border-overlay-border rounded-[10px] shadow-lg h-[min(700px,calc(100dvh-var(--title-bar-height)-2rem))] min-h-0 max-h-[calc(100dvh-var(--title-bar-height)-2rem)] flex flex-col duration-300 ease-out data-[state=open]:slide-in-from-top-2 data-[state=closed]:slide-out-to-top-2 transition-[background-color,border-color,box-shadow] [&>button]:top-4 [&>button]:right-6 [&>button]:text-muted-foreground [&>button:hover]:text-foreground [&>button]:p-1.5 [&>button]:rounded-md [&>button:hover]:bg-accent [&>button]:transition-colors">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border transition-colors duration-300">
           <DialogTitle className="text-lg font-semibold text-foreground tracking-tight">
@@ -90,6 +92,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               {activeTab === "notifications" && (
                 <div className="space-y-8">
                   <NotificationSettings />
+                </div>
+              )}
+
+              {activeTab === "obsidian" && (
+                <div className="space-y-8">
+                  <ObsidianSettingsSection />
                 </div>
               )}
 

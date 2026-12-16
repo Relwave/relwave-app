@@ -16,6 +16,8 @@ import { ProjectHandlers } from "./handlers/projectHandlers";
 import { GitHandlers } from "./handlers/gitHandlers";
 import { GitAdvancedHandlers } from "./handlers/gitAdvancedHandlers";
 import { MonitoringHandlers } from "./handlers/monitoringHandlers";
+import { ObsidianHandlers } from "./handlers/obsidianHandlers";
+import { ObsidianExportService } from "./services/obsidian/obsidianExportService";
 import { discoveryService } from "./services/discoveryService";
 import { MonitoringService } from "./services/monitoringService";
 import { MonitoringWebSocketServer } from "./services/monitoringWebSocketServer";
@@ -59,6 +61,12 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   );
   const mongoBulkEngine = new MongoBulkEngine(dbService);
   const mongoBulkHandlers = new MongoBulkHandlers(rpc, logger, mongoBulkEngine);
+  const obsidianExportService = new ObsidianExportService({
+    dbService,
+    queryExecutor,
+    mongoRelationshipEngine,
+  });
+  const obsidianHandlers = new ObsidianHandlers(rpc, logger, obsidianExportService);
 
   // ==========================================
   // SESSION MANAGEMENT HANDLERS
@@ -353,6 +361,15 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   rpcRegister(rpc, "ai.clearHistory", (p, id) => aiHandlers.handleClearHistory(p, id));
   rpcRegister(rpc, "ai.loadSettings", (p, id) => aiHandlers.handleLoadSettings(p, id));
   rpcRegister(rpc, "ai.saveSettings", (p, id) => aiHandlers.handleSaveSettings(p, id));
+
+  // ==========================================
+  // OBSIDIAN INTEGRATION HANDLERS
+  // ==========================================
+  rpcRegister(rpc, "obsidian.previewExport", (p, id) =>
+    obsidianHandlers.handlePreviewExport(p, id),
+  );
+  rpcRegister(rpc, "obsidian.export", (p, id) => obsidianHandlers.handleExport(p, id));
+  rpcRegister(rpc, "obsidian.getStatus", (p, id) => obsidianHandlers.handleGetStatus(p, id));
 
   logger?.info("All RPC handlers registered successfully");
 }

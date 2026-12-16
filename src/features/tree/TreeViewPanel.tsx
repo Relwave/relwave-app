@@ -1,7 +1,6 @@
 // features/schema-explorer/components/TreeViewPanel.tsx
 
 import { ChevronDown, ChevronRight, Database, Layers } from "lucide-react";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DatabaseSchema } from "../schema-explorer/types";
@@ -37,29 +36,31 @@ const TreeViewPanel = ({
 }: TreeViewPanelProps) => {
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="w-80 border-r border-border bg-sidebar shrink-0">
-        <ScrollArea className="h-full">
-          <div className="p-2.5">
+      <div className="w-80 border-r border-border bg-sidebar shrink-0 overflow-hidden">
+        <div className="h-full overflow-y-auto overflow-x-hidden">
+          <div className="p-2.5 min-w-0">
             {/* Database */}
-            <div className="mb-2">
+            <div className="mb-2 min-w-0">
               <div
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-md font-semibold text-ui
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-md font-semibold text-ui min-w-0
                                     text-primary cursor-pointer transition-colors
                                     ${selectedItem === database.name ? "bg-selection" : "hover:bg-accent"}`}
                 onClick={() => setSelectedItem(database.name)}
               >
                 <Database className="h-4 w-4 shrink-0" />
-                <span className="truncate">{database.name}</span>
+                <span className="truncate flex-1 min-w-0" title={database.name}>
+                  {database.name}
+                </span>
                 <Badge
                   variant="outline"
-                  className="ml-auto text-metadata tabular-nums border-border"
+                  className="ml-auto shrink-0 text-metadata tabular-nums border-border"
                 >
                   {database.schemas.length} schemas
                 </Badge>
               </div>
 
               {/* Schemas */}
-              <div className="ml-4 mt-1">
+              <div className="ml-3 mt-1 min-w-0">
                 {database.schemas.map((schema) => {
                   const schemaKey = `${database.name}:::${schema.name}`;
                   const isSchemaExpanded = expandedSchemas.has(schema.name);
@@ -67,10 +68,10 @@ const TreeViewPanel = ({
                   const seqCount = schema.sequences?.length || 0;
 
                   return (
-                    <div key={schema.name} className="mb-1">
+                    <div key={schema.name} className="mb-1 min-w-0">
                       {/* Schema Row */}
                       <div
-                        className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer min-w-0
                                                     transition-colors
                                                     ${selectedItem === schemaKey ? "bg-selection" : "hover:bg-accent"}`}
                         onClick={() => {
@@ -84,7 +85,10 @@ const TreeViewPanel = ({
                           <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
                         )}
                         <Layers className="h-4 w-4 text-muted-foreground shrink-0" />
-                        <span className="font-medium text-ui text-foreground font-mono truncate">
+                        <span
+                          className="font-medium text-ui text-foreground font-mono truncate flex-1 min-w-0"
+                          title={schema.name}
+                        >
                           {schema.name}
                         </span>
                         <div className="ml-auto flex items-center gap-1 shrink-0">
@@ -125,7 +129,7 @@ const TreeViewPanel = ({
 
                       {/* Schema Contents */}
                       {isSchemaExpanded && (
-                        <div className="ml-6 mt-1">
+                        <div className="ml-4 mt-1 min-w-0">
                           {schema.tables.map((table) => (
                             <TableTreeItem
                               key={table.name}
@@ -176,7 +180,7 @@ const TreeViewPanel = ({
               </div>
             </div>
           </div>
-        </ScrollArea>
+        </div>
       </div>
     </TooltipProvider>
   );

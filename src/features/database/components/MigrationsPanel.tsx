@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -62,17 +61,22 @@ export default function MigrationsPanel({
 
   return (
     <>
-      <Card className="h-full flex flex-col border-border bg-background">
-        <CardHeader className="border-b border-border bg-sidebar pb-4">
-          <div className="flex items-center justify-between gap-2">
-            <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <Database className="h-4 w-4" />
-              Migrations
-            </CardTitle>
-            <div className="flex items-center gap-2">
-              <Badge variant={baselined ? "default" : "secondary"} className="text-metadata">
+      <div className="h-full flex flex-col bg-background overflow-hidden">
+        <header className="border-b border-border bg-background px-4 py-3 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Database className="h-4 w-4 text-muted-foreground shrink-0" />
+              <h2 className="text-sm font-semibold tracking-tight text-foreground truncate">
+                Migrations
+              </h2>
+              <Badge
+                variant={baselined ? "default" : "secondary"}
+                className="text-metadata shrink-0"
+              >
                 {baselined ? "Baselined" : "Not Baselined"}
               </Badge>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               <Button
                 variant="outline"
                 size="sm"
@@ -85,15 +89,16 @@ export default function MigrationsPanel({
                     : "Link a project to generate migrations from schema diff"
                 }
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                Generate from Diff
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Generate from Diff</span>
               </Button>
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7"
+                className="h-7 w-7 shrink-0"
                 onClick={handleRefresh}
                 disabled={isRefreshing}
+                aria-label="Refresh migrations"
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
               </Button>
@@ -102,9 +107,9 @@ export default function MigrationsPanel({
           <p className="text-xs text-muted-foreground mt-1">
             Schema version control and migration status
           </p>
-        </CardHeader>
+        </header>
 
-        <CardContent className="flex-1 p-0 overflow-hidden bg-background">
+        <div className="flex-1 min-h-0 overflow-hidden bg-background">
           <ScrollArea className="h-full">
             <div className="p-4 space-y-3">
               {/* Summary Stats */}
@@ -148,8 +153,8 @@ export default function MigrationsPanel({
               )}
             </div>
           </ScrollArea>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* SQL View Dialog - Simple for now */}
       {showSQLDialog && sqlContent && selectedMigration && (
