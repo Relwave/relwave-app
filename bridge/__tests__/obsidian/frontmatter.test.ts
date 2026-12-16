@@ -230,4 +230,10 @@ describe("frontmatter & generated section splicing", () => {
       "Single, Item",
     ]);
   });
+
+  test("parseFrontmatterObject does not open quotes on mid-token apostrophes", () => {
+    const raw = ["---", "aliases: [don't, x]", "---"].join("\n");
+    const parsed = parseFrontmatterObject(raw);
+    expect(parsed.aliases).toEqual(["don't", "x"]);
+  });
 });

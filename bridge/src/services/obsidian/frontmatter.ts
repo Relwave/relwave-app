@@ -107,7 +107,7 @@ function splitInlineYamlArray(inner: string): string[] {
       continue;
     }
 
-    if (ch === '"' || ch === "'") {
+    if ((ch === '"' || ch === "'") && current.trim().length === 0) {
       quote = ch;
       current += ch;
     } else if (ch === ",") {
