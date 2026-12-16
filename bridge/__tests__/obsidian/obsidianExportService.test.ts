@@ -520,6 +520,7 @@ describe("ObsidianExportService", () => {
       includeDiagrams: false,
       includeDiagnostics: true,
       includeAiDocs: true,
+      approvedAiMarkdown: preview.aiDraftMarkdown,
     });
 
     const dbFolder = buildDbExportFolderName("db-1", "App DB");
@@ -574,9 +575,10 @@ describe("ObsidianExportService", () => {
       includeDiagrams: false,
       includeAiDocs: true,
     });
-    expect(warnExport.warnings).toEqual([
-      "AI schema summary skipped: OpenAI API key is not configured.",
-    ]);
+    expect(warnExport.warnings).toBeUndefined();
+    expect(warnExport.written).not.toContain(
+      `RelWave/${buildDbExportFolderName("db-1", "App DB")}/Diagnostics/ai-schema-summary.md`,
+    );
   });
 
   test("rejects mismatched manifest.dbId when export directory already belongs to another database", async () => {
@@ -756,5 +758,182 @@ describe("ObsidianExportService", () => {
     expect(writtenContent).toContain("Human-reviewed and approved summary.");
     expect(writtenContent).not.toContain("Initial AI draft.");
     expect(exported.written).toContain(`RelWave/${dbFolder}/Diagnostics/ai-schema-summary.md`);
+  });
+
+  test("runExport never generates unreviewed AI text when approvedAiMarkdown is omitted or empty", async () => {
+    const generateTextMock = jest.fn(async () => "## Domain Overview\n\nUnreviewed AI draft.");
+    const mockAiService = {
+      resolveProvider: jest.fn(() => ({
+        analyzeSchema: jest.fn(async () => ""),
+        explainQuery: jest.fn(async () => ""),
+        recommendChart: jest.fn(async () => ({
+          chartType: "bar" as const,
+          xAxis: "x",
+          yAxis: "y",
+          reasoning: "",
+        })),
+        testConnection: jest.fn(async () => ""),
+        generateText: generateTextMock,
+      })),
+    };
+
+    const serviceWithAi = new ObsidianExportService({
+      dbService: mockDbService,
+      queryExecutor: mockQueryExecutor,
+      mongoRelationshipEngine: mockMongoEngine,
+      projectStore: {
+        getProjectByDatabaseId: jest.fn(async () => null),
+        getQueries: jest.fn(async () => null),
+        getERDiagram: jest.fn(async () => null),
+      },
+      aiService: mockAiService,
+      aiSettings: { defaultProvider: "openai", openaiApiKey: "sk-test" },
+    });
+
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const aiPath = path.join(vaultDir, "RelWave", dbFolder, "Diagnostics", "ai-schema-summary.md");
+
+    const exportedOmitted = await serviceWithAi.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(aiPath)).toBe(false);
+    expect(exportedOmitted.written).not.toContain(
+      `RelWave/${dbFolder}/Diagnostics/ai-schema-summary.md`,
+    );
+
+    const exportedWhitespace = await serviceWithAi.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeAiDocs: true,
+      approvedAiMarkdown: "   \n  ",
+    });
+
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(aiPath)).toBe(false);
+    expect(exportedWhitespace.written).not.toContain(
+      `RelWave/${dbFolder}/Diagnostics/ai-schema-summary.md`,
+    );
+  });
+
+  test("does not reuse a manifest baseline when an entry at the same path has a different objectId", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const exportDir = path.join(vaultDir, "RelWave", dbFolder);
+
+    // Initial export creates Tables/users.md with objectId "table:public.users"
+    await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    // Now simulate a different object ("table:auth.users") mapping to the same relativePath
+    mockedIntrospect.mockResolvedValue({
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "auth",
+          enums: [],
+          views: [],
+          tables: [
+            {
+              name: "users",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "id",
+                  type: "uuid",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    const preview = await service.previewExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    const usersItem = preview.items.find((i) => i.relativePath === "Tables/users.md");
+    expect(usersItem?.action).toBe("conflict");
+    expect(usersItem?.reason).toMatch(/manifest baseline/i);
+
+    const exported = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(exported.conflicts).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(fs.existsSync(path.join(exportDir, "Tables", "users.md"))).toBe(true);
+  });
+
+  test("refreshes manifest baseline cleanly when disk already has identical planned content during runExport", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    const usersPath = path.join(vaultDir, "RelWave", dbFolder, "Tables", "users.md");
+    const manifestPath = path.join(vaultDir, "RelWave", dbFolder, ".relwave-manifest.json");
+    mockedIntrospect.mockResolvedValue(makeAst("email"));
+
+    // Simulate an interrupted prior run: preparePlan sees old users.md, then disk already has the new planned content
+    const originalPreparePlan = (service as any).preparePlan.bind(service);
+    jest
+      .spyOn(service as any, "preparePlan")
+      .mockImplementationOnce(async (opts: any, mode: any) => {
+        const plan = await originalPreparePlan(opts, mode);
+        const usersPlanned = plan.planned.find((p: any) => p.relativePath === "Tables/users.md");
+        expect(usersPlanned?.contentToWrite).toBeDefined();
+        fs.writeFileSync(usersPath, usersPlanned.contentToWrite, "utf8");
+        return plan;
+      });
+
+    const exported = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+
+    expect(exported.conflicts).not.toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(exported.skipped).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    const secondRun = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(secondRun.conflicts).toHaveLength(0);
+    expect(secondRun.skipped).toContain(`RelWave/${dbFolder}/Tables/users.md`);
+    expect(manifest.entries["Tables/users.md"].generatedHash).toBeDefined();
   });
 });

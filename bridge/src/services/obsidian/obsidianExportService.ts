@@ -124,6 +124,23 @@ function normalizeRootSegments(rootFolder?: string): string[] {
   });
 }
 
+function findManifestEntry(
+  manifest: ObsidianManifest | null,
+  objectId: string,
+  relativePath: string,
+): ObsidianManifestEntry | undefined {
+  if (!manifest?.entries) return undefined;
+  const byPath = manifest.entries[relativePath];
+  if (byPath) {
+    return byPath.objectId === objectId ? byPath : undefined;
+  }
+  const byObjectId = manifest.entries[objectId];
+  if (byObjectId && byObjectId.objectId === objectId && byObjectId.relativePath === relativePath) {
+    return byObjectId;
+  }
+  return undefined;
+}
+
 function toPosixPath(p: string): string {
   return p.split(path.sep).join("/");
 }
@@ -156,7 +173,10 @@ export class ObsidianExportService {
     this.aiSettings = deps?.aiSettings;
   }
 
-  private async preparePlan(options: ObsidianExportOptions): Promise<{
+  private async preparePlan(
+    options: ObsidianExportOptions,
+    mode: "preview" | "export",
+  ): Promise<{
     dbName: string;
     exportDir: string;
     exportRoot: string;
@@ -300,18 +320,16 @@ export class ObsidianExportService {
 
     let aiDraftMarkdown: string | undefined;
     if (options.includeAiDocs) {
-      if (typeof options.approvedAiMarkdown === "string") {
+      const hasApprovedAiMarkdown =
+        typeof options.approvedAiMarkdown === "string" &&
+        options.approvedAiMarkdown.trim().length > 0;
+      if (hasApprovedAiMarkdown) {
+        const approvedMarkdown = options.approvedAiMarkdown!;
         diagnosticsNotes.push(
-          generateAiSchemaSummaryNote(
-            options.dbId,
-            dbName,
-            ast,
-            options.approvedAiMarkdown,
-            nowIso,
-          ),
+          generateAiSchemaSummaryNote(options.dbId, dbName, ast, approvedMarkdown, nowIso),
         );
-        aiDraftMarkdown = options.approvedAiMarkdown;
-      } else {
+        aiDraftMarkdown = approvedMarkdown;
+      } else if (mode === "preview") {
         const aiResult = await draftAiSchemaSummary(ast, dbName, this.aiService, {
           dbId: options.dbId,
           timestamp: nowIso,
@@ -374,7 +392,7 @@ export class ObsidianExportService {
     for (const note of notes) {
       const filePath = resolveVaultSubpath(exportDir, ...note.relativePath.split("/"));
       const vaultRelativePath = `${exportRoot}/${note.relativePath}`;
-      const manifestEntry = existingManifest?.entries?.[note.relativePath];
+      const manifestEntry = findManifestEntry(existingManifest, note.objectId, note.relativePath);
 
       let existingContent: string | null = null;
       try {
@@ -463,7 +481,11 @@ export class ObsidianExportService {
     for (const rawFile of rawFiles) {
       const filePath = resolveVaultSubpath(exportDir, ...rawFile.relativePath.split("/"));
       const vaultRelativePath = `${exportRoot}/${rawFile.relativePath}`;
-      const manifestEntry = existingManifest?.entries?.[rawFile.relativePath];
+      const manifestEntry = findManifestEntry(
+        existingManifest,
+        rawFile.objectId,
+        rawFile.relativePath,
+      );
       const newHash = sha256(rawFile.content);
 
       let existingContent: string | null = null;
@@ -546,7 +568,7 @@ export class ObsidianExportService {
 
   async previewExport(options: ObsidianExportOptions): Promise<ObsidianPreviewResult> {
     const { dbName, exportRoot, planned, schemaDiff, removedObjects, warnings, aiDraftMarkdown } =
-      await this.preparePlan(options);
+      await this.preparePlan(options, "preview");
 
     const items: ObsidianPreviewItem[] = planned.map((p) => ({
       objectId: p.objectId,
@@ -578,10 +600,11 @@ export class ObsidianExportService {
     };
   }
 
-  private async hasConcurrentDiskChange(
+  private async checkDiskBeforeWrite(
     filePath: string,
     plannedDiskHash: string | null,
-  ): Promise<boolean> {
+    contentToWrite?: string,
+  ): Promise<"ok" | "already-identical" | "conflict"> {
     try {
       const stat = fsSync.lstatSync(filePath);
       if (stat.isSymbolicLink()) {
@@ -589,10 +612,16 @@ export class ObsidianExportService {
       }
       const currentContent = await fs.readFile(filePath, "utf8");
       const currentHash = sha256(currentContent);
-      return plannedDiskHash === null || currentHash !== plannedDiskHash;
+      if (plannedDiskHash !== null && currentHash === plannedDiskHash) {
+        return "ok";
+      }
+      if (contentToWrite !== undefined && currentHash === sha256(contentToWrite)) {
+        return "already-identical";
+      }
+      return "conflict";
     } catch (err: any) {
       if (err?.code === "ENOENT") {
-        return plannedDiskHash !== null;
+        return plannedDiskHash === null ? "ok" : "conflict";
       }
       throw err;
     }
@@ -609,7 +638,7 @@ export class ObsidianExportService {
       schemaDiff,
       removedObjects,
       warnings,
-    } = await this.preparePlan(options);
+    } = await this.preparePlan(options, "export");
 
     const exportedAt = new Date().toISOString();
     const written: string[] = [];
@@ -622,12 +651,26 @@ export class ObsidianExportService {
 
     for (const item of planned) {
       if (item.action === "create" || item.action === "update") {
-        if (
-          !options.overwriteConflicts &&
-          (await this.hasConcurrentDiskChange(item.filePath, item.plannedDiskHash))
-        ) {
-          conflicts.push(item.vaultRelativePath);
-          continue;
+        if (!options.overwriteConflicts) {
+          const diskStatus = await this.checkDiskBeforeWrite(
+            item.filePath,
+            item.plannedDiskHash,
+            item.contentToWrite,
+          );
+          if (diskStatus === "conflict") {
+            conflicts.push(item.vaultRelativePath);
+            continue;
+          }
+          if (diskStatus === "already-identical") {
+            skipped.push(item.vaultRelativePath);
+            nextEntries[item.relativePath] = {
+              objectId: item.objectId,
+              relativePath: item.relativePath,
+              generatedHash: item.generatedHash,
+              updatedAt: exportedAt,
+            };
+            continue;
+          }
         }
         await atomicWriteFile(item.filePath, item.contentToWrite!, options.vaultPath);
         written.push(item.vaultRelativePath);
@@ -639,7 +682,12 @@ export class ObsidianExportService {
         };
       } else if (item.action === "skip") {
         skipped.push(item.vaultRelativePath);
-        if (!nextEntries[item.relativePath]) {
+        const existingEntry = nextEntries[item.relativePath];
+        if (
+          !existingEntry ||
+          existingEntry.objectId !== item.objectId ||
+          existingEntry.generatedHash !== item.generatedHash
+        ) {
           nextEntries[item.relativePath] = {
             objectId: item.objectId,
             relativePath: item.relativePath,

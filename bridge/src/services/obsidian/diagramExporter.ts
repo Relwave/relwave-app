@@ -1,7 +1,12 @@
 import type { MongoListRelationshipsResult } from "../../types/mongo";
 import type { CanonicalSchemaAST } from "../../types/schemaDiff";
 import type { ERDiagramFile, ERNode } from "../projectStore";
-import { buildSqlNoteStem, collectMongoRelationships, getEngineLabel } from "./markdownGenerator";
+import {
+  buildSchemaStemMaps,
+  buildSqlNoteStem,
+  collectMongoRelationships,
+  getEngineLabel,
+} from "./markdownGenerator";
 import { sanitizeFileSegment } from "./pathGuard";
 import type { ObsidianGeneratedNote, ObsidianGeneratedRawFile } from "./types";
 
@@ -230,11 +235,12 @@ export function generateObsidianCanvas(
   const edges: ObsidianCanvasEdge[] = [];
 
   if (ast.dialect === "mongodb") {
+    const { collectionNoteMap } = buildSchemaStemMaps(ast);
     const collections = ast.collections || [];
     const nodeIdByCollection = new Map<string, string>();
 
     collections.forEach((col, index) => {
-      const stem = sanitizeFileSegment(col.name);
+      const stem = collectionNoteMap.get(col.name) ?? sanitizeFileSegment(col.name);
       const nodeId = `node-${stem}`;
       nodeIdByCollection.set(col.name, nodeId);
 
@@ -272,6 +278,7 @@ export function generateObsidianCanvas(
       });
     }
   } else {
+    const { tableNoteMap } = buildSchemaStemMaps(ast);
     const schemas = ast.schemas || [];
     const multiSchema = schemas.length > 1;
     const nodeIdByTableKey = new Map<string, string>();
@@ -280,8 +287,9 @@ export function generateObsidianCanvas(
     for (const schema of schemas) {
       for (const table of schema.tables) {
         const tableKey = `${schema.name}.${table.name}`;
-        const stem = buildSqlNoteStem(schema.name, table.name, multiSchema);
-        const nodeId = `node-${sanitizeFileSegment(tableKey)}`;
+        const stem =
+          tableNoteMap.get(tableKey) ?? buildSqlNoteStem(schema.name, table.name, multiSchema);
+        const nodeId = `node-${stem}`;
         nodeIdByTableKey.set(tableKey, nodeId);
 
         const sortedCols = [...table.columns].sort((a, b) => a.ordinalPosition - b.ordinalPosition);

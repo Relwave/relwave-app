@@ -64,12 +64,62 @@ function parseYamlScalar(raw: string): ObsidianFrontmatterValue {
     return Number(trimmed);
   }
   if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return trimmed.slice(1, -1).replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    return trimmed.slice(1, -1).replace(/\\(.)/g, (_match, ch: string) => {
+      if (ch === "n") return "\n";
+      if (ch === "r") return "\r";
+      if (ch === "t") return "\t";
+      if (ch === '"') return '"';
+      if (ch === "\\") return "\\";
+      return `\\${ch}`;
+    });
   }
   if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
     return trimmed.slice(1, -1).replace(/''/g, "'");
   }
   return trimmed;
+}
+
+function splitInlineYamlArray(inner: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+
+    if (quote === '"') {
+      current += ch;
+      if (ch === "\\" && i + 1 < inner.length) {
+        current += inner[++i];
+      } else if (ch === '"') {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'" && inner[i + 1] === "'") {
+        current += inner[++i];
+      } else if (ch === "'") {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ",") {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+
+  parts.push(current);
+  return parts;
 }
 
 /**
@@ -115,7 +165,9 @@ export function parseFrontmatterObject(rawFrontmatter: string | null): ObsidianF
       result[key] = [];
     } else if (rest.startsWith("[") && rest.endsWith("]")) {
       const inner = rest.slice(1, -1).trim();
-      result[key] = inner ? inner.split(",").map((part) => String(parseYamlScalar(part))) : [];
+      result[key] = inner
+        ? splitInlineYamlArray(inner).map((part) => String(parseYamlScalar(part)))
+        : [];
     } else {
       result[key] = parseYamlScalar(rest);
     }

@@ -245,4 +245,58 @@ describe("diagramExporter", () => {
     expect(parsed.edges).toHaveLength(1);
     expect(parsed.edges[0].label).toBe("userId -> _id (many-to-one)");
   });
+
+  test("generateObsidianCanvas uses allocated unique stems and node IDs for colliding names", () => {
+    const collidingSqlAst: CanonicalSchemaAST = {
+      dialect: "postgresql",
+      schemas: [
+        {
+          name: "public",
+          enums: [],
+          views: [],
+          tables: [
+            {
+              name: "a b",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+            {
+              name: "a-b",
+              type: "BASE TABLE",
+              columns: [],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+        },
+      ],
+    };
+
+    const sqlCanvas = JSON.parse(generateObsidianCanvas(collidingSqlAst).content);
+    expect(sqlCanvas.nodes).toHaveLength(2);
+    const sqlIds = new Set(sqlCanvas.nodes.map((n: any) => n.id));
+    expect(sqlIds.size).toBe(2);
+    expect(sqlCanvas.nodes[0].text).toContain("[[a-b]]");
+    expect(sqlCanvas.nodes[1].text).toMatch(/\[\[a-b-[a-f0-9]{6}\]\]/);
+
+    const collidingMongoAst: CanonicalSchemaAST = {
+      dialect: "mongodb",
+      schemas: [],
+      collections: [
+        { name: "a b", type: "collection", indexes: [] },
+        { name: "a-b", type: "collection", indexes: [] },
+      ],
+    };
+
+    const mongoCanvas = JSON.parse(generateObsidianCanvas(collidingMongoAst).content);
+    expect(mongoCanvas.nodes).toHaveLength(2);
+    const mongoIds = new Set(mongoCanvas.nodes.map((n: any) => n.id));
+    expect(mongoIds.size).toBe(2);
+    expect(mongoCanvas.nodes[0].text).toContain("[[a-b]]");
+    expect(mongoCanvas.nodes[1].text).toMatch(/\[\[a-b-[a-f0-9]{6}\]\]/);
+  });
 });

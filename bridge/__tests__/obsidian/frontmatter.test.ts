@@ -4,6 +4,7 @@ import {
   GENERATED_START,
   buildNoteContent,
   parseFrontmatter,
+  parseFrontmatterObject,
   sha256,
   spliceGeneratedSection,
 } from "../../src/services/obsidian/frontmatter";
@@ -196,5 +197,37 @@ describe("frontmatter & generated section splicing", () => {
     expect(overwritten.content).toContain("owner: data-eng");
     expect(overwritten.content).toContain("tags:\n  - legacy");
     expect(overwritten.content).toContain("relwave-db-id: db-1");
+  });
+
+  test("parseFrontmatterObject decodes quoted escapes in a single pass", () => {
+    const raw = [
+      "---",
+      'win-path: "C:\\\\new"',
+      'multiline: "line1\\nline2"',
+      'quoted: "say \\"hi\\""',
+      "---",
+    ].join("\n");
+
+    const parsed = parseFrontmatterObject(raw);
+    expect(parsed["win-path"]).toBe("C:\\new");
+    expect(parsed.multiline).toBe("line1\nline2");
+    expect(parsed.quoted).toBe('say "hi"');
+  });
+
+  test("parseFrontmatterObject preserves commas inside quoted inline YAML list items", () => {
+    const raw = [
+      "---",
+      'regions: [a, "Sales, West", "Sales East", "Quote: \\"x, y\\"", \'Single, Item\']',
+      "---",
+    ].join("\n");
+
+    const parsed = parseFrontmatterObject(raw);
+    expect(parsed.regions).toEqual([
+      "a",
+      "Sales, West",
+      "Sales East",
+      'Quote: "x, y"',
+      "Single, Item",
+    ]);
   });
 });

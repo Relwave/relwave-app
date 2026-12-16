@@ -81,7 +81,7 @@ export function ObsidianExportDialog({
   const [includeMigrations, setIncludeMigrations] = useState(true);
   const [includeDiagnostics, setIncludeDiagnostics] = useState(false);
   const [includeAiDocs, setIncludeAiDocs] = useState(false);
-  const [aiDraftApproved, setAiDraftApproved] = useState(false);
+  const [approvedAiDraft, setApprovedAiDraft] = useState<string | null>(null);
   const [overwriteConflicts, setOverwriteConflicts] = useState(false);
   const [scopeToSelection, setScopeToSelection] = useState(hasSelection);
 
@@ -90,6 +90,10 @@ export function ObsidianExportDialog({
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const aiDraftApproved = Boolean(
+    preview?.aiDraftMarkdown && approvedAiDraft === preview.aiDraftMarkdown,
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -104,7 +108,7 @@ export function ObsidianExportDialog({
     setIncludeMigrations(scoped ? false : settings.includeMigrations);
     setIncludeDiagnostics(scoped ? false : settings.includeDiagnostics);
     setIncludeAiDocs(scoped ? false : settings.includeAiDocs);
-    setAiDraftApproved(false);
+    setApprovedAiDraft(null);
     setOverwriteConflicts(false);
     setScopeToSelection(scoped);
     setPreview(null);
@@ -126,7 +130,7 @@ export function ObsidianExportDialog({
     }
 
     setIsPreviewLoading(true);
-    setAiDraftApproved(false);
+    setApprovedAiDraft(null);
     setError(null);
     try {
       const result = await previewObsidianExport({
@@ -141,9 +145,6 @@ export function ObsidianExportDialog({
         includeMigrations,
         includeDiagnostics,
         includeAiDocs,
-        ...(includeAiDocs && aiDraftApproved && preview?.aiDraftMarkdown
-          ? { approvedAiMarkdown: preview.aiDraftMarkdown }
-          : {}),
         overwriteConflicts,
         ...(projectId ? { projectId } : {}),
       });
@@ -515,7 +516,11 @@ export function ObsidianExportDialog({
                 <Checkbox
                   id="export-ai-draft-approved"
                   checked={aiDraftApproved}
-                  onCheckedChange={(checked) => setAiDraftApproved(checked === true)}
+                  onCheckedChange={(checked) =>
+                    setApprovedAiDraft(
+                      checked === true && preview?.aiDraftMarkdown ? preview.aiDraftMarkdown : null,
+                    )
+                  }
                 />
                 <Label
                   htmlFor="export-ai-draft-approved"
