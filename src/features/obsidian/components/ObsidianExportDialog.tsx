@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { open as openDirectoryDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
-  BookOpen,
   CheckCircle2,
   ExternalLink,
   FolderOpen,
@@ -10,6 +9,7 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react";
+import { ObsidianIcon } from "@/features/obsidian/components/ObsidianIcon";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -261,10 +261,10 @@ export function ObsidianExportDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[700px] max-h-[min(760px,calc(100dvh-2rem))] p-0 gap-0 overflow-hidden flex flex-col">
+      <DialogContent className="top-[calc(50%+var(--title-bar-height)/2)] sm:max-w-[700px] max-h-[min(700px,calc(100dvh-var(--title-bar-height)-2rem))] p-0 gap-0 overflow-hidden flex flex-col">
         <DialogHeader className="px-6 py-4 border-b border-border shrink-0">
           <DialogTitle className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-primary" />
+            <ObsidianIcon className="h-4 w-4" />
             Export to Obsidian
           </DialogTitle>
           <DialogDescription>
@@ -629,7 +629,7 @@ export function ObsidianExportDialog({
               </>
             ) : (
               <>
-                <BookOpen className="h-3.5 w-3.5" />
+                <ObsidianIcon className="h-3.5 w-3.5" />
                 Export Notes
               </>
             )}

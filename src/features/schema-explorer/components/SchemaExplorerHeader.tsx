@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Plus, Database, Trash2, Settings, BookOpen } from "lucide-react";
+import { Plus, Database, Trash2, Settings } from "lucide-react";
+import { ObsidianIcon } from "@/features/obsidian/components/ObsidianIcon";
 import CreateTableDialog from "./CreateTableDialog";
 import AddIndexesDialog from "./AddIndexesDialog";
 import DropTableDialog from "./DropTableDialog";
@@ -71,7 +72,7 @@ const SchemaExplorerHeader = ({
               className="gap-1.5 h-7"
               size="sm"
             >
-              <BookOpen className="h-3.5 w-3.5" />
+              <ObsidianIcon className="h-3.5 w-3.5" />
               Obsidian
             </Button>
 

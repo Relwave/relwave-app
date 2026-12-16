@@ -1,6 +1,5 @@
 import { toPng, toSvg } from "html-to-image";
 import {
-  BookOpen,
   Check,
   ChevronDown,
   Cloud,
@@ -52,6 +51,7 @@ import { Input } from "@/components/ui/input";
 import { projectService } from "@/services/bridge/project";
 import { useProject } from "@/features/project/hooks/useProjectQueries";
 import { ObsidianExportDialog } from "@/features/obsidian/components/ObsidianExportDialog";
+import { ObsidianIcon } from "@/features/obsidian/components/ObsidianIcon";
 import { ERDiagramLoadingState } from "@/features/er-diagram/components/ERDiagramLoadingState";
 
 const AnnotationLayer = lazy(() => import("@/features/er-diagram/components/AnnotationLayer"));
@@ -754,7 +754,7 @@ const ERDiagramContent: React.FC<ERDiagramContentProps> = ({ nodeTypes, projectI
                     onClick={() => setObsidianDialogOpen(true)}
                     className="h-7 text-ui border-border bg-background"
                   >
-                    <BookOpen className="h-3.5 w-3.5" />
+                    <ObsidianIcon className="h-3.5 w-3.5" />
                     Obsidian
                   </Button>
                 </TooltipTrigger>

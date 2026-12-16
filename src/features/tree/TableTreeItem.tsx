@@ -52,10 +52,10 @@ export const TableTreeItem = ({
   return (
     <ContextMenu>
       <ContextMenuTrigger>
-        <div className="mb-0.5">
+        <div className="mb-0.5 min-w-0">
           {/* Table Row */}
           <div
-            className={`flex items-center gap-2 px-2 py-1 rounded-md cursor-pointer
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-md cursor-pointer min-w-0
                             transition-colors
                             ${isSelected ? "bg-selection text-foreground" : "hover:bg-accent"}`}
             onClick={() => {
@@ -69,7 +69,12 @@ export const TableTreeItem = ({
               <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
             )}
             <Table className="h-4 w-4 text-muted-foreground shrink-0" />
-            <span className="text-ui text-foreground font-mono truncate">{table.name}</span>
+            <span
+              className="text-ui text-foreground font-mono truncate flex-1 min-w-0"
+              title={table.name}
+            >
+              {table.name}
+            </span>
             <div className="ml-auto flex items-center gap-1 shrink-0">
               {table.type !== "BASE TABLE" && (
                 <Badge variant="outline" className="text-metadata text-primary border-border">
