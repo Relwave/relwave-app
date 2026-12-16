@@ -504,6 +504,6 @@ The approved isolated M3 prototype is the visual reference. Production adopts it
   - Allocate stable, collision-free note paths per database (`${slug}-${hash}`) and per object (`objectId`), preserve user-added YAML frontmatter properties and notes outside generated markers, treat missing baselines or concurrent disk edits as conflicts unless `overwriteConflicts` is set, and never auto-delete vault notes for removed database objects.
   - Gate AI-generated summaries (`aiDocsExporter.ts`) behind explicit preview inspection and approval (`approvedAiMarkdown`) so `runExport` never writes unreviewed AI text.
 - **Consequences and Trade-offs:**
-  - _Pros:_ Zero Obsidian plugin or local HTTP server required; user notes and frontmatter remain safe across refreshes; credentials are never written to Markdown.
-  - _Cons:_ One-way sync only (edits to personal notes in Obsidian stay in Obsidian and are not synced back to RelWave metadata).
+  - _Pros:_ Zero Obsidian plugin or local HTTP server required; user notes and frontmatter remain safe across refreshes; connection credentials from `dbStore` and SSH keychains are never written to Markdown.
+  - _Cons:_ One-way sync only (edits to personal notes in Obsidian stay in Obsidian and are not synced back to RelWave metadata); saved query SQL/MQL text is exported verbatim, so any secret hardcoded directly inside a saved query would be included when `includeQueries` is enabled.
 - **Current Status:** Implemented in `bridge/src/services/obsidian/`, `bridge/src/handlers/obsidianHandlers.ts`, `src/services/bridge/obsidian.ts`, `src/features/obsidian/`, and `src/features/settings/components/ObsidianSettingsSection.tsx`.

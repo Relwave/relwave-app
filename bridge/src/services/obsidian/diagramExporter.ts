@@ -8,7 +8,7 @@ import {
   getEngineLabel,
 } from "./markdownGenerator";
 import { sanitizeFileSegment } from "./pathGuard";
-import type { ObsidianGeneratedNote, ObsidianGeneratedRawFile } from "./types";
+import type { ObsidianGeneratedNote, ObsidianGeneratedRawFile, ObsidianManifest } from "./types";
 
 export interface ObsidianCanvasNode {
   id: string;
@@ -229,13 +229,14 @@ export function generateObsidianCanvas(
   ast: CanonicalSchemaAST,
   erDiagram?: ERDiagramFile | null,
   mongoRelationships?: MongoListRelationshipsResult,
+  existingManifest?: ObsidianManifest | null,
 ): ObsidianGeneratedRawFile {
   const erNodeMap = buildErNodeLookup(erDiagram);
   const nodes: ObsidianCanvasNode[] = [];
   const edges: ObsidianCanvasEdge[] = [];
 
   if (ast.dialect === "mongodb") {
-    const { collectionNoteMap } = buildSchemaStemMaps(ast);
+    const { collectionNoteMap } = buildSchemaStemMaps(ast, existingManifest);
     const collections = ast.collections || [];
     const nodeIdByCollection = new Map<string, string>();
 
@@ -278,7 +279,7 @@ export function generateObsidianCanvas(
       });
     }
   } else {
-    const { tableNoteMap } = buildSchemaStemMaps(ast);
+    const { tableNoteMap } = buildSchemaStemMaps(ast, existingManifest);
     const schemas = ast.schemas || [];
     const multiSchema = schemas.length > 1;
     const nodeIdByTableKey = new Map<string, string>();

@@ -35,22 +35,25 @@ function formatYamlScalar(value: string | number | boolean): string {
   return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
 }
 
+function serializeFrontmatterEntry(key: string, value: ObsidianFrontmatterValue): string[] {
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return [`${key}: []`];
+    }
+    const lines = [`${key}:`];
+    for (const item of value) {
+      lines.push(`  - ${formatYamlScalar(item)}`);
+    }
+    return lines;
+  }
+  return [`${key}: ${formatYamlScalar(value)}`];
+}
+
 export function serializeFrontmatter(data: ObsidianFrontmatter): string {
   const lines: string[] = ["---"];
   for (const [key, value] of Object.entries(data)) {
     if (value === undefined) continue;
-    if (Array.isArray(value)) {
-      if (value.length === 0) {
-        lines.push(`${key}: []`);
-      } else {
-        lines.push(`${key}:`);
-        for (const item of value) {
-          lines.push(`  - ${formatYamlScalar(item)}`);
-        }
-      }
-    } else {
-      lines.push(`${key}: ${formatYamlScalar(value)}`);
-    }
+    lines.push(...serializeFrontmatterEntry(key, value));
   }
   lines.push("---");
   return lines.join("\n");
@@ -122,6 +125,110 @@ function splitInlineYamlArray(inner: string): string[] {
   return parts;
 }
 
+function findUnquotedColonIndex(line: string): number {
+  const first = line[0];
+  if (first === '"' || first === "'") {
+    let i = 1;
+    while (i < line.length) {
+      const ch = line[i];
+      if (first === '"' && ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (first === "'" && ch === "'" && line[i + 1] === "'") {
+        i += 2;
+        continue;
+      }
+      if (ch === first) {
+        i++;
+        while (i < line.length && (line[i] === " " || line[i] === "\t")) {
+          i++;
+        }
+        return line[i] === ":" ? i : -1;
+      }
+      i++;
+    }
+    return -1;
+  }
+  return line.indexOf(":");
+}
+
+function extractTopLevelYamlKey(line: string): { key: string; rest: string } | null {
+  if (
+    !line ||
+    /^\s/.test(line) ||
+    line.startsWith("#") ||
+    line === "---" ||
+    /^-(?:\s|$)/.test(line)
+  ) {
+    return null;
+  }
+  const colonIdx = findUnquotedColonIndex(line);
+  if (colonIdx === -1) return null;
+  const key = line.slice(0, colonIdx).trim();
+  if (!key) return null;
+  const rest = line.slice(colonIdx + 1).trim();
+  return { key, rest };
+}
+
+interface FrontmatterBlock {
+  key: string | null;
+  lines: string[];
+}
+
+function splitFrontmatterBlocks(rawFrontmatter: string | null): FrontmatterBlock[] {
+  if (!rawFrontmatter) return [];
+  const lines = normalizeLineEndings(rawFrontmatter).split("\n");
+  if (lines[0]?.trim() !== "---") return [];
+
+  const blocks: FrontmatterBlock[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "---") break;
+
+    const parsed = extractTopLevelYamlKey(line);
+    if (parsed) {
+      blocks.push({ key: parsed.key, lines: [line] });
+    } else if (blocks.length > 0) {
+      blocks[blocks.length - 1].lines.push(line);
+    } else {
+      blocks.push({ key: null, lines: [line] });
+    }
+  }
+  return blocks;
+}
+
+function mergeFrontmatter(rawFrontmatter: string | null, owned: ObsidianFrontmatter): string {
+  const blocks = splitFrontmatterBlocks(rawFrontmatter);
+  if (blocks.length === 0) {
+    return serializeFrontmatter(owned);
+  }
+
+  const ownedKeys = new Set(Object.keys(owned));
+  const emitted = new Set<string>();
+  const outLines: string[] = ["---"];
+
+  for (const block of blocks) {
+    if (block.key !== null && ownedKeys.has(block.key)) {
+      const val = owned[block.key];
+      if (val !== undefined) {
+        outLines.push(...serializeFrontmatterEntry(block.key, val));
+      }
+      emitted.add(block.key);
+    } else {
+      outLines.push(...block.lines);
+    }
+  }
+
+  for (const [key, val] of Object.entries(owned)) {
+    if (val === undefined || emitted.has(key)) continue;
+    outLines.push(...serializeFrontmatterEntry(key, val));
+  }
+
+  outLines.push("---");
+  return outLines.join("\n");
+}
+
 /**
  * Parse a YAML frontmatter block (`---\n...\n---`) into a key-value map supporting
  * scalars, inline arrays (`[a, b]`), and multi-line YAML lists (`- item`).
@@ -152,11 +259,10 @@ export function parseFrontmatterObject(rawFrontmatter: string | null): ObsidianF
     }
 
     currentListKey = null;
-    const kvMatch = line.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
-    if (!kvMatch) continue;
+    const kv = extractTopLevelYamlKey(line);
+    if (!kv) continue;
 
-    const key = kvMatch[1];
-    const rest = kvMatch[2].trim();
+    const { key, rest } = kv;
 
     if (rest === "") {
       result[key] = [];
@@ -262,11 +368,7 @@ export function spliceGeneratedSection(
   const newGenerated = normalizeLineEndings(options.generatedBody).trim();
   const newHash = sha256(newGenerated);
   const { rawFrontmatter, body: existingBody } = parseFrontmatter(normalizedExisting);
-  const existingFrontmatter = parseFrontmatterObject(rawFrontmatter);
-  const mergedFrontmatter = serializeFrontmatter({
-    ...existingFrontmatter,
-    ...options.frontmatter,
-  });
+  const mergedFrontmatter = mergeFrontmatter(rawFrontmatter, options.frontmatter);
 
   const startIdx = normalizedExisting.indexOf(GENERATED_START);
   const endIdx = normalizedExisting.indexOf(GENERATED_END);

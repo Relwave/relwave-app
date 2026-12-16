@@ -936,4 +936,81 @@ describe("ObsidianExportService", () => {
     expect(secondRun.skipped).toContain(`RelWave/${dbFolder}/Tables/users.md`);
     expect(manifest.entries["Tables/users.md"].generatedHash).toBeDefined();
   });
+
+  test("keeps existing public.users at Tables/users.md when analytics.users is added in a second export", async () => {
+    const dbFolder = buildDbExportFolderName("db-1", "App DB");
+    const exportDir = path.join(vaultDir, "RelWave", dbFolder);
+    const publicUsersPath = path.join(exportDir, "Tables", "users.md");
+
+    // 1. Initial single-schema export places public.users at Tables/users.md
+    await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+    });
+    expect(fs.existsSync(publicUsersPath)).toBe(true);
+
+    // Add personal notes to public.users
+    const initialContent = fs.readFileSync(publicUsersPath, "utf8");
+    fs.writeFileSync(
+      publicUsersPath,
+      `${initialContent}\nCritical public.users personal note.\n`,
+      "utf8",
+    );
+
+    // 2. Second export adds a second schema (analytics) with its own users table
+    mockedIntrospect.mockResolvedValue({
+      dialect: "postgresql",
+      schemas: [
+        ...makeAst().schemas!,
+        {
+          name: "analytics",
+          enums: [],
+          views: [],
+          tables: [
+            {
+              name: "users",
+              type: "BASE TABLE",
+              columns: [
+                {
+                  name: "user_id",
+                  type: "uuid",
+                  nullable: false,
+                  isPrimaryKey: true,
+                  isForeignKey: false,
+                  defaultValue: null,
+                  isUnique: true,
+                  isSerial: false,
+                  ordinalPosition: 1,
+                },
+              ],
+              indexes: [],
+              foreignKeys: [],
+              checks: [],
+            },
+          ],
+        },
+      ],
+    });
+
+    const secondExport = await service.runExport({
+      dbId: "db-1",
+      vaultPath: vaultDir,
+      includeQueries: false,
+      includeDiagrams: false,
+      includeMigrations: false,
+    });
+
+    const analyticsUsersPath = path.join(exportDir, "Tables", "analytics.users.md");
+    expect(fs.existsSync(publicUsersPath)).toBe(true);
+    expect(fs.existsSync(analyticsUsersPath)).toBe(true);
+    expect(fs.existsSync(path.join(exportDir, "Tables", "public.users.md"))).toBe(false);
+
+    expect(fs.readFileSync(publicUsersPath, "utf8")).toContain(
+      "Critical public.users personal note.",
+    );
+    expect(fs.readFileSync(analyticsUsersPath, "utf8")).toContain("| user_id | uuid |");
+    expect(secondExport.written).toContain(`RelWave/${dbFolder}/Tables/analytics.users.md`);
+  });
 });

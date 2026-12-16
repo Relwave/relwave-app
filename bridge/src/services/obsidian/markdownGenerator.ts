@@ -13,7 +13,7 @@ import type {
 import type { MongoListRelationshipsResult, MongoRelationship } from "../../types/mongo";
 import { sha256 } from "./frontmatter";
 import { sanitizeFileSegment } from "./pathGuard";
-import type { ObsidianGeneratedNote } from "./types";
+import type { ObsidianGeneratedNote, ObsidianManifest } from "./types";
 
 export interface GenerateObsidianNotesInput {
   dbId: string;
@@ -27,6 +27,7 @@ export interface GenerateObsidianNotesInput {
   migrationLinks?: Array<{ title: string; relativePath: string }>;
   diagnosticsLinks?: Array<{ title: string; relativePath: string }>;
   selectedObjects?: string[];
+  existingManifest?: ObsidianManifest | null;
 }
 
 const DIALECT_LABELS: Record<CanonicalDialect, string> = {
@@ -74,7 +75,45 @@ function allocateUniqueStem(baseStem: string, objectId: string, usedLower: Set<s
   return candidate;
 }
 
-export function buildSchemaStemMaps(ast: CanonicalSchemaAST): {
+function extractExistingStemMaps(existingManifest?: ObsidianManifest | null): {
+  collectionStems: Map<string, string>;
+  tableStems: Map<string, string>;
+  viewStems: Map<string, string>;
+} {
+  const collectionStems = new Map<string, string>();
+  const tableStems = new Map<string, string>();
+  const viewStems = new Map<string, string>();
+
+  if (!existingManifest?.entries) {
+    return { collectionStems, tableStems, viewStems };
+  }
+
+  for (const entry of Object.values(existingManifest.entries)) {
+    if (entry.objectId.startsWith("collection:")) {
+      const match = entry.relativePath.match(/^Collections\/(.+)\.md$/);
+      if (match) {
+        collectionStems.set(entry.objectId.slice("collection:".length), match[1]);
+      }
+    } else if (entry.objectId.startsWith("table:")) {
+      const match = entry.relativePath.match(/^Tables\/(.+)\.md$/);
+      if (match) {
+        tableStems.set(entry.objectId.slice("table:".length), match[1]);
+      }
+    } else if (entry.objectId.startsWith("view:")) {
+      const match = entry.relativePath.match(/^Views\/(.+)\.md$/);
+      if (match) {
+        viewStems.set(entry.objectId.slice("view:".length), match[1]);
+      }
+    }
+  }
+
+  return { collectionStems, tableStems, viewStems };
+}
+
+export function buildSchemaStemMaps(
+  ast: CanonicalSchemaAST,
+  existingManifest?: ObsidianManifest | null,
+): {
   collectionNoteMap: Map<string, string>;
   tableNoteMap: Map<string, string>;
   viewNoteMap: Map<string, string>;
@@ -82,10 +121,20 @@ export function buildSchemaStemMaps(ast: CanonicalSchemaAST): {
   const collectionNoteMap = new Map<string, string>();
   const tableNoteMap = new Map<string, string>();
   const viewNoteMap = new Map<string, string>();
+  const existing = extractExistingStemMaps(existingManifest);
 
   if (ast.dialect === "mongodb") {
     const usedCollectionStems = new Set<string>();
-    for (const col of ast.collections || []) {
+    const collections = ast.collections || [];
+    for (const col of collections) {
+      const existingStem = existing.collectionStems.get(col.name);
+      if (existingStem && !usedCollectionStems.has(existingStem.toLowerCase())) {
+        usedCollectionStems.add(existingStem.toLowerCase());
+        collectionNoteMap.set(col.name, existingStem);
+      }
+    }
+    for (const col of collections) {
+      if (collectionNoteMap.has(col.name)) continue;
       const baseStem = sanitizeFileSegment(col.name);
       const uniqueStem = allocateUniqueStem(
         baseStem,
@@ -102,15 +151,37 @@ export function buildSchemaStemMaps(ast: CanonicalSchemaAST): {
   const usedTableStems = new Set<string>();
   const usedViewStems = new Set<string>();
 
+  // Reserve existing stems first so adding new schemas does not move existing notes
   for (const schema of schemas) {
     for (const table of schema.tables) {
       const key = `${schema.name}.${table.name}`;
+      const existingStem = existing.tableStems.get(key);
+      if (existingStem && !usedTableStems.has(existingStem.toLowerCase())) {
+        usedTableStems.add(existingStem.toLowerCase());
+        tableNoteMap.set(key, existingStem);
+      }
+    }
+    for (const view of schema.views) {
+      const key = `${schema.name}.${view.name}`;
+      const existingStem = existing.viewStems.get(key);
+      if (existingStem && !usedViewStems.has(existingStem.toLowerCase())) {
+        usedViewStems.add(existingStem.toLowerCase());
+        viewNoteMap.set(key, existingStem);
+      }
+    }
+  }
+
+  for (const schema of schemas) {
+    for (const table of schema.tables) {
+      const key = `${schema.name}.${table.name}`;
+      if (tableNoteMap.has(key)) continue;
       const baseStem = buildSqlNoteStem(schema.name, table.name, multiSchema);
       const uniqueStem = allocateUniqueStem(baseStem, `table:${key}`, usedTableStems);
       tableNoteMap.set(key, uniqueStem);
     }
     for (const view of schema.views) {
       const key = `${schema.name}.${view.name}`;
+      if (viewNoteMap.has(key)) continue;
       const baseStem = buildSqlNoteStem(schema.name, view.name, multiSchema);
       const uniqueStem = allocateUniqueStem(baseStem, `view:${key}`, usedViewStems);
       viewNoteMap.set(key, uniqueStem);
@@ -527,7 +598,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
 
   if (input.ast.dialect === "mongodb") {
     const collections = input.ast.collections || [];
-    const { collectionNoteMap } = buildSchemaStemMaps(input.ast);
+    const { collectionNoteMap } = buildSchemaStemMaps(input.ast, input.existingManifest);
 
     const relationships = collectMongoRelationships(input.mongoRelationships);
 
@@ -587,7 +658,7 @@ export function generateObsidianNotes(input: GenerateObsidianNotesInput): Obsidi
 
   // SQL dialects
   const schemas = input.ast.schemas || [];
-  const { tableNoteMap, viewNoteMap } = buildSchemaStemMaps(input.ast);
+  const { tableNoteMap, viewNoteMap } = buildSchemaStemMaps(input.ast, input.existingManifest);
   const incomingByTarget = new Map<string, IncomingSqlFk[]>();
 
   let totalTables = 0;

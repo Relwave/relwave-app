@@ -236,4 +236,81 @@ describe("frontmatter & generated section splicing", () => {
     const parsed = parseFrontmatterObject(raw);
     expect(parsed.aliases).toEqual(["don't", "x"]);
   });
+
+  test("spliceGeneratedSection preserves keys with spaces and nested YAML mappings verbatim", () => {
+    const initialBody = "## Columns\n\n| id | uuid |";
+    const built = buildNoteContent({
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: initialBody,
+    });
+
+    const customYaml = [
+      "project owner: Alice",
+      "custom config:",
+      "  tier: gold",
+      "  retries: 3",
+      "  team:",
+      "    lead: Bob",
+      "    channels:",
+      "      - '#identity'",
+      "      - '#oncall'",
+    ].join("\n");
+
+    const withCustomFm = built.content.replace(
+      "managed-by: RelWave\n---",
+      `managed-by: RelWave\n${customYaml}\n---`,
+    );
+
+    // 1. Unchanged generated body and RelWave frontmatter -> returns unchanged
+    const unchanged = spliceGeneratedSection({
+      existingContent: withCustomFm,
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: initialBody,
+      expectedHash: built.generatedHash,
+    });
+    expect(unchanged.status).toBe("unchanged");
+
+    // 2. Normal update preserves custom YAML verbatim
+    const updated = spliceGeneratedSection({
+      existingContent: withCustomFm,
+      frontmatter: { ...baseFrontmatter, schema: "auth" },
+      title: "users",
+      generatedBody: "## Columns\n\n| id | uuid |\n| email | text |",
+      expectedHash: built.generatedHash,
+    });
+    expect(updated.status).toBe("updated");
+    expect(updated.content).toContain("schema: auth");
+    expect(updated.content).toContain(customYaml);
+
+    // 3. Overwrite conflicts branch (missing markers) preserves custom YAML verbatim
+    const noMarkersWithCustomFm = [
+      "---",
+      "type: relwave-table",
+      customYaml,
+      "---",
+      "",
+      "# users",
+      "",
+      "Hand-written notes.",
+    ].join("\n");
+
+    const overwritten = spliceGeneratedSection({
+      existingContent: noMarkersWithCustomFm,
+      frontmatter: baseFrontmatter,
+      title: "users",
+      generatedBody: initialBody,
+      overwriteConflicts: true,
+    });
+    expect(overwritten.status).toBe("updated");
+    expect(overwritten.content).toContain(customYaml);
+    expect(overwritten.content).toContain("Hand-written notes.");
+    expect(overwritten.content).toContain("relwave-db-id: db-1");
+
+    // 4. parseFrontmatterObject still parses keys with spaces cleanly
+    const parsed = parseFrontmatterObject(parseFrontmatter(withCustomFm).rawFrontmatter);
+    expect(parsed["project owner"]).toBe("Alice");
+    expect(parsed.schema).toBe("public");
+  });
 });

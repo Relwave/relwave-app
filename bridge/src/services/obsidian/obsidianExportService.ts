@@ -53,9 +53,15 @@ export function buildDbExportFolderName(dbId: string, dbName: string): string {
   return `${sanitizeFileSegment(dbName, "database")}-${shortDbId}`;
 }
 
-function buildKnownObjectsMap(ast: CanonicalSchemaAST): Map<string, string> {
+function buildKnownObjectsMap(
+  ast: CanonicalSchemaAST,
+  existingManifest?: ObsidianManifest | null,
+): Map<string, string> {
   const map = new Map<string, string>();
-  const { collectionNoteMap, tableNoteMap, viewNoteMap } = buildSchemaStemMaps(ast);
+  const { collectionNoteMap, tableNoteMap, viewNoteMap } = buildSchemaStemMaps(
+    ast,
+    existingManifest,
+  );
   if (ast.dialect === "mongodb") {
     for (const [name, stem] of collectionNoteMap.entries()) {
       map.set(name, stem);
@@ -217,7 +223,7 @@ export class ObsidianExportService {
         `Obsidian export directory "${exportRoot}" belongs to a different database (${existingManifest.dbId} !== ${options.dbId}).`,
       );
     }
-    const knownObjects = buildKnownObjectsMap(ast);
+    const knownObjects = buildKnownObjectsMap(ast, existingManifest);
     const removedObjects = findRemovedObjects(existingManifest, ast);
     const warnings: string[] = [];
     const nowIso = new Date().toISOString();
@@ -363,6 +369,7 @@ export class ObsidianExportService {
         relativePath: d.relativePath,
       })),
       selectedObjects: options.selectedObjects,
+      existingManifest,
     });
 
     const notes: ObsidianGeneratedNote[] = [
@@ -384,7 +391,7 @@ export class ObsidianExportService {
           erDiagram = null;
         }
       }
-      rawFiles.push(generateObsidianCanvas(ast, erDiagram, mongoRelationships));
+      rawFiles.push(generateObsidianCanvas(ast, erDiagram, mongoRelationships, existingManifest));
     }
 
     const planned: PlannedFile[] = [];
