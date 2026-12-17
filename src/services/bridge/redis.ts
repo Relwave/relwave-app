@@ -103,11 +103,10 @@ export interface RedisExecuteCommandRequest {
 }
 
 export interface RedisExecuteCommandResult {
-  ok: boolean;
+  command: string;
   result: unknown;
-  executionTimeMs: number;
-  requiresConfirmation?: boolean;
-  warning?: string;
+  durationMs: number;
+  classification?: string;
 }
 
 export interface RedisServerInfo {

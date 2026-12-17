@@ -3,6 +3,11 @@ import { DBType } from "../types";
 import type { RedisConfig } from "../types/redis";
 import { ensureConnected, getOrCreateRedisClient, parseRedisInfo } from "../connectors/redis";
 import { databaseServiceInstance, type DatabaseService } from "./databaseService";
+import {
+  assertRedisCommandAllowed,
+  tokenizeRedisCommand,
+  type RedisCommandClassification,
+} from "./redisCommandGuard";
 
 export type RedisKeyType = "string" | "hash" | "list" | "set" | "zset" | "stream" | "none" | string;
 
@@ -84,6 +89,19 @@ export interface RedisMutateCollectionParams {
 export interface RedisMutateCollectionResult {
   ok: boolean;
   key: string;
+}
+
+export interface RedisExecuteCommandParams {
+  command: string;
+  db?: number;
+  confirmDestructive?: boolean;
+}
+
+export interface RedisExecuteCommandResult {
+  command: string;
+  result: unknown;
+  durationMs: number;
+  classification: RedisCommandClassification;
 }
 
 export interface RedisServerInfo {
@@ -686,6 +704,36 @@ export class RedisService {
         evictedKeys: info.evicted_keys !== undefined ? Number(info.evicted_keys) : undefined,
         totalKeys,
         keyspace,
+      };
+    });
+  }
+
+  /** Tokenize, classify, guard, and execute a raw Redis CLI command via `client.call`. */
+  async executeCommand(
+    dbId: string,
+    params: RedisExecuteCommandParams,
+  ): Promise<RedisExecuteCommandResult> {
+    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
+      assertRedisDbType(dbType);
+      const [rawCmd, ...args] = tokenizeRedisCommand(params.command);
+      const cmd = rawCmd.toUpperCase();
+      const cfg = conn as RedisConfig;
+      const readOnly = Boolean(cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly);
+      const classification = assertRedisCommandAllowed(cmd, args, {
+        readOnly,
+        confirmDestructive: Boolean(params.confirmDestructive),
+      });
+
+      const client = await this.getClient(cfg, params.db);
+      const startedAt = Date.now();
+      const result = await client.call(cmd, ...args);
+      const durationMs = Date.now() - startedAt;
+
+      return {
+        command: params.command.trim(),
+        result,
+        durationMs,
+        classification,
       };
     });
   }

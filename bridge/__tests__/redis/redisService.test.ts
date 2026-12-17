@@ -57,6 +57,7 @@ function createMockRedisClient() {
     zadd: jest.fn(async () => 1),
     zrem: jest.fn(async () => 1),
     info: jest.fn(async () => ""),
+    call: jest.fn(async () => "OK"),
     pipeline: jest.fn(() => pipeline),
     _pipeline: pipeline,
   };
@@ -413,5 +414,83 @@ describe("RedisService & RedisHandlers", () => {
       }),
       "redis.getKey failed",
     );
+  });
+
+  test("executeCommand tokenizes, enforces guardrails, calls client.call, and returns timing", async () => {
+    mockClient.call.mockResolvedValueOnce("bar");
+    const readRes = await service.executeCommand("redis-db-1", {
+      command: 'GET "foo key"',
+      db: 3,
+    });
+
+    expect(redisConnector.getOrCreateRedisClient).toHaveBeenCalledWith(
+      expect.objectContaining({ host: "127.0.0.1", port: 6379, db: 3 }),
+    );
+    expect(mockClient.call).toHaveBeenCalledWith("GET", "foo key");
+    expect(readRes).toEqual({
+      command: 'GET "foo key"',
+      result: "bar",
+      durationMs: expect.any(Number),
+      classification: "read",
+    });
+
+    await expect(
+      service.executeCommand("redis-db-1", { command: "MONITOR" }),
+    ).rejects.toMatchObject({ code: "BLOCKED_COMMAND" });
+
+    await expect(
+      service.executeCommand("redis-db-1", { command: "FLUSHDB" }),
+    ).rejects.toMatchObject({ code: "DESTRUCTIVE_CONFIRMATION_REQUIRED" });
+
+    mockClient.call.mockResolvedValueOnce("OK");
+    const destructiveRes = await service.executeCommand("redis-db-1", {
+      command: "FLUSHDB",
+      confirmDestructive: true,
+    });
+    expect(mockClient.call).toHaveBeenCalledWith("FLUSHDB");
+    expect(destructiveRes.classification).toBe("destructive");
+
+    mockCfg.readOnly = true;
+    await expect(
+      service.executeCommand("redis-db-1", { command: "SET a 1" }),
+    ).rejects.toMatchObject({ code: "READ_ONLY_VIOLATION" });
+  });
+
+  test("RedisHandlers.handleExecuteCommand validates params and redacts errors", async () => {
+    const rpc = {
+      sendResponse: jest.fn(),
+      sendError: jest.fn(),
+    };
+    const logger = {
+      error: jest.fn(),
+    } as any;
+    const handlers = new RedisHandlers(rpc, logger, service);
+
+    await handlers.handleExecuteCommand({ dbId: "db1" }, 10);
+    expect(rpc.sendError).toHaveBeenCalledWith(10, {
+      code: "VALIDATION_ERROR",
+      message: "Missing or invalid required parameters: dbId, command",
+    });
+
+    mockClient.call.mockResolvedValueOnce("PONG");
+    await handlers.handleExecuteCommand({ dbId: "redis-db-1", command: "PING" }, 11);
+    expect(rpc.sendResponse).toHaveBeenCalledWith(11, {
+      command: "PING",
+      result: "PONG",
+      durationMs: expect.any(Number),
+      classification: "read",
+    });
+
+    const failingService = {
+      executeCommand: jest.fn(async () => {
+        throw new Error("Auth error on redis://:topsecret@10.0.0.5:6379/0");
+      }),
+    } as unknown as RedisService;
+    const failingHandlers = new RedisHandlers(rpc, logger, failingService);
+    await failingHandlers.handleExecuteCommand({ dbId: "db1", command: "PING" }, 12);
+    expect(rpc.sendError).toHaveBeenCalledWith(12, {
+      code: "REDIS_ERROR",
+      message: "Auth error on redis://<credentials>@10.0.0.5:6379/0",
+    });
   });
 });

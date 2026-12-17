@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NewRedisKeyDialog } from "@/features/redis/components/NewRedisKeyDialog";
+import { RedisCliConsole } from "@/features/redis/components/RedisCliConsole";
 import { RedisKeyBrowser } from "@/features/redis/components/RedisKeyBrowser";
 import { RedisValueViewer } from "@/features/redis/components/RedisValueViewer";
 import type { DatabaseStats } from "@/features/database/types";
@@ -395,20 +396,14 @@ export function RedisWorkspacePanel({
           </div>
         </TabsContent>
 
-        {/* Tab 2: CLI Console (Ready for M4) */}
-        <TabsContent value="cli" className="min-h-0 flex-1 overflow-y-auto p-6">
-          <Card className="border-dashed">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm font-medium">
-                <Terminal className="h-4 w-4 text-primary" />
-                Interactive Redis CLI
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Command console with history, RESP output formatting, read-only enforcement, and
-                destructive command guardrails is scheduled for Phase M4.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+        {/* Tab 2: Interactive Redis CLI Console */}
+        <TabsContent value="cli" className="min-h-0 flex-1 overflow-hidden">
+          <RedisCliConsole
+            dbId={dbId}
+            dbIndex={dbIndex}
+            onDbIndexChange={setDbIndex}
+            isReadOnly={isReadOnly}
+          />
         </TabsContent>
 
         {/* Tab 3: Server Info & Logical DBs */}

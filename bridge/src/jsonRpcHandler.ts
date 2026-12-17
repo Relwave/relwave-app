@@ -385,6 +385,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
     redisHandlers.handleMutateCollection(p, id),
   );
   rpcRegister(rpc, "redis.getServerInfo", (p, id) => redisHandlers.handleGetServerInfo(p, id));
+  rpcRegister(rpc, "redis.executeCommand", (p, id) => redisHandlers.handleExecuteCommand(p, id));
 
   logger?.info("All RPC handlers registered successfully");
 }

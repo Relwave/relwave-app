@@ -171,4 +171,24 @@ export class RedisHandlers {
       this.sendRedisError(id, "redis.getServerInfo", err);
     }
   }
+
+  async handleExecuteCommand(params: any, id: number | string): Promise<void> {
+    try {
+      const { dbId, command, db, confirmDestructive } = params || {};
+      if (!isNonEmptyString(dbId) || typeof command !== "string") {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing or invalid required parameters: dbId, command",
+        });
+      }
+      const result = await this.redisService.executeCommand(dbId, {
+        command,
+        db,
+        confirmDestructive,
+      });
+      this.rpc.sendResponse(id, result);
+    } catch (err) {
+      this.sendRedisError(id, "redis.executeCommand", err);
+    }
+  }
 }
