@@ -558,7 +558,9 @@ describe("DiscoveryService", () => {
 
       for (const db of result) {
         expect(db.type).toBeDefined();
-        expect(["postgresql", "mysql", "mariadb", "clickhouse", "mongodb"]).toContain(db.type);
+        expect(["postgresql", "mysql", "mariadb", "clickhouse", "mongodb", "redis"]).toContain(
+          db.type,
+        );
         expect(db.host).toBeDefined();
         expect(typeof db.port).toBe("number");
         expect(db.source).toBeDefined();

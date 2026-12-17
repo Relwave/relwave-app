@@ -136,6 +136,7 @@ flowchart TD
         DuckDB["DuckDB (@duckdb/node-api columnar)"]
         ClickHouse["ClickHouse (@clickhouse/client HTTP/S)"]
         MongoDB["MongoDB (mongodb driver + BSON)"]
+        Redis["Redis (ioredis)"]
         SSH["SSH Bastion Host (ssh2 Tunnel)"]
         Git["Local File System (.git repository)"]
     end
@@ -153,6 +154,7 @@ flowchart TD
     Registry --> DuckDB
     Registry --> ClickHouse
     Registry --> MongoDB
+    Registry --> Redis
     Pool --> SSH
     GitService --> Git
 ```
@@ -362,7 +364,8 @@ export type Connector =
   | typeof sqliteConnector
   | typeof duckdbConnector
   | typeof clickhouseConnector
-  | typeof mongoConnector;
+  | typeof mongoConnector
+  | typeof redisConnector;
 
 const registry: Record<DBType, Connector> = {
   [DBType.POSTGRES]: postgresConnector,
@@ -372,6 +375,7 @@ const registry: Record<DBType, Connector> = {
   [DBType.DUCKDB]: duckdbConnector,
   [DBType.CLICKHOUSE]: clickhouseConnector,
   [DBType.MONGODB]: mongoConnector,
+  [DBType.REDIS]: redisConnector,
 };
 ```
 
