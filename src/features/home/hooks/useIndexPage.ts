@@ -11,6 +11,7 @@ import {
   DUCKDB_REQUIRED_FIELDS,
   CLICKHOUSE_REQUIRED_FIELDS,
   MONGODB_REQUIRED_FIELDS,
+  REDIS_REQUIRED_FIELDS,
   REQUIRED_FIELDS,
   SQLITE_REQUIRED_FIELDS,
 } from "../types";
@@ -117,6 +118,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
     const isDuckDB = formData.type === "duckdb";
     const isClickHouse = formData.type === "clickhouse";
     const isMongo = formData.type === "mongodb";
+    const isRedis = formData.type === "redis";
 
     if (isClickHouse) {
       if (!formData.user) formData.user = "default";
@@ -133,7 +135,11 @@ export const useIndexPage = (bridgeReady: boolean) => {
             ? formData.url
               ? ["name", "type"]
               : MONGODB_REQUIRED_FIELDS
-            : REQUIRED_FIELDS;
+            : isRedis
+              ? formData.url
+                ? ["name", "type"]
+                : REDIS_REQUIRED_FIELDS
+              : REQUIRED_FIELDS;
     const missing = requiredFields.filter((field) => !formData[field as keyof typeof formData]);
 
     if (missing.length) {
@@ -177,9 +183,10 @@ export const useIndexPage = (bridgeReady: boolean) => {
       const port = isFileBasedDB
         ? 0
         : parseInt(formData.port) ||
-          (isClickHouse ? (formData.ssl ? 8443 : 8123) : isMongo ? 27017 : 5432);
+          (isClickHouse ? (formData.ssl ? 8443 : 8123) : isMongo ? 27017 : isRedis ? 6379 : 5432);
 
-      const resolvedUrl = isMongo || isClickHouse ? formData.url || undefined : formData.url;
+      const resolvedUrl =
+        isMongo || isClickHouse || isRedis ? formData.url || undefined : formData.url;
 
       const payload: any = {
         ...rest,
@@ -191,6 +198,15 @@ export const useIndexPage = (bridgeReady: boolean) => {
             ? formData.sslmode || "require"
             : "disable",
       };
+
+      if (isRedis) {
+        const parsedDb = Number.parseInt(formData.database || "0", 10);
+        payload.db = Number.isInteger(parsedDb) && parsedDb >= 0 && parsedDb <= 15 ? parsedDb : 0;
+        payload.database = String(payload.db);
+        payload.username = formData.user || undefined;
+        payload.tls = Boolean(formData.ssl);
+        payload.readOnly = Boolean(formData.readOnly);
+      }
 
       if (useSsh) {
         // Only include the credential field that matches the selected auth method

@@ -10,7 +10,7 @@ import SqliteOriginal from "react-devicons/sqlite/original";
 
 export type SupportedDatabaseType = DatabaseType | "mariadb";
 
-export type DatabaseKind = "sql" | "nosql";
+export type DatabaseKind = "sql" | "nosql" | "kv";
 
 export interface DatatypeCategory {
   category: string;
@@ -29,7 +29,7 @@ export interface DatabaseConfig {
   icon: ReactNode;
   deviconClass?: string;
   kind?: DatabaseKind;
-  category: "Relational" | "Embedded" | "OLAP" | "Document";
+  category: "Relational" | "Embedded" | "OLAP" | "Document" | "Key-Value";
   description: string;
   defaultPort?: string;
   defaultUser?: string;
@@ -271,6 +271,67 @@ export const databases: DatabaseConfig[] = [
     ],
     icon: <MongodbOriginal size="100%" />,
   },
+  {
+    id: "redis",
+    type: "redis",
+    name: "Redis",
+    kind: "kv",
+    category: "Key-Value",
+    description: "In-memory key-value data store, cache, and message broker",
+    defaultPort: "6379",
+    defaultUser: "",
+    defaultDatabase: "0",
+    placeholderUrl: "redis://localhost:6379/0",
+    supportsSsl: true,
+    supportsSsh: true,
+    foreignKeySupport: {
+      supported: false,
+      notes: "Key-value data structure store; no relational foreign key constraints.",
+    },
+    acceptedDatatypes: [
+      {
+        category: "Redis Data Structures",
+        types: [
+          "String",
+          "Hash",
+          "List",
+          "Set",
+          "Sorted Set",
+          "Stream",
+          "Bitmap",
+          "HyperLogLog",
+          "Geospatial",
+        ],
+      },
+    ],
+    icon: (
+      <svg viewBox="0 0 128 128" aria-hidden="true">
+        <path
+          fill="#A41E11"
+          d="M117.7 76.7c-6.2 3.2-38.4 16.5-45.3 20.1-6.9 3.6-10.7 3.5-16.2.9-5.4-2.6-39.6-16.4-45.7-19.3-3.1-1.5-4.7-2.6-4.7-3.8v11.1c0 1.3 1.5 2.7 4.7 4.2 6.1 2.9 40.3 16.7 45.7 19.3 5.5 2.6 9.3 2.7 16.2-.9 6.9-3.6 39.1-16.9 45.3-20.1 3-1.6 4.5-2.8 4.5-4.1V72.8c0 1.2-1.5 2.4-4.5 3.9Z"
+        />
+        <path
+          fill="#D82C20"
+          d="M117.7 65.5c-6.2 3.2-38.4 16.5-45.3 20.1-6.9 3.6-10.7 3.5-16.2.9-5.4-2.6-39.6-16.4-45.7-19.3-6.1-2.9-6.2-5-.2-8.2 6-3.2 36.9-15.4 43.8-18.9 6.9-3.5 11.1-3.3 16.6-.7 5.5 2.6 40.7 16.2 46.9 19.1 6.2 2.9 6.3 3.9.1 7Z"
+        />
+        <path
+          fill="#A41E11"
+          d="M117.7 54.4c-6.2 3.2-38.4 16.5-45.3 20.1-6.9 3.6-10.7 3.5-16.2.9-5.4-2.6-39.6-16.4-45.7-19.3-3.1-1.5-4.7-2.6-4.7-3.8v11.1c0 1.3 1.5 2.7 4.7 4.2 6.1 2.9 40.3 16.7 45.7 19.3 5.5 2.6 9.3 2.7 16.2-.9 6.9-3.6 39.1-16.9 45.3-20.1 3-1.6 4.5-2.8 4.5-4.1V50.5c0 1.2-1.5 2.4-4.5 3.9Z"
+        />
+        <path
+          fill="#D82C20"
+          d="M117.7 43.2c-6.2 3.2-38.4 16.5-45.3 20.1-6.9 3.6-10.7 3.5-16.2.9-5.4-2.6-39.6-16.4-45.7-19.3-6.1-2.9-6.2-5-.2-8.2 6-3.2 36.9-15.4 43.8-18.9 6.9-3.5 11.1-3.3 16.6-.7 5.5 2.6 40.7 16.2 46.9 19.1 6.2 2.9 6.3 3.9.1 7Z"
+        />
+        <path
+          fill="#FFFFFF"
+          d="M64.2 25.1 70 30l8.7-2.2-2.7 7.1 5.7 4.9-9.1-.3-2.6 7-3.1-7.2-9.1-.3 6.2-4.6-2.9-7.1 8.8 2.3Z"
+        />
+        <ellipse cx="42.5" cy="41.8" rx="9.5" ry="4.1" fill="#FFFFFF" />
+        <path fill="#FFFFFF" d="M84.7 42.5 99 36.9l-1.5 8.8z" />
+        <path fill="#7A0C00" d="M77.1 51.4 61.5 57.5l15.6 5.9z" />
+      </svg>
+    ),
+  },
 ];
 
 export const SUPPORTED_DATABASES = databases;
@@ -330,13 +391,21 @@ export function isDocumentDatabase(typeOrName?: string | null): boolean {
   return normalized === "mongodb";
 }
 
+export function isKeyValueDatabase(typeOrName?: string | null): boolean {
+  const normalized = typeOrName?.toLowerCase().trim();
+  return normalized === "redis";
+}
+
 export function getDatabaseKind(typeOrName?: string | null): DatabaseKind {
-  return isDocumentDatabase(typeOrName) ? "nosql" : "sql";
+  if (isKeyValueDatabase(typeOrName)) return "kv";
+  if (isDocumentDatabase(typeOrName)) return "nosql";
+  return "sql";
 }
 
 export function getDefaultColumnType(typeOrName?: string | null): string {
   const normalized = typeOrName?.toLowerCase().trim();
   if (normalized === "mongodb") return "string";
+  if (normalized === "redis") return "String";
   if (normalized === "clickhouse") return "String";
   if (normalized === "sqlite") return "INTEGER";
   return "VARCHAR";

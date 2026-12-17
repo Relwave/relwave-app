@@ -102,17 +102,19 @@ export function AddConnectionDialog({
   const handleSelectDatabase = (db: DatabaseConfig) => {
     const isFileBased = db.isFileBased || db.type === "sqlite" || db.type === "duckdb";
     const isCh = db.type === "clickhouse";
+    const isRedis = db.type === "redis";
 
     setFormData((prev) => ({
       ...prev,
       type: db.type,
       name: prev.name || `${db.name} Local`,
-      host: isFileBased ? "" : prev.host || (isCh ? "localhost" : "localhost"),
+      host: isFileBased ? "" : prev.host || "localhost",
       port: isFileBased ? "" : prev.port || db.defaultPort || "",
       user: isFileBased ? "" : prev.user || db.defaultUser || "",
       password: isFileBased ? "" : prev.password || "",
       database: isFileBased ? "" : prev.database || db.defaultDatabase || "",
-      ssl: isCh ? false : prev.ssl,
+      ssl: isCh || isRedis ? false : prev.ssl,
+      readOnly: isRedis ? false : prev.readOnly,
       sslmode: "",
       url: isCh && !prev.url ? `http://localhost:${db.defaultPort || "8123"}` : prev.url,
       useSsh: false,
@@ -150,7 +152,10 @@ export function AddConnectionDialog({
       setFormData((prev) => ({
         ...prev,
         type: parsed.type,
-        url: parsed.type === "mongodb" ? parsed.originalUri || url : prev.url,
+        url:
+          parsed.type === "mongodb" || parsed.type === "redis"
+            ? parsed.originalUri || url
+            : prev.url,
         host: parsed.host,
         port: parsed.port,
         user: parsed.user,
@@ -194,6 +199,17 @@ export function AddConnectionDialog({
       );
       return;
     }
+    if (formData.type === "redis") {
+      onSubmit(
+        {
+          ...formData,
+          url: useUrl ? connectionUrl || formData.url : undefined,
+        },
+        useUrl,
+        connectionUrl,
+      );
+      return;
+    }
     onSubmit(formData, useUrl, connectionUrl);
   };
 
@@ -209,8 +225,12 @@ export function AddConnectionDialog({
 
   const isFileBasedDB = formData.type === "sqlite" || formData.type === "duckdb";
   const isClickHouse = formData.type === "clickhouse";
+  const isRedis = formData.type === "redis";
   const showSslOption =
-    formData.type === "postgresql" || formData.type === "mariadb" || formData.type === "mongodb";
+    formData.type === "postgresql" ||
+    formData.type === "mariadb" ||
+    formData.type === "mongodb" ||
+    isRedis;
   const selectedDbMeta = getDatabaseMeta(formData.type);
 
   return (
@@ -630,11 +650,13 @@ export function AddConnectionDialog({
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <Label htmlFor="connection-username" className="text-xs">
-                        Username
+                        {isRedis ? "ACL Username (Optional)" : "Username"}
                       </Label>
                       <Input
                         id="connection-username"
-                        placeholder={selectedDbMeta?.defaultUser || "postgres"}
+                        placeholder={
+                          isRedis ? "default (optional)" : selectedDbMeta?.defaultUser || "postgres"
+                        }
                         value={formData.user}
                         onChange={(e) => handleInputChange("user", e.target.value)}
                         readOnly={isDiscoveredMode}
@@ -661,21 +683,45 @@ export function AddConnectionDialog({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="connection-database" className="text-xs">
-                      Database
-                    </Label>
-                    <Input
-                      id="connection-database"
-                      placeholder={selectedDbMeta?.defaultDatabase || "myapp"}
-                      value={formData.database}
-                      onChange={(e) => handleInputChange("database", e.target.value)}
-                      readOnly={isDiscoveredMode}
-                      className={`h-9 text-sm font-mono ${
-                        isDiscoveredMode ? "opacity-60 bg-muted cursor-not-allowed" : ""
-                      }`}
-                    />
-                  </div>
+                  {isRedis ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="connection-redis-db" className="text-xs">
+                        Database Index (0–15)
+                      </Label>
+                      <Select
+                        value={formData.database || "0"}
+                        onValueChange={(val) => handleInputChange("database", val)}
+                        disabled={isDiscoveredMode}
+                      >
+                        <SelectTrigger id="connection-redis-db" className="h-9 text-sm font-mono">
+                          <SelectValue placeholder="0" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Array.from({ length: 16 }, (_, idx) => (
+                            <SelectItem key={idx} value={String(idx)} className="font-mono text-xs">
+                              {idx === 0 ? "db0 (default)" : `db${idx}`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="connection-database" className="text-xs">
+                        Database
+                      </Label>
+                      <Input
+                        id="connection-database"
+                        placeholder={selectedDbMeta?.defaultDatabase || "myapp"}
+                        value={formData.database}
+                        onChange={(e) => handleInputChange("database", e.target.value)}
+                        readOnly={isDiscoveredMode}
+                        className={`h-9 text-sm font-mono ${
+                          isDiscoveredMode ? "opacity-60 bg-muted cursor-not-allowed" : ""
+                        }`}
+                      />
+                    </div>
+                  )}
 
                   {showSslOption && !isDiscoveredMode && (
                     <div className="flex items-center gap-2 p-2 rounded-lg bg-muted/30 border border-border/50">
@@ -687,7 +733,7 @@ export function AddConnectionDialog({
                         }
                       />
                       <Label htmlFor="ssl" className="cursor-pointer text-xs">
-                        Enable SSL
+                        {isRedis ? "Enable TLS (rediss://)" : "Enable SSL"}
                       </Label>
                     </div>
                   )}
@@ -857,6 +903,24 @@ export function AddConnectionDialog({
                   )}
                 </>
               ) : null}
+
+              {isRedis && !isDiscoveredMode && (
+                <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30 border border-border/50">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="redis-read-only" className="cursor-pointer text-xs font-medium">
+                      Read-Only Mode
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Block write and destructive commands (SET, DEL, FLUSHDB, etc.)
+                    </p>
+                  </div>
+                  <Switch
+                    id="redis-read-only"
+                    checked={Boolean(formData.readOnly)}
+                    onCheckedChange={(checked) => handleInputChange("readOnly", checked)}
+                  />
+                </div>
+              )}
             </div>
 
             {error && (

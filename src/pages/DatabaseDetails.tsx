@@ -40,6 +40,7 @@ import { MongoAggregationPanel } from "@/features/mongodb/components/aggregation
 import { MongoMigrationsPanel } from "@/features/mongodb/components/migrations/MongoMigrationsPanel";
 import { MongoRelationshipsPanel } from "@/features/mongodb/components/relationships";
 import { MongoBulkOperationsPanel } from "@/features/mongodb/components/bulk";
+import { RedisWorkspacePanel } from "@/features/redis/components/RedisWorkspacePanel";
 import { defaultMongoBulkOperationsStore } from "@/features/mongodb/hooks/useMongoBulkOperationsStore";
 import { useState, useEffect } from "react";
 
@@ -102,7 +103,10 @@ const DatabaseDetail = () => {
     databaseName: databaseName || "database",
   });
 
-  const isNosql = getDatabaseKind(databaseType) === "nosql";
+  const dbKind = getDatabaseKind(databaseType);
+  const isNosql = dbKind === "nosql";
+  const isKv = dbKind === "kv";
+  const isNonSql = dbKind !== "sql";
   const { data: dbConn } = useDatabase(dbId);
   const isReadOnlyConnection = Boolean((dbConn as any)?.readOnly || (dbConn as any)?.readonly);
 
@@ -151,17 +155,17 @@ const DatabaseDetail = () => {
   }, [isNosql, queryClient]);
 
   // Project sync
-  const { data: schemaData, refetch: refetchSchema } = useFullSchema(isNosql ? undefined : dbId);
+  const { data: schemaData, refetch: refetchSchema } = useFullSchema(isNonSql ? undefined : dbId);
   const { projectId, importAnalysis, importAnalysisLoading, refetchImportAnalysis } =
-    useProjectSync(isNosql ? undefined : dbId, isNosql ? undefined : (schemaData ?? undefined));
-  const { data: noSqlProject } = useProjectByDatabaseId(isNosql ? dbId : undefined);
-  const effectiveProjectId = isNosql ? (noSqlProject?.id ?? null) : projectId;
+    useProjectSync(isNonSql ? undefined : dbId, isNonSql ? undefined : (schemaData ?? undefined));
+  const { data: nonSqlProject } = useProjectByDatabaseId(isNonSql ? dbId : undefined);
+  const effectiveProjectId = isNonSql ? (nonSqlProject?.id ?? null) : projectId;
   const { data: projectDir } = useProjectDir(effectiveProjectId ?? undefined);
   const [migrationSyncDismissed, setMigrationSyncDismissed] = useState(false);
 
   // Migrations
   const { data: migrationsResponse } = useMigrations(
-    isNosql ? undefined : dbId,
+    isNonSql ? undefined : dbId,
     projectId ?? undefined,
   );
   const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };
@@ -209,6 +213,30 @@ const DatabaseDetail = () => {
 
   // ---- Panel router ----
   const renderPanel = () => {
+    if (isKv) {
+      switch (activePanel) {
+        case "git-status":
+          return (
+            <GitStatusPanel
+              key={`git-${dbId}`}
+              projectDir={projectDir}
+              projectId={effectiveProjectId ?? ""}
+            />
+          );
+        case "redis-workspace":
+        case "data":
+        default:
+          return (
+            <RedisWorkspacePanel
+              key={`redis-${dbId}`}
+              dbId={dbId!}
+              databaseName={databaseName || ""}
+              isReadOnly={isReadOnlyConnection}
+            />
+          );
+      }
+    }
+
     if (isNosql) {
       switch (activePanel) {
         case "mongo-workspace":

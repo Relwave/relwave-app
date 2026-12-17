@@ -54,6 +54,8 @@ export function formatDbType(databaseType?: string) {
   if (databaseType === "sqlite") return "SQLite";
   if (databaseType === "duckdb") return "DuckDB";
   if (databaseType === "clickhouse") return "ClickHouse";
+  if (databaseType === "mongodb") return "MongoDB";
+  if (databaseType === "redis") return "Redis";
   return databaseType;
 }
 export function formatDuration(seconds: number) {

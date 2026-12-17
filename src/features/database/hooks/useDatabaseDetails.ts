@@ -19,7 +19,7 @@ import {
 import { sessionService } from "@/services/bridge/session";
 import { queryService } from "@/services/bridge/query";
 import { analyticsService } from "@/services/analytics";
-import { isDocumentDatabase } from "@/lib/databases";
+import { getDatabaseKind } from "@/lib/databases";
 
 interface UseDatabaseDetailsOptions {
   dbId: string | undefined;
@@ -69,9 +69,9 @@ export function useDatabaseDetails({
   const { data: dbDetails } = useDatabase(dbId);
   const databaseName = dbDetails?.name || "Database";
   const databaseType = dbDetails?.type;
-  const isNosql = isDocumentDatabase(databaseType);
+  const isNonSql = getDatabaseKind(databaseType) !== "sql";
 
-  const { data: schemas = [] } = useSchemaNames(dbId, !isNosql);
+  const { data: schemas = [] } = useSchemaNames(dbId, !isNonSql);
   const [selectedSchema, setSelectedSchema] = useState<string>("public");
 
   // Auto-select first schema if current one is invalid
@@ -92,7 +92,7 @@ export function useDatabaseDetails({
     refetch: refetchTables,
     isRefetching: isRefetchingTables,
     error: tablesFetchError,
-  } = useTables(dbId, selectedSchema, !isNosql);
+  } = useTables(dbId, selectedSchema, !isNonSql);
 
   // Transform tables data
   const tables: TableInfo[] = tablesData.map((item: any) => ({
@@ -120,7 +120,7 @@ export function useDatabaseDetails({
   const { invalidateTable, invalidateDatabase } = useInvalidateCache();
 
   // Full schema for column metadata fallback
-  const { data: fullSchema } = useFullSchema(isNosql ? undefined : dbId);
+  const { data: fullSchema } = useFullSchema(isNonSql ? undefined : dbId);
   const selectedTableColumns = useMemo(() => {
     if (!fullSchema?.schemas || !selectedTable) return [];
     const schema = fullSchema.schemas.find((s) => s.name === selectedTable.schema);
@@ -193,9 +193,9 @@ export function useDatabaseDetails({
   );
 
   const fetchTables = useCallback(async () => {
-    if (isNosql) return;
+    if (isNonSql) return;
     await refetchTables();
-  }, [refetchTables, isNosql]);
+  }, [refetchTables, isNonSql]);
 
   const refetchTableData = useCallback(() => {
     if (!dbId || !selectedTable) return;

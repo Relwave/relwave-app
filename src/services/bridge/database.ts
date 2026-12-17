@@ -119,11 +119,12 @@ class DatabaseService {
       const isFileBasedDB = params.type === "sqlite" || params.type === "duckdb";
       const isClickHouse = params.type === "clickhouse";
       const isMongo = params.type === "mongodb";
+      const isRedis = params.type === "redis";
       const required = isFileBasedDB
         ? ["name", "type", "database"]
         : isClickHouse
           ? ["name", "type"]
-          : isMongo
+          : isMongo || isRedis
             ? params.url
               ? ["name", "type"]
               : ["name", "type", "host", "port"]
@@ -133,7 +134,7 @@ class DatabaseService {
           throw new Error(`Missing required field: ${field}`);
         }
       }
-      if (isClickHouse && !params.url && !params.host) {
+      if ((isClickHouse || isRedis) && !params.url && !params.host) {
         throw new Error("Missing required field: url");
       }
       const result = await bridgeRequest("db.add", params);
@@ -249,9 +250,15 @@ class DatabaseService {
     host: string;
     port: number;
     user: string;
+    username?: string;
     password?: string;
     database: string;
+    db?: number;
     type?: string;
+    url?: string;
+    tls?: boolean;
+    ssl?: boolean;
+    readOnly?: boolean;
     ssh?: SSHConfig;
   }): Promise<ConnectionTestResult> {
     try {
