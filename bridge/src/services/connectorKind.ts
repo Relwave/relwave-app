@@ -9,7 +9,7 @@
 
 import { DBType } from "../types";
 
-export type DatabaseKind = "sql" | "nosql";
+export type DatabaseKind = "sql" | "nosql" | "kv";
 
 const KIND: Record<DBType, DatabaseKind> = {
   [DBType.POSTGRES]: "sql",
@@ -19,6 +19,7 @@ const KIND: Record<DBType, DatabaseKind> = {
   [DBType.DUCKDB]: "sql",
   [DBType.CLICKHOUSE]: "sql",
   [DBType.MONGODB]: "nosql",
+  [DBType.REDIS]: "kv",
 };
 
 export function connectorKind(dbType: DBType): DatabaseKind {

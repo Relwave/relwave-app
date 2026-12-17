@@ -4,10 +4,24 @@
 //
 // Lightweight connection pool keyed by dbId with independent per-caller lease tracking.
 
+import type Redis from "ioredis";
 import { DBType } from "../types";
+import type { RedisConfig } from "../types/redis";
 import { TunnelInfo } from "./sshTunnelService";
 import logger from "./logger";
-import { getClientKey, closeMongoClientByKey, safeMongoError } from "../connectors/mongo";
+import {
+  getClientKey,
+  closeMongoClientByKey,
+  closeAllMongoClients,
+  safeMongoError,
+} from "../connectors/mongo";
+import {
+  getRedisClientKey,
+  getOrCreateRedisClient,
+  closeRedisClientByKey,
+  closeAllRedisClients,
+  safeRedisError,
+} from "../connectors/redis";
 
 export interface PoolEntry {
   conn: any;
@@ -127,9 +141,12 @@ export class ConnectionPool {
         }
         if (entry.dbType === DBType.MONGODB && entry.conn) {
           await this.safeCloseMongoClient(entry.conn);
+        } else if (entry.dbType === DBType.REDIS && entry.conn) {
+          await this.safeCloseRedisClient(entry.conn);
         }
       } catch (err: any) {
-        logger.warn({ err: safeMongoError(err) }, "Deferred cleanup error in ConnectionPool");
+        const safeErr = entry.dbType === DBType.REDIS ? safeRedisError(err) : safeMongoError(err);
+        logger.warn({ err: safeErr }, "Deferred cleanup error in ConnectionPool");
       }
     })();
 
@@ -161,6 +178,54 @@ export class ConnectionPool {
     }
 
     await closeMongoClientByKey(clientKey, { force: true });
+  }
+
+  getRedisClient(dbId: string): Redis | null {
+    const entry = this.get(dbId);
+    if (!entry || entry.dbType !== DBType.REDIS || !entry.conn) {
+      return null;
+    }
+    return getOrCreateRedisClient(entry.conn as RedisConfig);
+  }
+
+  async safeCloseRedisClient(cfg: any): Promise<void> {
+    if (this._isForcedTeardownInitiated) return;
+    const clientKey = getRedisClientKey(cfg);
+
+    const inPool = Array.from(this.pool.values()).some(
+      (e) =>
+        !e.disposed &&
+        e.dbType === DBType.REDIS &&
+        e.conn &&
+        getRedisClientKey(e.conn) === clientKey,
+    );
+    const inPending = Array.from(this.pendingDisposal).some(
+      (e) =>
+        e.activeOperations > 0 &&
+        e.dbType === DBType.REDIS &&
+        e.conn &&
+        getRedisClientKey(e.conn) === clientKey,
+    );
+    const buildingCount = this.buildingClientKeys.get(clientKey) || 0;
+
+    if (inPool || inPending || buildingCount > 0) {
+      return;
+    }
+
+    await closeRedisClientByKey(clientKey);
+  }
+
+  async closeAll(): Promise<void> {
+    for (const entry of this.getAllEntries()) {
+      entry.disposed = true;
+      if (entry.tunnel) {
+        try {
+          entry.tunnel.close();
+        } catch {}
+      }
+    }
+    this.clear();
+    await Promise.allSettled([closeAllMongoClients({ force: true }), closeAllRedisClients()]);
   }
 
   set(dbId: string, conn: unknown, dbType: DBType, tunnel?: TunnelInfo): void {

@@ -18,6 +18,7 @@ const DATABASE_PORTS: Record<string, number[]> = {
   mariadb: [3306, 3307, 3308],
   clickhouse: [8123, 8124],
   mongodb: [27017, 27018, 27019],
+  redis: [6379],
 };
 
 // Fun adjectives and nouns for generating database names
@@ -91,8 +92,11 @@ const NOUNS = [
   "matrix",
 ];
 
+export type DiscoveredDatabaseType =
+  "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb" | "redis";
+
 export interface DiscoveredDatabase {
-  type: "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb";
+  type: DiscoveredDatabaseType;
   host: string;
   port: number;
   source: "local" | "docker";
@@ -130,6 +134,8 @@ export class DiscoveryService {
         return 8123;
       case "mongodb":
         return 27017;
+      case "redis":
+        return 6379;
       default:
         return 0;
     }
@@ -148,6 +154,7 @@ export class DiscoveryService {
       case "clickhouse":
         return "default";
       case "mongodb":
+      case "redis":
         return "";
       default:
         return "";
@@ -168,6 +175,8 @@ export class DiscoveryService {
         return "default";
       case "mongodb":
         return "admin";
+      case "redis":
+        return "0";
       default:
         return "";
     }
@@ -220,8 +229,7 @@ export class DiscoveryService {
             scannedPorts.add(key);
 
             // Determine the actual type based on the port
-            let actualType: "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb" =
-              dbType as any;
+            let actualType: DiscoveredDatabaseType = dbType as DiscoveredDatabaseType;
             if (port >= 5432 && port <= 5434) {
               actualType = "postgresql";
             } else if (port >= 3306 && port <= 3308) {
@@ -231,6 +239,8 @@ export class DiscoveryService {
               actualType = "clickhouse";
             } else if (port >= 27017 && port <= 27019) {
               actualType = "mongodb";
+            } else if (port === 6379) {
+              actualType = "redis";
             }
 
             discovered.push({
@@ -282,7 +292,7 @@ export class DiscoveryService {
    * Extract database credentials from container environment variables
    */
   private extractCredentialsFromEnv(
-    dbType: "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb",
+    dbType: DiscoveredDatabaseType,
     envVars: Map<string, string>,
   ): { user: string; password: string; database: string } {
     if (dbType === "postgresql") {
@@ -341,6 +351,12 @@ export class DiscoveryService {
           envVars.get("CLICKHOUSE_PASSWORD") || envVars.get("CLICKHOUSE_DEFAULT_PASSWORD") || "",
         database: envVars.get("CLICKHOUSE_DB") || "default",
       };
+    } else if (dbType === "redis") {
+      return {
+        user: envVars.get("REDIS_USER") || "",
+        password: envVars.get("REDIS_PASSWORD") || envVars.get("REDISCLI_AUTH") || "",
+        database: "0",
+      };
     } else {
       // MariaDB - similar to MySQL
       const user = envVars.get("MARIADB_USER") || envVars.get("MYSQL_USER") || "root";
@@ -359,13 +375,16 @@ export class DiscoveryService {
   /**
    * Determine database type from Docker image name
    */
-  private matchImageType(
-    image: string,
-  ): "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb" | null {
+  private matchImageType(image: string): DiscoveredDatabaseType | null {
     const isMongo =
       /(?:^|\/)(?:mongo|mongodb|mongodb-community-server|mongodb-enterprise-server|percona-server-mongodb)(?::|$)/i.test(
         image,
       ) && !image.toLowerCase().includes("mongo-express");
+    const lowerImage = image.toLowerCase();
+    const isRedis =
+      /(?:^|\/)(?:redis|redis-stack|redis-stack-server|valkey)(?::|$)/i.test(image) &&
+      !lowerImage.includes("redis-commander") &&
+      !lowerImage.includes("redisinsight");
 
     if (image.includes("postgres") || image.includes("pg") || image.includes("postgresql")) {
       return "postgresql";
@@ -377,6 +396,8 @@ export class DiscoveryService {
       return "clickhouse";
     } else if (isMongo) {
       return "mongodb";
+    } else if (isRedis) {
+      return "redis";
     }
     return null;
   }
@@ -386,7 +407,7 @@ export class DiscoveryService {
    */
   private parsePortMapping(
     ports: string,
-    dbType: "postgresql" | "mysql" | "mariadb" | "clickhouse" | "mongodb",
+    dbType: DiscoveredDatabaseType,
   ): { hostPort: number; containerPort: number } | null {
     const mappings = ports.split(",");
     for (const mapping of mappings) {

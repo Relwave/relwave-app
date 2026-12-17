@@ -1,14 +1,16 @@
 import { DBType, DatabaseConfig } from "../types";
 import { SQLiteConfig } from "../types/sqlite";
 import { MongoConfig } from "../types/mongo";
+import { RedisConfig } from "../types/redis";
 import { isWindowsDriveRootPath, normalizeSQLitePath } from "../utils/sqlitePath";
 import { parseClickHouseUrl } from "../utils/clickhouseUrl";
 import { buildMongoConnectionUri } from "../utils/mongoUri";
+import { buildRedisConnectionUri, isRedisUri, parseRedisUrl } from "../utils/redisUri";
 import { sshTunnelServiceInstance, TunnelInfo } from "./sshTunnelService";
 import { ConnectionPool } from "./connectionPool";
 
 export interface BuildResult {
-  config: DatabaseConfig | SQLiteConfig | MongoConfig;
+  config: DatabaseConfig | SQLiteConfig | MongoConfig | RedisConfig;
   tunnel?: TunnelInfo;
 }
 
@@ -30,9 +32,11 @@ export async function cleanupStaleBuilderResources(
     }
   }
 
-  // 2. Separate MongoClient Adoption Check (Canonical Client-Key Based):
+  // 2. Separate MongoClient / RedisClient Adoption Check (Canonical Client-Key Based):
   if (builtConfig && builtDbType === DBType.MONGODB) {
     await connectionPool.safeCloseMongoClient(builtConfig);
+  } else if (builtConfig && builtDbType === DBType.REDIS) {
+    await connectionPool.safeCloseRedisClient(builtConfig);
   }
 }
 
@@ -117,6 +121,71 @@ export class ConnectionBuilder {
       return { config };
     }
 
+    if (dbType === DBType.REDIS) {
+      if (!db.url && !db.host) {
+        throw new Error("Redis connection requires a url (redis://...) or host");
+      }
+
+      const parsed = db.url && isRedisUri(db.url) ? parseRedisUrl(db.url) : undefined;
+      const targetHost = db.host || parsed?.host || "127.0.0.1";
+      const targetPort = db.port || parsed?.port || 6379;
+      const username = db.username ?? db.user ?? parsed?.username;
+      const password = pwd ?? db.password ?? parsed?.password;
+      const dbIndex = db.db ?? parsed?.db ?? 0;
+      const tls = db.tls !== undefined ? Boolean(db.tls) : Boolean(parsed?.tls ?? db.ssl);
+      const readOnly = Boolean(db.readOnly || db.readonly);
+
+      if (db.ssh) {
+        const tunnel = await sshTunnelServiceInstance.createSSHTunnel(
+          db.ssh,
+          targetHost,
+          targetPort,
+        );
+        const host = "127.0.0.1";
+        const port = tunnel.localPort;
+        const url = buildRedisConnectionUri({
+          host,
+          port,
+          username,
+          password,
+          db: dbIndex,
+          tls,
+        });
+        const config: RedisConfig = {
+          host,
+          port,
+          username,
+          password,
+          db: dbIndex,
+          tls,
+          url,
+          readOnly,
+          ssh: db.ssh,
+        };
+        return { config, tunnel };
+      }
+
+      const url = buildRedisConnectionUri({
+        host: targetHost,
+        port: targetPort,
+        username,
+        password,
+        db: dbIndex,
+        tls,
+      });
+      const config: RedisConfig = {
+        host: targetHost,
+        port: targetPort,
+        username,
+        password,
+        db: dbIndex,
+        tls,
+        url,
+        readOnly,
+      };
+      return { config };
+    }
+
     const defaultPort = dbType === DBType.MYSQL || dbType === DBType.MARIADB ? 3306 : 5432;
 
     const base: DatabaseConfig = {
@@ -167,5 +236,9 @@ export class ConnectionBuilder {
 
   static async buildClickHouseConnection(db: any, pwd: string | null): Promise<BuildResult> {
     return this.buildConnection(db, pwd, DBType.CLICKHOUSE);
+  }
+
+  static async buildRedisConnection(db: any, pwd: string | null): Promise<BuildResult> {
+    return this.buildConnection(db, pwd, DBType.REDIS);
   }
 }

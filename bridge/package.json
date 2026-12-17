@@ -30,6 +30,7 @@
     "better-sqlite3": "^11.9.0",
     "dotenv": "^17.2.3",
     "groq-sdk": "^1.2.1",
+    "ioredis": "^6.2.0",
     "mongodb": "^6.21.0",
     "mysql2": "^3.15.3",
     "ollama": "^0.6.3",
