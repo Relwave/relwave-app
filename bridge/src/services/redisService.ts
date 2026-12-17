@@ -46,6 +46,8 @@ export interface RedisSetKeyParams {
   value: unknown;
   ttlSeconds?: number;
   db?: number;
+  createOnly?: boolean;
+  preserveTtl?: boolean;
 }
 
 export interface RedisSetKeyResult {
@@ -172,6 +174,74 @@ function assertValidDbIndex(db?: number): void {
   }
 }
 
+function assertPipelineSuccess(results: Array<[Error | null, unknown]> | null): void {
+  if (!results) {
+    throw createCodedError("REDIS_ERROR", "Redis pipeline execution was aborted");
+  }
+  for (const [err] of results) {
+    if (err) {
+      throw err;
+    }
+  }
+}
+
+async function writeCollectionKey(
+  client: Redis,
+  key: string,
+  opts: {
+    createOnly?: boolean;
+    preserveTtl?: boolean;
+    ttlInt?: number;
+  },
+  enqueueWrite: (tx: ReturnType<Redis["pipeline"]>) => boolean,
+): Promise<void> {
+  const { createOnly, preserveTtl, ttlInt } = opts;
+
+  if (createOnly) {
+    await client.watch(key);
+    try {
+      const exists = await client.exists(key);
+      if (exists > 0) {
+        throw createCodedError("KEY_EXISTS", "Key already exists");
+      }
+      const multi = client.multi();
+      const hasData = enqueueWrite(multi as unknown as ReturnType<Redis["pipeline"]>);
+      if (hasData && ttlInt !== undefined) {
+        multi.expire(key, ttlInt);
+      }
+      const execRes = await multi.exec();
+      if (execRes === null) {
+        throw createCodedError("KEY_EXISTS", "Key already exists");
+      }
+      assertPipelineSuccess(execRes);
+    } catch (err) {
+      await client.unwatch().catch(() => undefined);
+      throw err;
+    }
+    return;
+  }
+
+  let preservedPttlMs: number | undefined;
+  if (preserveTtl && ttlInt === undefined) {
+    const pttl = await client.pttl(key);
+    if (typeof pttl === "number" && pttl > 0) {
+      preservedPttlMs = pttl;
+    }
+  }
+
+  const pipeline = client.pipeline();
+  pipeline.del(key);
+  const hasData = enqueueWrite(pipeline);
+  if (hasData) {
+    if (ttlInt !== undefined) {
+      pipeline.expire(key, ttlInt);
+    } else if (preservedPttlMs !== undefined) {
+      pipeline.pexpire(key, preservedPttlMs);
+    }
+  }
+  assertPipelineSuccess(await pipeline.exec());
+}
+
 function isScanTypeUnsupportedError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   return msg.includes("syntax error") || msg.includes("unknown") || msg.includes("type");
@@ -224,6 +294,14 @@ export class RedisService {
     assertValidDbIndex(db);
     const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
     const client = getOrCreateRedisClient(effectiveCfg);
+    await ensureConnected(client);
+    return client;
+  }
+
+  private async getCliClient(cfg: RedisConfig, db?: number): Promise<Redis> {
+    assertValidDbIndex(db);
+    const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
+    const client = getOrCreateRedisClient(effectiveCfg, "cli");
     await ensureConnected(client);
     return client;
   }
@@ -434,7 +512,7 @@ export class RedisService {
 
   /** Create or replace a Redis key (`string`, `hash`, `list`, `set`, `zset`) with optional TTL. */
   async setKey(dbId: string, params: RedisSetKeyParams): Promise<RedisSetKeyResult> {
-    const { key, type, value, ttlSeconds, db } = params;
+    const { key, type, value, ttlSeconds, db, createOnly, preserveTtl } = params;
     if (!key) {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
@@ -448,12 +526,23 @@ export class RedisService {
       const hasTtl =
         typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds > 0;
       const ttlInt = hasTtl ? Math.floor(ttlSeconds) : undefined;
+      const writeOpts = { createOnly, preserveTtl, ttlInt };
 
       switch (type) {
         case "string": {
           const strVal = typeof value === "string" ? value : JSON.stringify(value ?? "");
-          if (ttlInt !== undefined) {
+          if (createOnly) {
+            const setRes =
+              ttlInt !== undefined
+                ? await client.set(key, strVal, "EX", ttlInt, "NX")
+                : await client.set(key, strVal, "NX");
+            if (setRes === null) {
+              throw createCodedError("KEY_EXISTS", "Key already exists");
+            }
+          } else if (ttlInt !== undefined) {
             await client.set(key, strVal, "EX", ttlInt);
+          } else if (preserveTtl) {
+            await client.set(key, strVal, "KEEPTTL");
           } else {
             await client.set(key, strVal);
           }
@@ -464,19 +553,15 @@ export class RedisService {
             throw createCodedError("VALIDATION_ERROR", "Hash value must be an object");
           }
           const entries = Object.entries(value as Record<string, unknown>);
-          const pipeline = client.pipeline();
-          pipeline.del(key);
-          if (entries.length > 0) {
-            const flatArgs: string[] = [];
-            for (const [k, v] of entries) {
-              flatArgs.push(k, v === undefined || v === null ? "" : String(v));
-            }
-            pipeline.hset(key, ...flatArgs);
+          const flatArgs: string[] = [];
+          for (const [k, v] of entries) {
+            flatArgs.push(k, v === undefined || v === null ? "" : String(v));
           }
-          if (ttlInt !== undefined && entries.length > 0) {
-            pipeline.expire(key, ttlInt);
-          }
-          await pipeline.exec();
+          await writeCollectionKey(client, key, writeOpts, (tx) => {
+            if (flatArgs.length === 0) return false;
+            tx.hset(key, ...flatArgs);
+            return true;
+          });
           break;
         }
         case "list": {
@@ -486,15 +571,11 @@ export class RedisService {
           const items = value.map((item) =>
             item === undefined || item === null ? "" : String(item),
           );
-          const pipeline = client.pipeline();
-          pipeline.del(key);
-          if (items.length > 0) {
-            pipeline.rpush(key, ...items);
-            if (ttlInt !== undefined) {
-              pipeline.expire(key, ttlInt);
-            }
-          }
-          await pipeline.exec();
+          await writeCollectionKey(client, key, writeOpts, (tx) => {
+            if (items.length === 0) return false;
+            tx.rpush(key, ...items);
+            return true;
+          });
           break;
         }
         case "set": {
@@ -504,28 +585,20 @@ export class RedisService {
           const members = value.map((item) =>
             item === undefined || item === null ? "" : String(item),
           );
-          const pipeline = client.pipeline();
-          pipeline.del(key);
-          if (members.length > 0) {
-            pipeline.sadd(key, ...members);
-            if (ttlInt !== undefined) {
-              pipeline.expire(key, ttlInt);
-            }
-          }
-          await pipeline.exec();
+          await writeCollectionKey(client, key, writeOpts, (tx) => {
+            if (members.length === 0) return false;
+            tx.sadd(key, ...members);
+            return true;
+          });
           break;
         }
         case "zset": {
           const zsetArgs = normalizeZsetEntries(value);
-          const pipeline = client.pipeline();
-          pipeline.del(key);
-          if (zsetArgs.length > 0) {
-            pipeline.zadd(key, ...(zsetArgs as [number, string]));
-            if (ttlInt !== undefined) {
-              pipeline.expire(key, ttlInt);
-            }
-          }
-          await pipeline.exec();
+          await writeCollectionKey(client, key, writeOpts, (tx) => {
+            if (zsetArgs.length === 0) return false;
+            tx.zadd(key, ...(zsetArgs as [number, string]));
+            return true;
+          });
           break;
         }
         default:
@@ -738,7 +811,7 @@ export class RedisService {
         confirmDestructive: Boolean(params.confirmDestructive),
       });
 
-      const client = await this.getClient(cfg, params.db);
+      const client = await this.getCliClient(cfg, params.db);
       const startedAt = Date.now();
       const result = await client.call(cmd, ...args);
       const durationMs = Date.now() - startedAt;

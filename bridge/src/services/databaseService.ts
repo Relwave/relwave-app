@@ -154,7 +154,12 @@ export class DatabaseService {
             });
             this.connectionPool.registerBuildingClient(registeredClientKey);
           } else if (dbType === DBType.REDIS && !db.ssh) {
-            registeredClientKey = getRedisClientKey(db as any);
+            const dbAny = db as any;
+            registeredClientKey = getRedisClientKey({
+              ...dbAny,
+              username: dbAny.username ?? db.user,
+              password: pwd ?? dbAny.password,
+            });
             this.connectionPool.registerBuildingClient(registeredClientKey);
           }
 

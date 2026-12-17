@@ -212,7 +212,10 @@ export class ConnectionPool {
       return;
     }
 
-    await closeRedisClientByKey(clientKey);
+    await Promise.all([
+      closeRedisClientByKey(clientKey),
+      closeRedisClientByKey(getRedisClientKey(cfg, "cli")),
+    ]);
   }
 
   async closeAll(): Promise<void> {

@@ -4,7 +4,9 @@ import {
   buildRedisKeyTree,
   formatBytes,
   formatTtl,
+  MAX_TREE_DEPTH,
   type RedisKeyFolderNode,
+  type RedisKeyLeafNode,
 } from "@/features/redis/redisKeyTree";
 import type { RedisKeySummary } from "@/services/bridge/redis";
 
@@ -63,6 +65,30 @@ describe("redisKeyTree helpers", () => {
       tree.map((node) => node.name),
       ["config", "user", "user:profile:42", "user:profile:7", "user:session:abc"],
     );
+  });
+
+  it("bounds namespace tree depth to MAX_TREE_DEPTH and preserves full key", () => {
+    const segments = Array.from({ length: MAX_TREE_DEPTH + 4 }, (_, i) => `seg${i + 1}`);
+    const deepKey = segments.join(":");
+    const tree = buildRedisKeyTree([{ key: deepKey, type: "string", ttl: -1 }], ":");
+
+    let depth = 0;
+    let current = tree[0];
+    while (current && current.kind === "folder") {
+      depth += 1;
+      assert.strictEqual(current.name, `seg${depth}`);
+      current = current.children[0];
+    }
+
+    assert.strictEqual(depth, MAX_TREE_DEPTH);
+    assert.ok(current && current.kind === "key");
+    const leaf = current as RedisKeyLeafNode;
+    assert.strictEqual(
+      leaf.name,
+      segments.slice(MAX_TREE_DEPTH).join(":"),
+      "Remaining suffix should be collapsed into a single leaf label",
+    );
+    assert.strictEqual(leaf.key.key, deepKey, "Full original key must be preserved");
   });
 
   it("formats TTL values accurately", () => {

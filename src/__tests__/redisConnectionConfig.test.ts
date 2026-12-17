@@ -90,9 +90,13 @@ describe("Redis Engine Metadata, Kind Mapping & Connection Helpers", () => {
     assert.strictEqual(passwordOnly.database, "0");
   });
 
-  it("rejects out-of-range Redis database index in URL", () => {
+  it("rejects invalid or out-of-range Redis URLs", () => {
     assert.strictEqual(parseRedisUrl("redis://localhost:6379/16"), null);
+    assert.strictEqual(parseRedisUrl("redis://localhost:6379/-1"), null);
     assert.strictEqual(parseRedisUrl("redis://localhost:6379/abc"), null);
+    assert.strictEqual(parseRedisUrl("http://localhost:6379/0"), null);
+    assert.strictEqual(parseRedisUrl("not a url"), null);
+    assert.strictEqual(parseRedisUrl("   "), null);
   });
 
   it("builds redis:// and rediss:// URLs and defines REDIS_REQUIRED_FIELDS", () => {

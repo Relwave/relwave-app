@@ -8,6 +8,22 @@ function isNonEmptyString(val: unknown): val is string {
   return typeof val === "string" && val.trim().length > 0;
 }
 
+const OP_TO_TYPE_ACTION: Record<
+  string,
+  { type: "hash" | "list" | "set" | "zset"; action: string }
+> = {
+  hset: { type: "hash", action: "hset" },
+  hdel: { type: "hash", action: "hdel" },
+  lpush: { type: "list", action: "lpush" },
+  rpush: { type: "list", action: "rpush" },
+  lset: { type: "list", action: "lset" },
+  lrem: { type: "list", action: "lrem" },
+  sadd: { type: "set", action: "sadd" },
+  srem: { type: "set", action: "srem" },
+  zadd: { type: "zset", action: "zadd" },
+  zrem: { type: "zset", action: "zrem" },
+};
+
 export class RedisHandlers {
   constructor(
     private rpc: Rpc,
@@ -63,7 +79,7 @@ export class RedisHandlers {
 
   async handleSetKey(params: any, id: number | string): Promise<void> {
     try {
-      const { dbId, key, type, value, ttlSeconds, ttl, db } = params || {};
+      const { dbId, key, type, value, ttlSeconds, ttl, db, createOnly, preserveTtl } = params || {};
       if (
         !isNonEmptyString(dbId) ||
         typeof key !== "string" ||
@@ -82,6 +98,8 @@ export class RedisHandlers {
         value,
         ttlSeconds: resolvedTtl,
         db,
+        ...(createOnly !== undefined ? { createOnly: Boolean(createOnly) } : {}),
+        ...(preserveTtl !== undefined ? { preserveTtl: Boolean(preserveTtl) } : {}),
       });
       this.rpc.sendResponse(id, result);
     } catch (err) {
@@ -129,23 +147,39 @@ export class RedisHandlers {
 
   async handleMutateCollection(params: any, id: number | string): Promise<void> {
     try {
-      const { dbId, key, type, action, field, value, score, index, db } = params || {};
+      const { dbId, key, op, type, action, field, value, score, index, db } = params || {};
+      let resolvedType = type;
+      let resolvedAction = action;
+
+      if (isNonEmptyString(op)) {
+        const mapped = OP_TO_TYPE_ACTION[op];
+        if (mapped) {
+          resolvedType = mapped.type;
+          resolvedAction = mapped.action;
+        } else if (!isNonEmptyString(resolvedType) || !isNonEmptyString(resolvedAction)) {
+          return this.rpc.sendError(id, {
+            code: "VALIDATION_ERROR",
+            message: `Unsupported collection op: ${op}`,
+          });
+        }
+      }
+
       if (
         !isNonEmptyString(dbId) ||
         typeof key !== "string" ||
         key.length === 0 ||
-        !isNonEmptyString(type) ||
-        !isNonEmptyString(action)
+        !isNonEmptyString(resolvedType) ||
+        !isNonEmptyString(resolvedAction)
       ) {
         return this.rpc.sendError(id, {
           code: "VALIDATION_ERROR",
-          message: "Missing or invalid required parameters: dbId, key, type, action",
+          message: "Missing or invalid required parameters: dbId, key, op (or type, action)",
         });
       }
       const result = await this.redisService.mutateCollection(dbId, {
         key,
-        type: type as any,
-        action: action as any,
+        type: resolvedType as any,
+        action: resolvedAction as any,
         field,
         value,
         score,

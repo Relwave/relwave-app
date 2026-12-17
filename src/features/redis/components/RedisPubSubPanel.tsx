@@ -64,6 +64,8 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
   } | null>(null);
 
   const subscriptionIdRef = useRef<string | null>(null);
+  const mutatingRef = useRef<boolean>(false);
+  const generationRef = useRef<number>(0);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const msgCounterRef = useRef<number>(0);
 
@@ -73,6 +75,9 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
 
   // Clean unmount / dbId-change teardown
   useEffect(() => {
+    generationRef.current += 1;
+    mutatingRef.current = false;
+    setIsSubscribing(false);
     setSubscriptionId(null);
     subscriptionIdRef.current = null;
     setSubscribedChannels([]);
@@ -82,6 +87,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     setLastPublishInfo(null);
 
     return () => {
+      generationRef.current += 1;
       const activeId = subscriptionIdRef.current;
       if (activeId) {
         subscriptionIdRef.current = null;
@@ -120,6 +126,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
   );
 
   const handleSubscribe = useCallback(async () => {
+    if (mutatingRef.current) return;
     const targets = parsePubSubTargets(targetInput);
     if (targets.length === 0) return;
 
@@ -132,11 +139,14 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
         ? Array.from(new Set([...subscribedPatterns, ...targets]))
         : subscribedPatterns;
 
+    const gen = generationRef.current;
+    mutatingRef.current = true;
     setIsSubscribing(true);
     try {
       // Tear down previous subscription if replacing target sets
       if (subscriptionIdRef.current) {
         await unsubscribeRedisPubSub(subscriptionIdRef.current).catch(() => {});
+        if (gen !== generationRef.current) return;
       }
 
       const res = await subscribeRedisPubSub(
@@ -144,6 +154,13 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
         nextChannels.length > 0 ? nextChannels : undefined,
         nextPatterns.length > 0 ? nextPatterns : undefined,
       );
+      if (gen !== generationRef.current) {
+        if (res.subscriptionId) {
+          void unsubscribeRedisPubSub(res.subscriptionId).catch(() => {});
+        }
+        return;
+      }
+
       subscriptionIdRef.current = res.subscriptionId;
       setSubscriptionId(res.subscriptionId);
       setSubscribedChannels(res.channels ?? nextChannels);
@@ -153,14 +170,20 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
         `Subscribed to ${targets.length} ${targetType}${targets.length === 1 ? "" : "s"}`,
       );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to subscribe to Pub/Sub");
+      if (gen === generationRef.current) {
+        toast.error(err instanceof Error ? err.message : "Failed to subscribe to Pub/Sub");
+      }
     } finally {
-      setIsSubscribing(false);
+      mutatingRef.current = false;
+      if (gen === generationRef.current) {
+        setIsSubscribing(false);
+      }
     }
   }, [dbId, subscribedChannels, subscribedPatterns, targetInput, targetType]);
 
   const handleUnsubscribeTarget = useCallback(
     async (kind: "channel" | "pattern", target: string) => {
+      if (mutatingRef.current) return;
       const activeId = subscriptionIdRef.current;
       if (!activeId) return;
 
@@ -169,10 +192,13 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
       const remainingPatterns =
         kind === "pattern" ? subscribedPatterns.filter((p) => p !== target) : subscribedPatterns;
 
+      const gen = generationRef.current;
+      mutatingRef.current = true;
       setIsSubscribing(true);
       try {
         if (remainingChannels.length === 0 && remainingPatterns.length === 0) {
           await unsubscribeRedisPubSub(activeId);
+          if (gen !== generationRef.current) return;
           subscriptionIdRef.current = null;
           setSubscriptionId(null);
           setSubscribedChannels([]);
@@ -183,34 +209,49 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
             kind === "channel" ? [target] : undefined,
             kind === "pattern" ? [target] : undefined,
           );
+          if (gen !== generationRef.current) return;
           setSubscribedChannels(remainingChannels);
           setSubscribedPatterns(remainingPatterns);
         }
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Failed to unsubscribe");
+        if (gen === generationRef.current) {
+          toast.error(err instanceof Error ? err.message : "Failed to unsubscribe");
+        }
       } finally {
-        setIsSubscribing(false);
+        mutatingRef.current = false;
+        if (gen === generationRef.current) {
+          setIsSubscribing(false);
+        }
       }
     },
     [subscribedChannels, subscribedPatterns],
   );
 
   const handleUnsubscribeAll = useCallback(async () => {
+    if (mutatingRef.current) return;
     const activeId = subscriptionIdRef.current;
     if (!activeId) return;
 
+    const gen = generationRef.current;
+    mutatingRef.current = true;
     setIsSubscribing(true);
     try {
       await unsubscribeRedisPubSub(activeId);
+      if (gen !== generationRef.current) return;
       subscriptionIdRef.current = null;
       setSubscriptionId(null);
       setSubscribedChannels([]);
       setSubscribedPatterns([]);
       toast.success("Unsubscribed from all channels");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to unsubscribe");
+      if (gen === generationRef.current) {
+        toast.error(err instanceof Error ? err.message : "Failed to unsubscribe");
+      }
     } finally {
-      setIsSubscribing(false);
+      mutatingRef.current = false;
+      if (gen === generationRef.current) {
+        setIsSubscribing(false);
+      }
     }
   }, []);
 
@@ -323,9 +364,10 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
                 <span>{ch}</span>
                 <button
                   type="button"
+                  disabled={isSubscribing}
                   onClick={() => void handleUnsubscribeTarget("channel", ch)}
                   aria-label={`Unsubscribe from channel ${ch}`}
-                  className="rounded-sm p-0.5 hover:bg-muted-foreground/20"
+                  className="rounded-sm p-0.5 hover:bg-muted-foreground/20 disabled:pointer-events-none disabled:opacity-50"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -340,9 +382,10 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
                 <span>pattern:{pat}</span>
                 <button
                   type="button"
+                  disabled={isSubscribing}
                   onClick={() => void handleUnsubscribeTarget("pattern", pat)}
                   aria-label={`Unsubscribe from pattern ${pat}`}
-                  className="rounded-sm p-0.5 hover:bg-primary/15"
+                  className="rounded-sm p-0.5 hover:bg-primary/15 disabled:pointer-events-none disabled:opacity-50"
                 >
                   <X className="h-3 w-3" />
                 </button>

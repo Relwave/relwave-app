@@ -1,7 +1,7 @@
 import type { RedisConfig, RedisUriParts } from "../types/redis";
 
 const REDIS_URI_RE = /^rediss?:\/\//i;
-const REDIS_CREDENTIAL_RE = /(rediss?:\/\/)([^@\s/]+)@/gi;
+const REDIS_CREDENTIAL_RE = /(rediss?:\/\/)([^@\s]+)@/gi;
 
 /** True when the string is a Redis connection URI (`redis://` or `rediss://`). */
 export function isRedisUri(raw?: string): boolean {
@@ -33,14 +33,14 @@ function decodeUriPart(value: string): string {
 export function parseRedisUrl(rawUrl: string): RedisUriParts {
   const trimmed = rawUrl.trim();
   if (!isRedisUri(trimmed)) {
-    throw new Error(`Invalid Redis URI scheme: ${redactRedisUri(trimmed)}`);
+    throw new Error("Invalid Redis URI scheme: expected redis:// or rediss://");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`Invalid Redis URI: ${redactRedisUri(trimmed)}`);
+    throw new Error("Invalid Redis URI");
   }
 
   const tls = parsed.protocol.toLowerCase() === "rediss:";
@@ -51,7 +51,7 @@ export function parseRedisUrl(rawUrl: string): RedisUriParts {
       : rawHost || "localhost";
   const port = parsed.port ? Number(parsed.port) : 6379;
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`Invalid Redis port in URI: ${redactRedisUri(trimmed)}`);
+    throw new Error("Invalid Redis port in URI");
   }
 
   const username = parsed.username ? decodeUriPart(parsed.username) : undefined;

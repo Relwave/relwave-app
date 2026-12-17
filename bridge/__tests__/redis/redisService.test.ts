@@ -24,6 +24,7 @@ function createMockPipeline() {
     sadd: jest.fn(() => pipe),
     zadd: jest.fn(() => pipe),
     expire: jest.fn(() => pipe),
+    pexpire: jest.fn(() => pipe),
     exec: jest.fn(async () => queue),
     _setResults(results: Array<[unknown, unknown]>) {
       queue.length = 0;
@@ -35,6 +36,7 @@ function createMockPipeline() {
 
 function createMockRedisClient() {
   const pipeline = createMockPipeline();
+  const multi = createMockPipeline();
   const client: any = {
     status: "ready",
     connect: jest.fn(async () => undefined),
@@ -44,6 +46,10 @@ function createMockRedisClient() {
     smembers: jest.fn(async () => []),
     set: jest.fn(async () => "OK"),
     del: jest.fn(async () => 0),
+    exists: jest.fn(async () => 0),
+    watch: jest.fn(async () => "OK"),
+    unwatch: jest.fn(async () => "OK"),
+    pttl: jest.fn(async () => -1),
     persist: jest.fn(async () => 1),
     expire: jest.fn(async () => 1),
     hset: jest.fn(async () => 1),
@@ -59,7 +65,9 @@ function createMockRedisClient() {
     info: jest.fn(async () => ""),
     call: jest.fn(async () => "OK"),
     pipeline: jest.fn(() => pipeline),
+    multi: jest.fn(() => multi),
     _pipeline: pipeline,
+    _multi: multi,
   };
   return client;
 }
@@ -425,6 +433,7 @@ describe("RedisService & RedisHandlers", () => {
 
     expect(redisConnector.getOrCreateRedisClient).toHaveBeenCalledWith(
       expect.objectContaining({ host: "127.0.0.1", port: 6379, db: 3 }),
+      "cli",
     );
     expect(mockClient.call).toHaveBeenCalledWith("GET", "foo key");
     expect(readRes).toEqual({
@@ -491,6 +500,111 @@ describe("RedisService & RedisHandlers", () => {
     expect(rpc.sendError).toHaveBeenCalledWith(12, {
       code: "REDIS_ERROR",
       message: "Auth error on redis://<credentials>@10.0.0.5:6379/0",
+    });
+  });
+
+  test("setKey inspects pipeline.exec() errors across collection types", async () => {
+    mockClient._pipeline.exec.mockResolvedValueOnce(null);
+    await expect(
+      service.setKey("redis-db-1", { key: "h1", type: "hash", value: { a: "1" } }),
+    ).rejects.toThrow("Redis pipeline execution was aborted");
+
+    mockClient._pipeline.exec.mockResolvedValueOnce([
+      [null, 1],
+      [new Error("WRONGTYPE Operation against a key holding the wrong kind of value"), null],
+    ]);
+    await expect(
+      service.setKey("redis-db-1", { key: "l1", type: "list", value: ["x"] }),
+    ).rejects.toThrow("WRONGTYPE");
+  });
+
+  test("setKey supports atomic preserveTtl and createOnly on strings and collections", async () => {
+    // String preserveTtl -> KEEPTTL
+    await service.setKey("redis-db-1", {
+      key: "s1",
+      type: "string",
+      value: "updated",
+      preserveTtl: true,
+    });
+    expect(mockClient.set).toHaveBeenCalledWith("s1", "updated", "KEEPTTL");
+
+    // String createOnly -> NX, throws KEY_EXISTS on null
+    mockClient.set.mockResolvedValueOnce(null);
+    await expect(
+      service.setKey("redis-db-1", {
+        key: "s2",
+        type: "string",
+        value: "v",
+        ttlSeconds: 30,
+        createOnly: true,
+      }),
+    ).rejects.toMatchObject({ code: "KEY_EXISTS" });
+    expect(mockClient.set).toHaveBeenCalledWith("s2", "v", "EX", 30, "NX");
+
+    // Collection preserveTtl -> reads PTTL and applies PEXPIRE
+    mockClient.pttl.mockResolvedValueOnce(45000);
+    await service.setKey("redis-db-1", {
+      key: "h1",
+      type: "hash",
+      value: { f: "v" },
+      preserveTtl: true,
+    });
+    expect(mockClient._pipeline.del).toHaveBeenCalledWith("h1");
+    expect(mockClient._pipeline.pexpire).toHaveBeenCalledWith("h1", 45000);
+
+    // Collection createOnly -> WATCH + EXISTS + MULTI (never DEL)
+    mockClient.del.mockClear();
+    mockClient._pipeline.del.mockClear();
+    mockClient.exists.mockResolvedValueOnce(1);
+    await expect(
+      service.setKey("redis-db-1", {
+        key: "set1",
+        type: "set",
+        value: ["a"],
+        createOnly: true,
+      }),
+    ).rejects.toMatchObject({ code: "KEY_EXISTS" });
+    expect(mockClient.watch).toHaveBeenCalledWith("set1");
+    expect(mockClient.unwatch).toHaveBeenCalled();
+    expect(mockClient._pipeline.del).not.toHaveBeenCalled();
+
+    // Collection createOnly succeeds when key does not exist
+    mockClient.exists.mockResolvedValueOnce(0);
+    mockClient._multi._setResults([[null, 1]]);
+    await service.setKey("redis-db-1", {
+      key: "z1",
+      type: "zset",
+      value: [{ member: "m1", score: 10 }],
+      createOnly: true,
+    });
+    expect(mockClient._multi.zadd).toHaveBeenCalledWith("z1", 10, "m1");
+  });
+
+  test("RedisHandlers.handleMutateCollection maps frontend op payload and preserves type/action", async () => {
+    const rpc = {
+      sendResponse: jest.fn(),
+      sendError: jest.fn(),
+    };
+    const logger = { error: jest.fn() } as any;
+    const handlers = new RedisHandlers(rpc, logger, service);
+
+    await handlers.handleMutateCollection(
+      { dbId: "redis-db-1", key: "user:1", op: "hset", field: "role", value: "admin" },
+      20,
+    );
+    expect(mockClient.hset).toHaveBeenCalledWith("user:1", "role", "admin");
+    expect(rpc.sendResponse).toHaveBeenCalledWith(20, { ok: true, key: "user:1" });
+
+    await handlers.handleMutateCollection(
+      { dbId: "redis-db-1", key: "board", op: "zadd", value: "alice", score: 99 },
+      21,
+    );
+    expect(mockClient.zadd).toHaveBeenCalledWith("board", 99, "alice");
+
+    await handlers.handleMutateCollection({ dbId: "redis-db-1", key: "k", op: "bogus_op" }, 22);
+    expect(rpc.sendError).toHaveBeenCalledWith(22, {
+      code: "VALIDATION_ERROR",
+      message: "Unsupported collection op: bogus_op",
     });
   });
 });

@@ -386,4 +386,80 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
       expect(snapshot.health.message).not.toContain("topsecret");
     });
   });
+
+  describe("RedisPubSubService lifecycle & teardown races", () => {
+    test("retains withConnection lease until unsubscribe, end, or closeForDatabase", async () => {
+      const subClient = createMockSubscriberClient();
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      let leaseActive = false;
+      const leaseTrackingDbService = {
+        withConnection: jest.fn(async (_dbId: string, op: any) => {
+          leaseActive = true;
+          try {
+            return await op(mockCfg, mockDbRecord, DBType.REDIS);
+          } finally {
+            leaseActive = false;
+          }
+        }),
+      } as unknown as DatabaseService;
+
+      const pubSub = new RedisPubSubService(leaseTrackingDbService);
+      const subRes = await pubSub.subscribe(
+        { dbId: "redis-db-1", channels: ["events"] },
+        () => undefined,
+      );
+
+      // Lease must still be active after subscribe() returns
+      expect(leaseActive).toBe(true);
+
+      await pubSub.unsubscribe({ subscriptionId: subRes.subscriptionId });
+      // Allow microtask queue to flush finally() in withConnection
+      await Promise.resolve();
+      expect(leaseActive).toBe(false);
+    });
+
+    test("aborts pending subscription when closeForDatabase runs during connect/subscribe", async () => {
+      const subClient = createMockSubscriberClient();
+      let resolveSubscribe!: (val: number) => void;
+      subClient.subscribe = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveSubscribe = resolve;
+          }),
+      );
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      let leaseActive = false;
+      const leaseTrackingDbService = {
+        withConnection: jest.fn(async (_dbId: string, op: any) => {
+          leaseActive = true;
+          try {
+            return await op(mockCfg, mockDbRecord, DBType.REDIS);
+          } finally {
+            leaseActive = false;
+          }
+        }),
+      } as unknown as DatabaseService;
+
+      const pubSub = new RedisPubSubService(leaseTrackingDbService);
+      const subscribePromise = pubSub.subscribe(
+        { dbId: "redis-db-1", channels: ["events"] },
+        () => undefined,
+      );
+
+      // Wait for ensureConnected microtask so client.subscribe is in flight
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await pubSub.closeForDatabase("redis-db-1");
+      resolveSubscribe(1);
+
+      await expect(subscribePromise).rejects.toThrow("Subscription cancelled during teardown");
+      expect(pubSub.getActiveSubscriptionCount()).toBe(0);
+      expect(subClient.disconnect).toHaveBeenCalled();
+      await Promise.resolve();
+      expect(leaseActive).toBe(false);
+    });
+  });
 });

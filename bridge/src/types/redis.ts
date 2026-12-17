@@ -7,6 +7,7 @@ export interface RedisConfig {
   password?: string;
   db?: number;
   tls?: boolean;
+  tlsServerName?: string;
   url?: string;
   readOnly?: boolean;
   ssh?: SSHConfig;

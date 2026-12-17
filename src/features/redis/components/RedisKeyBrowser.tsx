@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -31,6 +31,7 @@ import type { RedisKeySummary } from "@/services/bridge/redis";
 import { cn } from "@/lib/utils";
 
 export interface RedisKeyBrowserProps {
+  dbId?: string;
   dbIndex: number;
   onDbIndexChange: (db: number) => void;
   keys: RedisKeySummary[];
@@ -55,6 +56,7 @@ export interface RedisKeyBrowserProps {
 const DB_INDICES = Array.from({ length: 16 }, (_, i) => i);
 
 export function RedisKeyBrowser({
+  dbId,
   dbIndex,
   onDbIndexChange,
   keys,
@@ -79,6 +81,27 @@ export function RedisKeyBrowser({
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
   const [isDeletingSelected, setIsDeletingSelected] = useState(false);
+
+  useEffect(() => {
+    setCheckedKeys(new Set());
+  }, [dbId, dbIndex]);
+
+  useEffect(() => {
+    setCheckedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const visibleKeys = new Set(keys.map((k) => k.key));
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (visibleKeys.has(k)) {
+          next.add(k);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [keys]);
 
   const treeNodes = useMemo(
     () => buildRedisKeyTree(keys, viewMode === "tree" ? ":" : ""),

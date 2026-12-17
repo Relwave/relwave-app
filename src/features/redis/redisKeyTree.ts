@@ -1,5 +1,7 @@
 import type { RedisKeySummary } from "@/services/bridge/redis";
 
+export const MAX_TREE_DEPTH = 16;
+
 export interface RedisKeyFolderNode {
   kind: "folder";
   id: string;
@@ -90,7 +92,8 @@ export function buildRedisKeyTree(keys: RedisKeySummary[], delimiter = ":"): Red
     }
 
     let current = root;
-    for (let i = 0; i < segments.length - 1; i++) {
+    const folderDepth = Math.min(segments.length - 1, MAX_TREE_DEPTH);
+    for (let i = 0; i < folderDepth; i++) {
       const seg = segments[i] || "(empty)";
       const prefix = segments.slice(0, i + 1).join(delimiter);
       let next = current.folders.get(prefix);
@@ -101,7 +104,8 @@ export function buildRedisKeyTree(keys: RedisKeySummary[], delimiter = ":"): Red
       current = next;
     }
 
-    const leafName = segments[segments.length - 1] || "(empty)";
+    const remaining = segments.slice(folderDepth);
+    const leafName = remaining.length === 1 ? remaining[0] || "(empty)" : remaining.join(delimiter);
     current.leaves.push({
       kind: "key",
       id: `key:${item.key}`,

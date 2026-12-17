@@ -61,11 +61,12 @@ describe("redisUri utilities", () => {
     expect(() => parseRedisUrl("http://user:secret@localhost:6379")).toThrow(
       /Invalid Redis URI scheme/,
     );
-    expect(() => parseRedisUrl("redis://user:supersecret@:badport")).toThrow(/<credentials>@/);
+    expect(() => parseRedisUrl("redis://user:supersecret@:badport")).toThrow(/Invalid Redis URI/);
     try {
       parseRedisUrl("redis://user:supersecret@:badport");
     } catch (err) {
       expect((err as Error).message).not.toContain("supersecret");
+      expect((err as Error).message).not.toContain("badport");
     }
   });
 
@@ -127,5 +128,9 @@ describe("redisUri utilities", () => {
     const safe = safeRedisError(err);
     expect(safe).not.toContain("hunter2");
     expect(safe).toBe("ECONNREFUSED rediss://<credentials>@redis.internal:6380/2");
+
+    const malformed = redactRedisUri("ERR connect redis://:secret/x@host:6379");
+    expect(malformed).not.toContain("secret");
+    expect(malformed).toBe("ERR connect redis://<credentials>@host:6379");
   });
 });

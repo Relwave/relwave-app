@@ -44,6 +44,8 @@ export interface RedisSetKeyRequest {
   type: RedisKeyType;
   value: unknown;
   ttl?: number;
+  preserveTtl?: boolean;
+  createOnly?: boolean;
   db?: number;
 }
 

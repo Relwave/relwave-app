@@ -9,7 +9,13 @@ import {
   cleanupStaleBuilderResources,
 } from "../../src/services/connectionBuilder";
 import { ConnectionPool } from "../../src/services/connectionPool";
-import { closeAllRedisClients, getRedisClientKey } from "../../src/connectors/redis";
+import {
+  closeAllRedisClients,
+  createRedisClient,
+  getOrCreateRedisClient,
+  getRedisClientKey,
+} from "../../src/connectors/redis";
+import { sshTunnelServiceInstance } from "../../src/services/sshTunnelService";
 
 describe("Redis connection lifecycle", () => {
   afterEach(async () => {
@@ -113,8 +119,10 @@ describe("Redis connection lifecycle", () => {
     const disconnectSpy = jest.spyOn(client, "disconnect");
     await pool.invalidate("temp-id");
 
-    // Ensure key is deterministic without password
-    expect(getRedisClientKey(cfg)).toBe("redis://127.0.0.1:6398/0");
+    // Ensure key is deterministic without leaking password
+    const key = getRedisClientKey(cfg);
+    expect(key).toMatch(/^redis:\/\/127\.0\.0\.1:6398\/0#auth=[0-9a-f]{12}$/);
+    expect(getRedisClientKey(cfg)).toBe(key);
 
     const tunnelClose = jest.fn();
     await cleanupStaleBuilderResources({ close: tunnelClose }, cfg, DBType.REDIS, pool);
@@ -123,5 +131,75 @@ describe("Redis connection lifecycle", () => {
     expect(disconnectSpy).toHaveBeenCalled();
 
     pool.destroy();
+  });
+
+  test("getRedisClientKey and getOrCreateRedisClient isolate clients across credentials and CLI role", () => {
+    const cfgA: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6379,
+      db: 0,
+      username: "alice",
+      password: "secret-password-a",
+    };
+    const cfgB: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6379,
+      db: 0,
+      username: "alice",
+      password: "secret-password-b",
+    };
+
+    const keyA = getRedisClientKey(cfgA);
+    const keyB = getRedisClientKey(cfgB);
+    const cliKeyA = getRedisClientKey(cfgA, "cli");
+
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toContain("secret-password-a");
+    expect(keyB).not.toContain("secret-password-b");
+    expect(cliKeyA).not.toBe(keyA);
+
+    const clientA = getOrCreateRedisClient(cfgA);
+    const clientB = getOrCreateRedisClient(cfgB);
+    const cliClientA = getOrCreateRedisClient(cfgA, "cli");
+
+    expect(clientA).not.toBe(clientB);
+    expect(cliClientA).not.toBe(clientA);
+  });
+
+  test("SSH-tunneled TLS Redis preserves targetHost as tlsServerName for SNI", async () => {
+    const tunnelSpy = jest
+      .spyOn(sshTunnelServiceInstance, "createSSHTunnel")
+      .mockResolvedValue({ localPort: 54321, close: jest.fn() } as any);
+
+    try {
+      const built = await ConnectionBuilder.buildConnection(
+        {
+          host: "redis.prod.internal",
+          port: 6380,
+          tls: true,
+          ssh: {
+            host: "bastion.example.com",
+            port: 22,
+            username: "ec2-user",
+            authMethod: "privateKey",
+          },
+        },
+        "pw",
+        DBType.REDIS,
+      );
+
+      const cfg = built.config as RedisConfig;
+      expect(tunnelSpy).toHaveBeenCalled();
+      expect(cfg.host).toBe("127.0.0.1");
+      expect(cfg.port).toBe(54321);
+      expect(cfg.tls).toBe(true);
+      expect(cfg.tlsServerName).toBe("redis.prod.internal");
+
+      const client = createRedisClient(cfg);
+      expect(client.options.tls).toEqual({ servername: "redis.prod.internal" });
+      client.disconnect();
+    } finally {
+      tunnelSpy.mockRestore();
+    }
   });
 });

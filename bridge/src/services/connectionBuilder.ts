@@ -1,3 +1,4 @@
+import net from "net";
 import { DBType, DatabaseConfig } from "../types";
 import { SQLiteConfig } from "../types/sqlite";
 import { MongoConfig } from "../types/mongo";
@@ -143,6 +144,7 @@ export class ConnectionBuilder {
         );
         const host = "127.0.0.1";
         const port = tunnel.localPort;
+        const tlsServerName = tls && net.isIP(targetHost) === 0 ? targetHost : undefined;
         const url = buildRedisConnectionUri({
           host,
           port,
@@ -158,6 +160,7 @@ export class ConnectionBuilder {
           password,
           db: dbIndex,
           tls,
+          ...(tlsServerName ? { tlsServerName } : {}),
           url,
           readOnly,
           ssh: db.ssh,

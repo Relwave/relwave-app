@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import Redis, { type RedisOptions } from "ioredis";
 import type { RedisConfig, RedisDbStats } from "../types/redis";
 import type { DBStats, SchemaInfo, TableInfo } from "../types/common";
@@ -71,19 +72,26 @@ export function setRedisShuttingDown(val: boolean): void {
 }
 
 /** Build a credential-free canonical registry key for a Redis config. */
-export function getRedisClientKey(cfg: Partial<RedisConfig>): string {
+export function getRedisClientKey(
+  cfg: Partial<RedisConfig>,
+  role: "default" | "cli" = "default",
+): string {
   let host = cfg.host;
   let port = cfg.port;
   let username = cfg.username;
+  let password = cfg.password;
   let db = cfg.db;
   let tls = cfg.tls;
+  let parsedOk = false;
 
   if (cfg.url && isRedisUri(cfg.url)) {
     try {
       const parsed = parseRedisUrl(cfg.url);
+      parsedOk = true;
       host = host || parsed.host;
       port = port || parsed.port;
       if (username === undefined) username = parsed.username;
+      if (password === undefined) password = parsed.password;
       if (db === undefined) db = parsed.db;
       if (tls === undefined) tls = parsed.tls;
     } catch {
@@ -96,8 +104,14 @@ export function getRedisClientKey(cfg: Partial<RedisConfig>): string {
   const normalizedPort = port || 6379;
   const normalizedDb = db ?? 0;
   const userPart = username ? `${encodeURIComponent(username)}@` : "";
+  const sniPart = cfg.tlsServerName ? `#sni=${encodeURIComponent(cfg.tlsServerName)}` : "";
+  const authMaterial = parsedOk
+    ? `${username ?? ""}\0${password ?? ""}`
+    : `${username ?? ""}\0${password ?? ""}\0${cfg.url ?? ""}`;
+  const authDigest = createHash("sha256").update(authMaterial).digest("hex").slice(0, 12);
+  const roleSuffix = role === "cli" ? "::cli" : "";
 
-  return `${scheme}://${userPart}${normalizedHost}:${normalizedPort}/${normalizedDb}`;
+  return `${scheme}://${userPart}${normalizedHost}:${normalizedPort}/${normalizedDb}${sniPart}#auth=${authDigest}${roleSuffix}`;
 }
 
 /** Create a new `ioredis` client configured with RelWave's connection defaults. */
@@ -111,7 +125,7 @@ export function createRedisClient(cfg: RedisConfig): Redis {
   };
 
   if (cfg.tls) {
-    baseOptions.tls = {};
+    baseOptions.tls = cfg.tlsServerName ? { servername: cfg.tlsServerName } : {};
   }
 
   const client = cfg.url
@@ -137,11 +151,14 @@ export function createRedisClient(cfg: RedisConfig): Redis {
 }
 
 /** Get an existing pooled `Redis` client or create and register a new one. */
-export function getOrCreateRedisClient(cfg: RedisConfig): Redis {
+export function getOrCreateRedisClient(
+  cfg: RedisConfig,
+  role: "default" | "cli" = "default",
+): Redis {
   if (isRedisShuttingDown) {
     throw new Error("Bridge is shutting down: Redis client acquisition rejected");
   }
-  const key = getRedisClientKey(cfg);
+  const key = getRedisClientKey(cfg, role);
   let client = clientRegistry.get(key);
   if (!client || client.status === "end") {
     client = createRedisClient(cfg);
@@ -182,8 +199,10 @@ export async function closeRedisClient(clientOrCfg: Redis | RedisConfig): Promis
     return;
   }
 
-  const key = getRedisClientKey(clientOrCfg);
-  await closeRedisClientByKey(key);
+  await Promise.all([
+    closeRedisClientByKey(getRedisClientKey(clientOrCfg, "default")),
+    closeRedisClientByKey(getRedisClientKey(clientOrCfg, "cli")),
+  ]);
 }
 
 /** Close and remove a pooled Redis client by its canonical key. */

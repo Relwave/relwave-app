@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
@@ -84,6 +84,7 @@ export function RedisWorkspacePanel({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState<boolean>(false);
   const [newKeyOpen, setNewKeyOpen] = useState<boolean>(false);
+  const scanGenerationRef = useRef<number>(0);
 
   useEffect(() => {
     setDbIndex(initialDbIndex);
@@ -116,6 +117,7 @@ export function RedisWorkspacePanel({
   const loadKeysPage = useCallback(
     async (opts: { reset: boolean; nextCursor?: string }) => {
       if (!dbId) return;
+      const generation = opts.reset ? ++scanGenerationRef.current : scanGenerationRef.current;
       if (opts.reset) {
         setScanLoading(true);
       } else {
@@ -133,6 +135,8 @@ export function RedisWorkspacePanel({
           type: typeFilter === "all" ? undefined : typeFilter,
         });
 
+        if (generation !== scanGenerationRef.current) return;
+
         setCursor(res.cursor);
         setHasMore(res.hasMore);
         setKeys((prev) => {
@@ -148,11 +152,14 @@ export function RedisWorkspacePanel({
           return merged;
         });
       } catch (err) {
+        if (generation !== scanGenerationRef.current) return;
         const message = err instanceof Error ? err.message : "Failed to scan Redis keys";
         setScanError(message);
       } finally {
-        setScanLoading(false);
-        setScanLoadingMore(false);
+        if (generation === scanGenerationRef.current) {
+          setScanLoading(false);
+          setScanLoadingMore(false);
+        }
       }
     },
     [appliedPattern, dbId, dbIndex, typeFilter],
@@ -161,6 +168,9 @@ export function RedisWorkspacePanel({
   useEffect(() => {
     setSelectedKey(null);
     void loadKeysPage({ reset: true });
+    return () => {
+      scanGenerationRef.current += 1;
+    };
   }, [loadKeysPage]);
 
   const {
@@ -219,11 +229,11 @@ export function RedisWorkspacePanel({
     }
   };
 
-  const handleSaveString = async (key: string, value: string, ttl?: number) => {
+  const handleSaveString = async (key: string, value: string) => {
     if (isReadOnly) return;
     setIsMutating(true);
     try {
-      await setRedisKey({ dbId, key, type: "string", value, ttl, db: dbIndex });
+      await setRedisKey({ dbId, key, type: "string", value, preserveTtl: true, db: dbIndex });
       toast.success(`Saved ${key}`);
       await refetchKeyDetail();
     } catch (err) {
@@ -253,11 +263,12 @@ export function RedisWorkspacePanel({
     type: RedisKeyType;
     value: unknown;
     ttl?: number;
+    createOnly?: boolean;
   }) => {
     if (isReadOnly) return;
     setIsMutating(true);
     try {
-      await setRedisKey({ dbId, db: dbIndex, ...params });
+      await setRedisKey({ dbId, db: dbIndex, createOnly: true, ...params });
       toast.success(`Created key ${params.key}`);
       await loadKeysPage({ reset: true });
       setSelectedKey(params.key);
@@ -356,6 +367,7 @@ export function RedisWorkspacePanel({
           <div className="flex h-full min-h-0">
             <div className="w-[340px] shrink-0 overflow-hidden">
               <RedisKeyBrowser
+                dbId={dbId}
                 dbIndex={dbIndex}
                 onDbIndexChange={(nextDb) => setDbIndex(nextDb)}
                 keys={keys}

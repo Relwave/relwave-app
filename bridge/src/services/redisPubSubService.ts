@@ -46,6 +46,15 @@ interface SubscriptionEntry {
   client: Redis;
   channels: Set<string>;
   patterns: Set<string>;
+  releaseLease: () => void;
+}
+
+interface PendingSubscription {
+  subscriptionId: string;
+  dbId: string;
+  aborted: boolean;
+  client?: Redis;
+  releaseLease?: () => void;
 }
 
 interface CodedError extends Error {
@@ -91,6 +100,9 @@ async function disconnectSubscriberClient(client: Redis): Promise<void> {
 
 export class RedisPubSubService {
   private subscriptions = new Map<string, SubscriptionEntry>();
+  private pendingSubscriptions = new Map<string, PendingSubscription>();
+  private dbTeardownEpochs = new Map<string, number>();
+  private teardownEpoch = 0;
 
   constructor(private dbService?: DatabaseService) {}
 
@@ -101,6 +113,7 @@ export class RedisPubSubService {
   /**
    * Open a dedicated `ioredis` subscriber connection and subscribe to channels and/or patterns.
    * Never reuses the pooled command client, because `SUBSCRIBE`/`PSUBSCRIBE` enters Pub/Sub mode.
+   * Retains the `withConnection` lease (and any SSH tunnel) for the lifetime of the subscription.
    */
   async subscribe(
     params: RedisPubSubSubscribeParams,
@@ -120,75 +133,162 @@ export class RedisPubSubService {
       );
     }
 
-    const cfg = await this.getDbService().withConnection(dbId, async (conn, _dbRecord, dbType) => {
+    const startEpoch = this.teardownEpoch;
+    const startDbEpoch = this.dbTeardownEpochs.get(dbId) ?? 0;
+    const subscriptionId = randomUUID();
+    const pending: PendingSubscription = {
+      subscriptionId,
+      dbId,
+      aborted: false,
+    };
+    this.pendingSubscriptions.set(subscriptionId, pending);
+
+    const isAborted = (): boolean =>
+      pending.aborted ||
+      this.teardownEpoch !== startEpoch ||
+      (this.dbTeardownEpochs.get(dbId) ?? 0) !== startDbEpoch;
+
+    let readySettled = false;
+    let resolveReady!: (res: RedisPubSubSubscribeResult) => void;
+    let rejectReady!: (err: unknown) => void;
+    const readyPromise = new Promise<RedisPubSubSubscribeResult>((resolve, reject) => {
+      resolveReady = (res) => {
+        if (!readySettled) {
+          readySettled = true;
+          resolve(res);
+        }
+      };
+      rejectReady = (err) => {
+        if (!readySettled) {
+          readySettled = true;
+          reject(err);
+        }
+      };
+    });
+
+    const leaseTask = this.getDbService().withConnection(dbId, async (conn, _dbRecord, dbType) => {
       if (dbType !== DBType.REDIS) {
         throw createCodedError(
           "VALIDATION_ERROR",
           `Database is not a Redis connection (${dbType})`,
         );
       }
-      return conn as RedisConfig;
-    });
 
-    const subscriptionId = randomUUID();
-    const client = createRedisClient(cfg);
-
-    const entry: SubscriptionEntry = {
-      subscriptionId,
-      dbId,
-      client,
-      channels: new Set(channels),
-      patterns: new Set(patterns),
-    };
-
-    client.on("message", (channel: string, message: string) => {
-      notify("redis.pubsub.message", {
-        subscriptionId,
-        dbId,
-        channel,
-        message,
-        timestamp: Date.now(),
+      let leaseReleased = false;
+      let resolveLease!: () => void;
+      const leasePromise = new Promise<void>((resolve) => {
+        resolveLease = resolve;
       });
-    });
+      const releaseLease = () => {
+        if (!leaseReleased) {
+          leaseReleased = true;
+          resolveLease();
+        }
+      };
+      pending.releaseLease = releaseLease;
 
-    client.on("pmessage", (pattern: string, channel: string, message: string) => {
-      notify("redis.pubsub.message", {
-        subscriptionId,
-        dbId,
-        channel,
-        pattern,
-        message,
-        timestamp: Date.now(),
-      });
-    });
-
-    client.on("end", () => {
-      if (this.subscriptions.get(subscriptionId) === entry) {
-        this.subscriptions.delete(subscriptionId);
+      if (isAborted()) {
+        releaseLease();
+        throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
       }
+
+      const cfg = conn as RedisConfig;
+      const client = createRedisClient(cfg);
+      pending.client = client;
+
+      const entry: SubscriptionEntry = {
+        subscriptionId,
+        dbId,
+        client,
+        channels: new Set(channels),
+        patterns: new Set(patterns),
+        releaseLease,
+      };
+
+      client.on("message", (channel: string, message: string) => {
+        notify("redis.pubsub.message", {
+          subscriptionId,
+          dbId,
+          channel,
+          message,
+          timestamp: Date.now(),
+        });
+      });
+
+      client.on("pmessage", (pattern: string, channel: string, message: string) => {
+        notify("redis.pubsub.message", {
+          subscriptionId,
+          dbId,
+          channel,
+          pattern,
+          message,
+          timestamp: Date.now(),
+        });
+      });
+
+      client.on("end", () => {
+        if (this.subscriptions.get(subscriptionId) === entry) {
+          this.subscriptions.delete(subscriptionId);
+        }
+        releaseLease();
+      });
+
+      try {
+        await ensureConnected(client);
+        if (isAborted()) {
+          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+        }
+        if (channels.length > 0) {
+          await client.subscribe(...channels);
+        }
+        if (isAborted()) {
+          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+        }
+        if (patterns.length > 0) {
+          await client.psubscribe(...patterns);
+        }
+        if (isAborted()) {
+          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+        }
+      } catch (err) {
+        this.pendingSubscriptions.delete(subscriptionId);
+        await disconnectSubscriberClient(client);
+        releaseLease();
+        if (
+          err &&
+          typeof err === "object" &&
+          "code" in err &&
+          (err as CodedError).code === "REDIS_PUBSUB_ERROR"
+        ) {
+          throw err;
+        }
+        throw createCodedError("REDIS_PUBSUB_ERROR", safeRedisError(err));
+      }
+
+      this.pendingSubscriptions.delete(subscriptionId);
+      this.subscriptions.set(subscriptionId, entry);
+
+      resolveReady({
+        subscriptionId,
+        dbId,
+        channels,
+        patterns,
+      });
+
+      await leasePromise;
+    });
+
+    leaseTask.catch((err) => {
+      this.pendingSubscriptions.delete(subscriptionId);
+      pending.releaseLease?.();
+      rejectReady(err);
     });
 
     try {
-      await ensureConnected(client);
-      if (channels.length > 0) {
-        await client.subscribe(...channels);
-      }
-      if (patterns.length > 0) {
-        await client.psubscribe(...patterns);
-      }
-    } catch (err) {
-      await disconnectSubscriberClient(client);
-      throw createCodedError("REDIS_PUBSUB_ERROR", safeRedisError(err));
+      return await readyPromise;
+    } finally {
+      this.pendingSubscriptions.delete(subscriptionId);
     }
-
-    this.subscriptions.set(subscriptionId, entry);
-
-    return {
-      subscriptionId,
-      dbId,
-      channels,
-      patterns,
-    };
   }
 
   /**
@@ -295,14 +395,37 @@ export class RedisPubSubService {
 
   /** Cleanly unsubscribe and close all subscriber connections associated with a database. */
   async closeForDatabase(dbId: string): Promise<void> {
+    this.dbTeardownEpochs.set(dbId, (this.dbTeardownEpochs.get(dbId) ?? 0) + 1);
+    const pendingTeardowns: Array<Promise<void>> = [];
+    for (const pending of this.pendingSubscriptions.values()) {
+      if (pending.dbId === dbId) {
+        pending.aborted = true;
+        if (pending.client) {
+          pendingTeardowns.push(disconnectSubscriberClient(pending.client));
+        }
+        pending.releaseLease?.();
+      }
+    }
     const matching = Array.from(this.subscriptions.values()).filter((e) => e.dbId === dbId);
-    await Promise.allSettled(matching.map((entry) => this.closeEntry(entry)));
+    await Promise.allSettled([
+      ...pendingTeardowns,
+      ...matching.map((entry) => this.closeEntry(entry)),
+    ]);
   }
 
   /** Cleanly unsubscribe and close all active subscriber connections. */
   async closeAll(): Promise<void> {
+    this.teardownEpoch++;
+    const pendingTeardowns: Array<Promise<void>> = [];
+    for (const pending of this.pendingSubscriptions.values()) {
+      pending.aborted = true;
+      if (pending.client) {
+        pendingTeardowns.push(disconnectSubscriberClient(pending.client));
+      }
+      pending.releaseLease?.();
+    }
     const all = Array.from(this.subscriptions.values());
-    await Promise.allSettled(all.map((entry) => this.closeEntry(entry)));
+    await Promise.allSettled([...pendingTeardowns, ...all.map((entry) => this.closeEntry(entry))]);
   }
 
   /** Return active subscription count (for diagnostics/testing). */
@@ -331,6 +454,7 @@ export class RedisPubSubService {
       entry.channels.clear();
       entry.patterns.clear();
       await disconnectSubscriberClient(entry.client);
+      entry.releaseLease();
     }
   }
 }

@@ -32,6 +32,7 @@ export interface NewRedisKeyDialogProps {
     type: RedisKeyType;
     value: unknown;
     ttl?: number;
+    createOnly?: boolean;
   }) => Promise<void>;
 }
 
@@ -105,9 +106,13 @@ export function NewRedisKeyDialog({
     }
 
     setError(null);
-    await onCreateKey({ key: trimmedKey, type: keyType, value, ttl });
-    resetForm();
-    onOpenChange(false);
+    try {
+      await onCreateKey({ key: trimmedKey, type: keyType, value, ttl, createOnly: true });
+      resetForm();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create key");
+    }
   };
 
   return (
