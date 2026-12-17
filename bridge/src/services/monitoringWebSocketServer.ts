@@ -4,6 +4,7 @@ import { DBType } from "../types";
 import { DatabaseService } from "./databaseService";
 import { MonitoringService } from "./monitoringService";
 import { Logger } from "pino";
+import { safeRedisError } from "../utils/redisUri";
 
 const { WebSocketServer } = require("ws");
 
@@ -92,7 +93,15 @@ export class MonitoringWebSocketServer {
 
       try {
         const { conn, dbType } = await this.dbService.getDatabaseConnection(dbId);
-        if (![DBType.POSTGRES, DBType.MYSQL, DBType.MARIADB, DBType.CLICKHOUSE].includes(dbType)) {
+        if (
+          ![
+            DBType.POSTGRES,
+            DBType.MYSQL,
+            DBType.MARIADB,
+            DBType.CLICKHOUSE,
+            DBType.REDIS,
+          ].includes(dbType)
+        ) {
           socket.send(
             JSON.stringify({
               type: "unsupported",
@@ -109,7 +118,7 @@ export class MonitoringWebSocketServer {
         socket.send(
           JSON.stringify({
             type: "error",
-            message: error?.message || String(error),
+            message: safeRedisError(error),
           }),
         );
       }

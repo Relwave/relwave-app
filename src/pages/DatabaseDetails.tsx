@@ -104,6 +104,7 @@ const DatabaseDetail = () => {
   });
 
   const dbKind = getDatabaseKind(databaseType);
+  const isSql = Boolean(databaseType) && dbKind === "sql";
   const isNosql = dbKind === "nosql";
   const isKv = dbKind === "kv";
   const isNonSql = dbKind !== "sql";
@@ -155,9 +156,9 @@ const DatabaseDetail = () => {
   }, [isNosql, queryClient]);
 
   // Project sync
-  const { data: schemaData, refetch: refetchSchema } = useFullSchema(isNonSql ? undefined : dbId);
+  const { data: schemaData, refetch: refetchSchema } = useFullSchema(isSql ? dbId : undefined);
   const { projectId, importAnalysis, importAnalysisLoading, refetchImportAnalysis } =
-    useProjectSync(isNonSql ? undefined : dbId, isNonSql ? undefined : (schemaData ?? undefined));
+    useProjectSync(isSql ? dbId : undefined, isSql ? (schemaData ?? undefined) : undefined);
   const { data: nonSqlProject } = useProjectByDatabaseId(isNonSql ? dbId : undefined);
   const effectiveProjectId = isNonSql ? (nonSqlProject?.id ?? null) : projectId;
   const { data: projectDir } = useProjectDir(effectiveProjectId ?? undefined);
@@ -165,7 +166,7 @@ const DatabaseDetail = () => {
 
   // Migrations
   const { data: migrationsResponse } = useMigrations(
-    isNonSql ? undefined : dbId,
+    isSql ? dbId : undefined,
     projectId ?? undefined,
   );
   const migrationsData = migrationsResponse?.migrations || { local: [], applied: [] };

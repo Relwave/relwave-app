@@ -124,6 +124,20 @@ export interface RedisServerInfo {
   }>;
 }
 
+export interface RedisSlowlogEntry {
+  id: number;
+  timestamp: number;
+  durationUs: number;
+  args: string[];
+  clientAddr?: string;
+  clientName?: string;
+}
+
+export interface RedisSlowlogResult {
+  entries: RedisSlowlogEntry[];
+  totalLen: number;
+}
+
 interface CodedError extends Error {
   code?: string;
 }
@@ -734,6 +748,64 @@ export class RedisService {
         result,
         durationMs,
         classification,
+      };
+    });
+  }
+
+  /** Fetch recent slowlog entries (`SLOWLOG GET <count>`) and total slowlog length (`SLOWLOG LEN`). */
+  async getSlowlog(dbId: string, count = 50): Promise<RedisSlowlogResult> {
+    if (
+      count !== undefined &&
+      (typeof count !== "number" || !Number.isFinite(count) || count < 1)
+    ) {
+      throw createCodedError("VALIDATION_ERROR", "Slowlog count must be a positive number");
+    }
+    const resolvedCount = Math.min(Math.floor(count), 1000);
+
+    return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
+      assertRedisDbType(dbType);
+      const client = await this.getClient(conn as RedisConfig);
+
+      const [rawEntries, rawLen] = await Promise.all([
+        client.call("SLOWLOG", "GET", resolvedCount),
+        client.call("SLOWLOG", "LEN"),
+      ]);
+
+      const entries: RedisSlowlogEntry[] = [];
+      if (Array.isArray(rawEntries)) {
+        for (const item of rawEntries) {
+          if (!Array.isArray(item)) continue;
+          const rawArgs = Array.isArray(item[3]) ? item[3] : [];
+          const args = rawArgs.map((arg: unknown) =>
+            Buffer.isBuffer(arg) ? arg.toString("utf8") : String(arg),
+          );
+          const clientAddr =
+            item[4] !== undefined && item[4] !== null
+              ? Buffer.isBuffer(item[4])
+                ? item[4].toString("utf8")
+                : String(item[4])
+              : "";
+          const clientName =
+            item[5] !== undefined && item[5] !== null
+              ? Buffer.isBuffer(item[5])
+                ? item[5].toString("utf8")
+                : String(item[5])
+              : "";
+
+          entries.push({
+            id: Number(item[0] ?? 0),
+            timestamp: Number(item[1] ?? 0),
+            durationUs: Number(item[2] ?? 0),
+            args,
+            ...(clientAddr ? { clientAddr } : {}),
+            ...(clientName ? { clientName } : {}),
+          });
+        }
+      }
+
+      return {
+        entries,
+        totalLen: Number(rawLen ?? 0) || 0,
       };
     });
   }

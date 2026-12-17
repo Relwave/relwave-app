@@ -1,4 +1,4 @@
-import { bridgeRequest } from "./bridgeClient";
+import { bridgeRequest, onBridgeNotification } from "./bridgeClient";
 
 export type RedisKeyType = "string" | "hash" | "list" | "set" | "zset" | "stream" | "none" | string;
 
@@ -163,6 +163,98 @@ export async function executeRedisCommand(
   return bridgeRequest("redis.executeCommand", params);
 }
 
+export interface RedisSlowlogEntry {
+  id: number;
+  timestamp: number;
+  durationUs: number;
+  command?: string;
+  args: string[];
+  clientAddr?: string;
+  clientAddress?: string;
+  clientName?: string;
+}
+
+export interface RedisSlowlogResult {
+  entries: RedisSlowlogEntry[];
+  totalLen?: number;
+}
+
+export interface RedisPubSubMessage {
+  subscriptionId: string;
+  dbId: string;
+  channel: string;
+  pattern?: string;
+  message: string;
+  timestamp: number;
+}
+
+export interface RedisPubSubSubscribeResult {
+  subscriptionId: string;
+  channels: string[];
+  patterns: string[];
+}
+
+export interface RedisPubSubUnsubscribeResult {
+  ok: boolean;
+  subscriptionId: string;
+  channels?: string[];
+  patterns?: string[];
+}
+
+export interface RedisPubSubPublishResult {
+  receivers: number;
+}
+
 export async function getRedisServerInfo(dbId: string, db?: number): Promise<RedisServerInfo> {
   return bridgeRequest("redis.getServerInfo", db !== undefined ? { dbId, db } : { dbId });
+}
+
+export async function getRedisSlowlog(dbId: string, count?: number): Promise<RedisSlowlogResult> {
+  return bridgeRequest("redis.getSlowlog", count !== undefined ? { dbId, count } : { dbId });
+}
+
+export async function subscribeRedisPubSub(
+  dbId: string,
+  channels?: string[],
+  patterns?: string[],
+): Promise<RedisPubSubSubscribeResult> {
+  return bridgeRequest("redis.pubsubSubscribe", {
+    dbId,
+    ...(channels ? { channels } : {}),
+    ...(patterns ? { patterns } : {}),
+  });
+}
+
+export async function unsubscribeRedisPubSub(
+  subscriptionId: string,
+  channels?: string[],
+  patterns?: string[],
+): Promise<RedisPubSubUnsubscribeResult> {
+  return bridgeRequest("redis.pubsubUnsubscribe", {
+    subscriptionId,
+    ...(channels ? { channels } : {}),
+    ...(patterns ? { patterns } : {}),
+  });
+}
+
+export async function publishRedisPubSub(
+  dbId: string,
+  channel: string,
+  message: string,
+): Promise<RedisPubSubPublishResult> {
+  return bridgeRequest("redis.pubsubPublish", { dbId, channel, message });
+}
+
+export function onRedisPubSubMessage(handler: (msg: RedisPubSubMessage) => void): () => void {
+  const handleEvent = (msg: RedisPubSubMessage | undefined) => {
+    if (msg && typeof msg === "object") {
+      handler(msg);
+    }
+  };
+  const unsubPrimary = onBridgeNotification<RedisPubSubMessage>("redis.pubsubMessage", handleEvent);
+  const unsubAlt = onBridgeNotification<RedisPubSubMessage>("redis.pubsub.message", handleEvent);
+  return () => {
+    unsubPrimary();
+    unsubAlt();
+  };
 }

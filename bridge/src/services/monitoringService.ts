@@ -4,9 +4,16 @@ import { DBType } from "../types";
 import { MySQLConfig } from "../types/mysql";
 import { PGConfig } from "../types/postgres";
 import { ClickHouseConfig } from "../types/clickhouse";
+import { RedisConfig } from "../types/redis";
 import { createPoolConfig as createMySQLPoolConfig } from "../connectors/mysql";
 import { createPoolConfig as createMariaDBPoolConfig, MariaDBConfig } from "../connectors/mariadb";
 import { getClient as getClickHouseClient } from "../connectors/clickhouse";
+import {
+  ensureConnected as ensureRedisConnected,
+  getOrCreateRedisClient,
+  parseRedisInfo,
+  safeRedisError,
+} from "../connectors/redis";
 
 export interface MonitoringActiveQuery {
   id: string | number;
@@ -35,6 +42,15 @@ export interface MonitoringSnapshot {
   };
   cacheHitRatio: number | null;
   activeQueries: MonitoringActiveQuery[];
+  redis?: {
+    connectedClients: number;
+    usedMemoryBytes: number;
+    usedMemoryHuman?: string;
+    instantaneousOpsPerSec: number;
+    keyspaceHits: number;
+    keyspaceMisses: number;
+    uptimeSeconds: number;
+  };
 }
 
 type CounterSample = {
@@ -46,7 +62,11 @@ export class MonitoringService {
   private previousTotals = new Map<string, CounterSample>();
 
   async getSnapshot(dbId: string, conn: any, dbType: DBType): Promise<MonitoringSnapshot> {
-    if (![DBType.POSTGRES, DBType.MYSQL, DBType.MARIADB, DBType.CLICKHOUSE].includes(dbType)) {
+    if (
+      ![DBType.POSTGRES, DBType.MYSQL, DBType.MARIADB, DBType.CLICKHOUSE, DBType.REDIS].includes(
+        dbType,
+      )
+    ) {
       throw new Error(`Monitoring is not supported for ${dbType}`);
     }
 
@@ -60,6 +80,10 @@ export class MonitoringService {
 
     if (dbType === DBType.CLICKHOUSE) {
       return this.getClickHouseSnapshot(dbId, conn as ClickHouseConfig);
+    }
+
+    if (dbType === DBType.REDIS) {
+      return this.getRedisSnapshot(dbId, conn as RedisConfig);
     }
 
     throw new Error(`Monitoring is not supported for ${dbType}`);
@@ -370,6 +394,61 @@ export class MonitoringService {
       };
     } catch (error: any) {
       return this.emptySnapshot(DBType.CLICKHOUSE, error?.message || String(error));
+    }
+  }
+
+  private async getRedisSnapshot(dbId: string, cfg: RedisConfig): Promise<MonitoringSnapshot> {
+    const startedAt = Date.now();
+    try {
+      const client = getOrCreateRedisClient(cfg);
+      await ensureRedisConnected(client);
+      await client.ping();
+      const latencyMs = Date.now() - startedAt;
+
+      const infoText = await client.info();
+      const info = parseRedisInfo(infoText);
+
+      const connectedClients = Number(info.connected_clients || 0) || 0;
+      const maxClients = Number(info.maxclients || 0) || 0;
+      const usedMemoryBytes = Number(info.used_memory || 0) || 0;
+      const instantaneousOpsPerSec = Number(info.instantaneous_ops_per_sec || 0) || 0;
+      const totalCommandsProcessed = Number(info.total_commands_processed || 0) || 0;
+      const keyspaceHits = Number(info.keyspace_hits || 0) || 0;
+      const keyspaceMisses = Number(info.keyspace_misses || 0) || 0;
+      const uptimeSeconds = Number(info.uptime_in_seconds || 0) || 0;
+
+      const totalKeyspaceLookups = keyspaceHits + keyspaceMisses;
+      const cacheHitRatio =
+        totalKeyspaceLookups > 0
+          ? Number(((keyspaceHits / totalKeyspaceLookups) * 100).toFixed(2))
+          : null;
+
+      const computedRate = this.calculateRate(dbId, totalCommandsProcessed);
+      const qps = instantaneousOpsPerSec > 0 ? instantaneousOpsPerSec : computedRate;
+
+      return {
+        databaseType: DBType.REDIS,
+        sampledAt: new Date().toISOString(),
+        health: { ok: true, latencyMs },
+        connections: this.mapConnections(connectedClients, maxClients),
+        throughput: {
+          qps,
+          totalQueries: totalCommandsProcessed,
+        },
+        cacheHitRatio,
+        activeQueries: [],
+        redis: {
+          connectedClients,
+          usedMemoryBytes,
+          ...(info.used_memory_human ? { usedMemoryHuman: info.used_memory_human } : {}),
+          instantaneousOpsPerSec,
+          keyspaceHits,
+          keyspaceMisses,
+          uptimeSeconds,
+        },
+      };
+    } catch (error: unknown) {
+      return this.emptySnapshot(DBType.REDIS, safeRedisError(error));
     }
   }
 

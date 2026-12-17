@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  Clock,
   Database,
   HardDrive,
   KeyRound,
   Lock,
+  Radio,
   RefreshCw,
   Server,
   ShieldCheck,
@@ -20,6 +22,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NewRedisKeyDialog } from "@/features/redis/components/NewRedisKeyDialog";
 import { RedisCliConsole } from "@/features/redis/components/RedisCliConsole";
 import { RedisKeyBrowser } from "@/features/redis/components/RedisKeyBrowser";
+import { RedisPubSubPanel } from "@/features/redis/components/RedisPubSubPanel";
+import { RedisSlowlogPanel } from "@/features/redis/components/RedisSlowlogPanel";
 import { RedisValueViewer } from "@/features/redis/components/RedisValueViewer";
 import type { DatabaseStats } from "@/features/database/types";
 import { useDatabase } from "@/features/project/hooks/useDbQueries";
@@ -61,7 +65,9 @@ export function RedisWorkspacePanel({
   const { data: dbConn } = useDatabase(dbId);
   const initialDbIndex = dbConn?.db ?? (dbConn?.database ? Number(dbConn.database) || 0 : 0);
 
-  const [activeTab, setActiveTab] = useState<"keys" | "cli" | "info">("keys");
+  const [activeTab, setActiveTab] = useState<"keys" | "cli" | "pubsub" | "slowlog" | "info">(
+    "keys",
+  );
   const [dbIndex, setDbIndex] = useState<number>(initialDbIndex);
   const [pattern, setPattern] = useState<string>("*");
   const [appliedPattern, setAppliedPattern] = useState<string>("*");
@@ -317,7 +323,7 @@ export function RedisWorkspacePanel({
       {/* Top Tab Bar */}
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "keys" | "cli" | "info")}
+        onValueChange={(v) => setActiveTab(v as "keys" | "cli" | "pubsub" | "slowlog" | "info")}
         className="flex min-h-0 flex-1 flex-col gap-0"
       >
         <div className="border-b border-border px-5">
@@ -329,6 +335,14 @@ export function RedisWorkspacePanel({
             <TabsTrigger value="cli" className="gap-1.5">
               <Terminal className="h-3.5 w-3.5" />
               CLI Console
+            </TabsTrigger>
+            <TabsTrigger value="pubsub" className="gap-1.5">
+              <Radio className="h-3.5 w-3.5" />
+              Pub/Sub
+            </TabsTrigger>
+            <TabsTrigger value="slowlog" className="gap-1.5">
+              <Clock className="h-3.5 w-3.5" />
+              Slowlog
             </TabsTrigger>
             <TabsTrigger value="info" className="gap-1.5">
               <Server className="h-3.5 w-3.5" />
@@ -406,7 +420,17 @@ export function RedisWorkspacePanel({
           />
         </TabsContent>
 
-        {/* Tab 3: Server Info & Logical DBs */}
+        {/* Tab 3: Pub/Sub Inspector */}
+        <TabsContent value="pubsub" className="min-h-0 flex-1 overflow-hidden">
+          <RedisPubSubPanel dbId={dbId} isReadOnly={isReadOnly} />
+        </TabsContent>
+
+        {/* Tab 4: Slowlog */}
+        <TabsContent value="slowlog" className="min-h-0 flex-1 overflow-hidden">
+          <RedisSlowlogPanel dbId={dbId} />
+        </TabsContent>
+
+        {/* Tab 5: Server Info & Logical DBs */}
         <TabsContent value="info" className="min-h-0 flex-1 space-y-6 overflow-y-auto p-6">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Card>

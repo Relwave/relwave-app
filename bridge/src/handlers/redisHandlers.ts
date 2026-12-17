@@ -1,6 +1,7 @@
 import { Logger } from "pino";
 import { Rpc } from "../types";
 import { RedisService, redisServiceInstance } from "../services/redisService";
+import { RedisPubSubService, redisPubSubServiceInstance } from "../services/redisPubSubService";
 import { safeRedisError } from "../utils/redisUri";
 
 function isNonEmptyString(val: unknown): val is string {
@@ -12,6 +13,7 @@ export class RedisHandlers {
     private rpc: Rpc,
     private logger: Logger,
     private redisService: RedisService = redisServiceInstance,
+    private redisPubSubService: RedisPubSubService = redisPubSubServiceInstance,
   ) {}
 
   private sendRedisError(id: number | string, method: string, err: unknown): void {
@@ -189,6 +191,96 @@ export class RedisHandlers {
       this.rpc.sendResponse(id, result);
     } catch (err) {
       this.sendRedisError(id, "redis.executeCommand", err);
+    }
+  }
+
+  async handleGetSlowlog(params: any, id: number | string): Promise<void> {
+    try {
+      const { dbId, count } = params || {};
+      if (!isNonEmptyString(dbId)) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing or invalid required parameter: dbId",
+        });
+      }
+      if (
+        count !== undefined &&
+        (typeof count !== "number" || !Number.isFinite(count) || count < 1)
+      ) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Invalid parameter: count must be a positive number",
+        });
+      }
+      const result = await this.redisService.getSlowlog(dbId, count);
+      this.rpc.sendResponse(id, result);
+    } catch (err) {
+      this.sendRedisError(id, "redis.getSlowlog", err);
+    }
+  }
+
+  async handlePubSubSubscribe(params: any, id: number | string): Promise<void> {
+    try {
+      const { dbId, channels, patterns } = params || {};
+      const hasChannels =
+        Array.isArray(channels) && channels.some((c: unknown) => isNonEmptyString(c));
+      const hasPatterns =
+        Array.isArray(patterns) && patterns.some((p: unknown) => isNonEmptyString(p));
+
+      if (!isNonEmptyString(dbId) || (!hasChannels && !hasPatterns)) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing or invalid required parameters: dbId and channels/patterns",
+        });
+      }
+
+      const result = await this.redisPubSubService.subscribe(
+        { dbId, channels, patterns },
+        (method, payload) => {
+          this.rpc.sendNotification?.(method, payload);
+        },
+      );
+      this.rpc.sendResponse(id, result);
+    } catch (err) {
+      this.sendRedisError(id, "redis.pubsubSubscribe", err);
+    }
+  }
+
+  async handlePubSubUnsubscribe(params: any, id: number | string): Promise<void> {
+    try {
+      const { subscriptionId, channels, patterns } = params || {};
+      if (!isNonEmptyString(subscriptionId)) {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing or invalid required parameter: subscriptionId",
+        });
+      }
+
+      const result = await this.redisPubSubService.unsubscribe({
+        subscriptionId,
+        channels,
+        patterns,
+      });
+      this.rpc.sendResponse(id, result);
+    } catch (err) {
+      this.sendRedisError(id, "redis.pubsubUnsubscribe", err);
+    }
+  }
+
+  async handlePubSubPublish(params: any, id: number | string): Promise<void> {
+    try {
+      const { dbId, channel, message } = params || {};
+      if (!isNonEmptyString(dbId) || !isNonEmptyString(channel) || typeof message !== "string") {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Missing or invalid required parameters: dbId, channel, message",
+        });
+      }
+
+      const result = await this.redisPubSubService.publish(dbId, channel, message);
+      this.rpc.sendResponse(id, result);
+    } catch (err) {
+      this.sendRedisError(id, "redis.pubsubPublish", err);
     }
   }
 }

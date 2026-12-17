@@ -386,6 +386,12 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   );
   rpcRegister(rpc, "redis.getServerInfo", (p, id) => redisHandlers.handleGetServerInfo(p, id));
   rpcRegister(rpc, "redis.executeCommand", (p, id) => redisHandlers.handleExecuteCommand(p, id));
+  rpcRegister(rpc, "redis.getSlowlog", (p, id) => redisHandlers.handleGetSlowlog(p, id));
+  rpcRegister(rpc, "redis.pubsubSubscribe", (p, id) => redisHandlers.handlePubSubSubscribe(p, id));
+  rpcRegister(rpc, "redis.pubsubUnsubscribe", (p, id) =>
+    redisHandlers.handlePubSubUnsubscribe(p, id),
+  );
+  rpcRegister(rpc, "redis.pubsubPublish", (p, id) => redisHandlers.handlePubSubPublish(p, id));
 
   logger?.info("All RPC handlers registered successfully");
 }

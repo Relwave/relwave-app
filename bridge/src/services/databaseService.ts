@@ -505,6 +505,8 @@ export class DatabaseService {
 
   async deleteDatabase(id: string) {
     if (!id) throw new Error("Missing id");
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
+    await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
     await this.invalidateConnection(id);
     const res = await dbStoreInstance.deleteDB(id);
     if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
@@ -551,10 +553,12 @@ export class DatabaseService {
       } catch {}
     }
 
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
     const phase4Deadline = Date.now() + 100;
     await Promise.allSettled([
       closeAllMongoClients({ force: true, globalDeadline: phase4Deadline }),
       closeAllRedisClients(),
+      redisPubSubServiceInstance.closeAll(),
     ]);
 
     this.connectionPool.clear();
