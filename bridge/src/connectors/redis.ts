@@ -201,14 +201,14 @@ export async function closeAllRedisClients(): Promise<void> {
   await Promise.allSettled(entries.map(([, client]) => disconnectClient(client)));
 }
 
-async function ensureConnected(client: Redis): Promise<void> {
+export async function ensureConnected(client: Redis): Promise<void> {
   if (client.status === "ready") return;
   if (client.status === "wait") {
     await client.connect();
   }
 }
 
-function parseRedisInfo(infoText: string): Record<string, string> {
+export function parseRedisInfo(infoText: string): Record<string, string> {
   const result: Record<string, string> = {};
   for (const rawLine of infoText.split(/\r?\n/)) {
     const line = rawLine.trim();

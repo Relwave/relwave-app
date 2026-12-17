@@ -74,6 +74,27 @@ export interface RedisSetTtlResult {
   ttl: number;
 }
 
+export type RedisCollectionOp =
+  "hset" | "hdel" | "lpush" | "rpush" | "lset" | "lrem" | "sadd" | "srem" | "zadd" | "zrem";
+
+export interface RedisMutateCollectionRequest {
+  dbId: string;
+  key: string;
+  op: RedisCollectionOp;
+  db?: number;
+  field?: string;
+  value?: string;
+  index?: number;
+  score?: number;
+  count?: number;
+}
+
+export interface RedisMutateCollectionResult {
+  ok: boolean;
+  key: string;
+  op: RedisCollectionOp;
+}
+
 export interface RedisExecuteCommandRequest {
   dbId: string;
   command: string;
@@ -131,12 +152,18 @@ export async function setRedisTtl(params: RedisSetTtlRequest): Promise<RedisSetT
   return bridgeRequest("redis.setTtl", params);
 }
 
+export async function mutateRedisCollection(
+  params: RedisMutateCollectionRequest,
+): Promise<RedisMutateCollectionResult> {
+  return bridgeRequest("redis.mutateCollection", params);
+}
+
 export async function executeRedisCommand(
   params: RedisExecuteCommandRequest,
 ): Promise<RedisExecuteCommandResult> {
   return bridgeRequest("redis.executeCommand", params);
 }
 
-export async function getRedisServerInfo(dbId: string): Promise<RedisServerInfo> {
-  return bridgeRequest("redis.getServerInfo", { dbId });
+export async function getRedisServerInfo(dbId: string, db?: number): Promise<RedisServerInfo> {
+  return bridgeRequest("redis.getServerInfo", db !== undefined ? { dbId, db } : { dbId });
 }

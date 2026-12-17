@@ -16,6 +16,7 @@ import { ProjectHandlers } from "./handlers/projectHandlers";
 import { GitHandlers } from "./handlers/gitHandlers";
 import { GitAdvancedHandlers } from "./handlers/gitAdvancedHandlers";
 import { MonitoringHandlers } from "./handlers/monitoringHandlers";
+import { RedisHandlers } from "./handlers/redisHandlers";
 import { ObsidianHandlers } from "./handlers/obsidianHandlers";
 import { ObsidianExportService } from "./services/obsidian/obsidianExportService";
 import { discoveryService } from "./services/discoveryService";
@@ -67,6 +68,7 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
     mongoRelationshipEngine,
   });
   const obsidianHandlers = new ObsidianHandlers(rpc, logger, obsidianExportService);
+  const redisHandlers = new RedisHandlers(rpc, logger);
 
   // ==========================================
   // SESSION MANAGEMENT HANDLERS
@@ -370,6 +372,19 @@ export function registerDbHandlers(rpc: Rpc, logger: Logger, sessions: SessionMa
   );
   rpcRegister(rpc, "obsidian.export", (p, id) => obsidianHandlers.handleExport(p, id));
   rpcRegister(rpc, "obsidian.getStatus", (p, id) => obsidianHandlers.handleGetStatus(p, id));
+
+  // ==========================================
+  // REDIS HANDLERS
+  // ==========================================
+  rpcRegister(rpc, "redis.scanKeys", (p, id) => redisHandlers.handleScanKeys(p, id));
+  rpcRegister(rpc, "redis.getKey", (p, id) => redisHandlers.handleGetKey(p, id));
+  rpcRegister(rpc, "redis.setKey", (p, id) => redisHandlers.handleSetKey(p, id));
+  rpcRegister(rpc, "redis.deleteKeys", (p, id) => redisHandlers.handleDeleteKeys(p, id));
+  rpcRegister(rpc, "redis.setTtl", (p, id) => redisHandlers.handleSetTtl(p, id));
+  rpcRegister(rpc, "redis.mutateCollection", (p, id) =>
+    redisHandlers.handleMutateCollection(p, id),
+  );
+  rpcRegister(rpc, "redis.getServerInfo", (p, id) => redisHandlers.handleGetServerInfo(p, id));
 
   logger?.info("All RPC handlers registered successfully");
 }
