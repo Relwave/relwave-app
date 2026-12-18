@@ -25,13 +25,13 @@ import { RedisKeyBrowser } from "@/features/redis/components/RedisKeyBrowser";
 import { RedisPubSubPanel } from "@/features/redis/components/RedisPubSubPanel";
 import { RedisSlowlogPanel } from "@/features/redis/components/RedisSlowlogPanel";
 import { RedisValueViewer } from "@/features/redis/components/RedisValueViewer";
-import type { DatabaseStats } from "@/features/database/types";
 import { useDatabase } from "@/features/project/hooks/useDbQueries";
 import { DatabaseLogo } from "@/lib/databases";
 import { databaseService } from "@/services/bridge/database";
 import {
   deleteRedisKeys,
   getRedisKey,
+  getRedisServerInfo,
   mutateRedisCollection,
   scanRedisKeys,
   setRedisKey,
@@ -47,14 +47,12 @@ interface RedisWorkspacePanelProps {
   isReadOnly?: boolean;
 }
 
-interface RedisStatsPayload extends DatabaseStats {
-  version?: string;
-  dbSizeFormatted?: string;
-  opsPerSec?: number;
-  connectedClients?: number;
-  usedMemoryBytes?: number;
-  keyCount?: number;
-  isOffline?: boolean;
+function formatMemoryBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / Math.pow(1024, idx);
+  return `${value >= 10 || idx === 0 ? value.toFixed(0) : value.toFixed(2)} ${units[idx]}`;
 }
 
 export function RedisWorkspacePanel({
@@ -94,10 +92,11 @@ export function RedisWorkspacePanel({
     data: stats,
     isLoading: statsLoading,
     isFetching: statsFetching,
+    isError: statsError,
     refetch: refetchStats,
   } = useQuery({
-    queryKey: ["redisStats", dbId],
-    queryFn: () => databaseService.getDataBaseStats(dbId) as Promise<RedisStatsPayload>,
+    queryKey: ["redisServerInfo", dbId, dbIndex],
+    queryFn: () => getRedisServerInfo(dbId, dbIndex),
     enabled: !!dbId,
     retry: false,
   });
@@ -185,7 +184,7 @@ export function RedisWorkspacePanel({
     retry: false,
   });
 
-  const isOffline = Boolean(stats?.isOffline || (logicalDbs as { isOffline?: boolean }).isOffline);
+  const isOffline = Boolean(statsError || (logicalDbs as { isOffline?: boolean }).isOffline);
   const isRefreshing = statsFetching || dbsFetching;
   const hasTls = Boolean(dbConn?.tls);
 
@@ -423,7 +422,11 @@ export function RedisWorkspacePanel({
         </TabsContent>
 
         {/* Tab 2: Interactive Redis CLI Console */}
-        <TabsContent value="cli" className="min-h-0 flex-1 overflow-hidden">
+        <TabsContent
+          value="cli"
+          forceMount
+          className="min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
+        >
           <RedisCliConsole
             dbId={dbId}
             dbIndex={dbIndex}
@@ -433,7 +436,11 @@ export function RedisWorkspacePanel({
         </TabsContent>
 
         {/* Tab 3: Pub/Sub Inspector */}
-        <TabsContent value="pubsub" className="min-h-0 flex-1 overflow-hidden">
+        <TabsContent
+          value="pubsub"
+          forceMount
+          className="min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
+        >
           <RedisPubSubPanel dbId={dbId} isReadOnly={isReadOnly} />
         </TabsContent>
 
@@ -451,7 +458,11 @@ export function RedisWorkspacePanel({
                   <Server className="h-3.5 w-3.5" /> Version
                 </CardDescription>
                 <CardTitle className="font-mono text-lg">
-                  {statsLoading ? "…" : stats?.version || "—"}
+                  {statsLoading
+                    ? "…"
+                    : stats?.version && stats.version !== "unknown"
+                      ? stats.version
+                      : "—"}
                 </CardTitle>
               </CardHeader>
             </Card>
@@ -462,7 +473,7 @@ export function RedisWorkspacePanel({
                   <KeyRound className="h-3.5 w-3.5" /> Total Keys
                 </CardDescription>
                 <CardTitle className="font-mono text-lg tabular-nums">
-                  {statsLoading ? "…" : (stats?.keyCount ?? 0).toLocaleString()}
+                  {statsLoading ? "…" : (stats?.totalKeys ?? 0).toLocaleString()}
                 </CardTitle>
               </CardHeader>
             </Card>
@@ -473,7 +484,9 @@ export function RedisWorkspacePanel({
                   <HardDrive className="h-3.5 w-3.5" /> Used Memory
                 </CardDescription>
                 <CardTitle className="font-mono text-lg tabular-nums">
-                  {statsLoading ? "…" : stats?.dbSizeFormatted || "0 B"}
+                  {statsLoading
+                    ? "…"
+                    : stats?.usedMemoryHuman || formatMemoryBytes(stats?.usedMemoryBytes)}
                 </CardTitle>
               </CardHeader>
             </Card>

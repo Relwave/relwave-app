@@ -23,7 +23,7 @@ import {
   formatPubSubPayload,
   formatPubSubTimestamp,
   parsePubSubTargets,
-} from "@/features/redis/redisPhase5Utils";
+} from "@/features/redis/redisTelemetryUtils";
 import {
   onRedisPubSubEnded,
   onRedisPubSubMessage,
@@ -308,6 +308,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     try {
       const res = await publishRedisPubSub(dbId, channel, publishPayload);
       setLastPublishInfo({ channel, receivers: res.receivers });
+      setPublishPayload("");
       toast.success(
         `Published to ${channel} (${res.receivers} receiver${res.receivers === 1 ? "" : "s"})`,
       );
@@ -479,8 +480,11 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
           <Button
             size="sm"
             variant={prettyJson ? "secondary" : "ghost"}
+            aria-pressed={prettyJson}
             onClick={() => setPrettyJson((prev) => !prev)}
-            className="h-7 gap-1.5 text-xs"
+            className={`h-7 gap-1.5 text-xs ${
+              prettyJson ? "border border-primary/40 bg-primary/10 text-primary" : ""
+            }`}
           >
             <Braces className="h-3.5 w-3.5" />
             Pretty JSON
@@ -529,7 +533,8 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
           <div className="space-y-2">
             {filteredMessages.map((msg) => {
               const formatted = formatPubSubPayload(msg.message, prettyJson);
-              const isMultiline = formatted.text.includes("\n") || formatted.text.length > 140;
+              const isMultiline =
+                formatted.text.split("\n").length > 10 || formatted.text.length > 500;
               const isExpanded = Boolean(expandedIds[msg.uid]);
 
               return (
@@ -581,7 +586,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
 
                   <pre
                     className={`mt-1.5 font-mono text-[11px] break-all whitespace-pre-wrap text-foreground ${
-                      isMultiline && !isExpanded ? "line-clamp-3" : ""
+                      isMultiline && !isExpanded ? "line-clamp-8" : ""
                     }`}
                   >
                     {formatted.text}
@@ -619,6 +624,12 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
           <Input
             value={publishChannel}
             onChange={(e) => setPublishChannel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void handlePublish();
+              }
+            }}
             placeholder="Channel name"
             aria-label="Publish channel"
             disabled={isReadOnly || isPublishing}
@@ -627,6 +638,12 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
           <Textarea
             value={publishPayload}
             onChange={(e) => setPublishPayload(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handlePublish();
+              }
+            }}
             placeholder='Payload (e.g. {"event":"order.created"})'
             aria-label="Publish payload"
             disabled={isReadOnly || isPublishing}

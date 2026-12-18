@@ -10,7 +10,7 @@ import {
   formatSlowlogTimestamp,
   getSlowlogSeverity,
   parsePubSubTargets,
-} from "@/features/redis/redisPhase5Utils";
+} from "@/features/redis/redisTelemetryUtils";
 import type { RedisPubSubMessage } from "@/services/bridge/redis";
 
 describe("Slowlog formatting helpers", () => {

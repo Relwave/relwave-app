@@ -24,7 +24,7 @@ import {
   formatSlowlogDuration,
   formatSlowlogTimestamp,
   getSlowlogSeverity,
-} from "@/features/redis/redisPhase5Utils";
+} from "@/features/redis/redisTelemetryUtils";
 import { getRedisSlowlog } from "@/services/bridge/redis";
 
 export interface RedisSlowlogPanelProps {

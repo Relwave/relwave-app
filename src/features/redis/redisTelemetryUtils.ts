@@ -1,3 +1,4 @@
+import { formatJsonLossless } from "@/features/redis/redisJsonFormat";
 import type { RedisPubSubMessage } from "@/services/bridge/redis";
 
 export type SlowlogSeverity = "normal" | "warn" | "critical";
@@ -91,17 +92,33 @@ export function formatPubSubPayload(
   const trimmed = message.trim();
   const looksLikeJson =
     (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"));
+    (trimmed.startsWith("[") && trimmed.endsWith("]")) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"'));
 
   if (!looksLikeJson) {
     return { text: message, isJson: false };
   }
 
   try {
-    const parsed: unknown = JSON.parse(trimmed);
+    let candidate = trimmed;
+    let parsed: unknown = JSON.parse(candidate);
+    if (typeof parsed === "string") {
+      const inner = parsed.trim();
+      if (
+        (inner.startsWith("{") && inner.endsWith("}")) ||
+        (inner.startsWith("[") && inner.endsWith("]"))
+      ) {
+        candidate = inner;
+        parsed = JSON.parse(candidate);
+      }
+    }
     if (parsed !== null && typeof parsed === "object") {
       return {
-        text: prettyJson ? JSON.stringify(parsed, null, 2) : message,
+        text: prettyJson
+          ? formatJsonLossless(candidate)
+          : candidate.includes("\n")
+            ? JSON.stringify(parsed)
+            : message,
         isJson: true,
       };
     }
