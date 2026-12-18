@@ -61,9 +61,9 @@ This document outlines the strategic vision, prioritized milestones, and archite
 
 ### Phase 3: Exploratory & Long-Term (v2.0)
 
-- [ ] **Key-Value Engine Support (Redis Connector):**
-  - Integrate Redis as an in-memory key-value database using the established `connectorRegistry` pattern.
-  - Dedicated key explorer, TTL monitor, and Pub/Sub debugger.
+- [x] **Key-Value Engine Support (Redis Connector):**
+  - Integrate Redis as an in-memory key-value database using the established `connectorRegistry` pattern (`ioredis`, `"kv"` `DatabaseKind`).
+  - Dedicated non-blocking `SCAN` key explorer, type-aware value editors, TTL monitor, safe CLI console, Slowlog viewer, and Pub/Sub inspector.
 - [ ] **WebAssembly (WASM) Embedded Connectors:**
   - Compile SQLite and DuckDB to WebAssembly to allow instant in-memory querying without spawning the sidecar bridge process.
 - [x] **Bi-Directional Database Migrations Generator:**

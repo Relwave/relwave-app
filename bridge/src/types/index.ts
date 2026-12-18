@@ -19,6 +19,7 @@ export * from "./clickhouse";
 export * from "./mongo";
 export * from "./mongoMigration";
 export * from "./mongoBulk";
+export * from "./redis";
 export * from "./ai";
 export * from "./schemaDiff";
 export * from "./performance";
@@ -32,6 +33,7 @@ export enum DBType {
   DUCKDB = "duckdb",
   CLICKHOUSE = "clickhouse",
   MONGODB = "mongodb",
+  REDIS = "redis",
 }
 
 export type Rpc = {

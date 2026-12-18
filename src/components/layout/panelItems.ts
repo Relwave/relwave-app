@@ -3,8 +3,6 @@ import {
   Database,
   Search,
   GitBranch,
-  GitCommitHorizontal,
-  Layers,
   Terminal,
   History,
   Network,
@@ -14,6 +12,7 @@ import {
   GitBranchPlus,
   FolderTree,
   Sheet,
+  KeyRound,
 } from "lucide-react";
 import { getDatabaseKind } from "@/lib/databases";
 
@@ -31,7 +30,8 @@ export type PanelType =
   | "mongo-aggregation"
   | "mongo-migrations"
   | "mongo-relationships"
-  | "mongo-bulk";
+  | "mongo-bulk"
+  | "redis-workspace";
 
 function supportsMonitoring(databaseType?: string) {
   const type = databaseType?.toLowerCase();
@@ -49,7 +49,16 @@ export function getDatabasePanelItems(databaseType?: string): Array<{
   label: string;
   panel: PanelType;
 }> {
-  if (getDatabaseKind(databaseType) === "nosql") {
+  const kind = getDatabaseKind(databaseType);
+
+  if (kind === "kv") {
+    return [
+      { icon: KeyRound, label: "Key-Value Workspace", panel: "redis-workspace" },
+      { icon: GitBranchPlus, label: "Git Status", panel: "git-status" },
+    ];
+  }
+
+  if (kind === "nosql") {
     return [
       { icon: Sheet, label: "Data View", panel: "data" },
       { icon: Terminal, label: "Query Workspace", panel: "mongo-workspace" },

@@ -19,7 +19,7 @@ import {
 import { sessionService } from "@/services/bridge/session";
 import { queryService } from "@/services/bridge/query";
 import { analyticsService } from "@/services/analytics";
-import { isDocumentDatabase } from "@/lib/databases";
+import { getDatabaseKind } from "@/lib/databases";
 
 interface UseDatabaseDetailsOptions {
   dbId: string | undefined;
@@ -69,9 +69,9 @@ export function useDatabaseDetails({
   const { data: dbDetails } = useDatabase(dbId);
   const databaseName = dbDetails?.name || "Database";
   const databaseType = dbDetails?.type;
-  const isNosql = isDocumentDatabase(databaseType);
+  const isSql = Boolean(databaseType) && getDatabaseKind(databaseType) === "sql";
 
-  const { data: schemas = [] } = useSchemaNames(dbId, !isNosql);
+  const { data: schemas = [] } = useSchemaNames(dbId, isSql);
   const [selectedSchema, setSelectedSchema] = useState<string>("public");
 
   // Auto-select first schema if current one is invalid
@@ -92,7 +92,7 @@ export function useDatabaseDetails({
     refetch: refetchTables,
     isRefetching: isRefetchingTables,
     error: tablesFetchError,
-  } = useTables(dbId, selectedSchema, !isNosql);
+  } = useTables(dbId, selectedSchema, isSql);
 
   // Transform tables data
   const tables: TableInfo[] = tablesData.map((item: any) => ({
@@ -111,7 +111,13 @@ export function useDatabaseDetails({
     isLoading: isLoadingTableData,
     isFetching: isFetchingTableData,
     error: tableFetchError,
-  } = useTableData(dbId, selectedTable?.schema, selectedTable?.name, currentPage, pageSize);
+  } = useTableData(
+    isSql ? dbId : undefined,
+    selectedTable?.schema,
+    selectedTable?.name,
+    currentPage,
+    pageSize,
+  );
 
   // Prefetch utilities
   const { prefetchNextPage } = usePrefetch();
@@ -120,7 +126,7 @@ export function useDatabaseDetails({
   const { invalidateTable, invalidateDatabase } = useInvalidateCache();
 
   // Full schema for column metadata fallback
-  const { data: fullSchema } = useFullSchema(isNosql ? undefined : dbId);
+  const { data: fullSchema } = useFullSchema(isSql ? dbId : undefined);
   const selectedTableColumns = useMemo(() => {
     if (!fullSchema?.schemas || !selectedTable) return [];
     const schema = fullSchema.schemas.find((s) => s.name === selectedTable.schema);
@@ -193,9 +199,9 @@ export function useDatabaseDetails({
   );
 
   const fetchTables = useCallback(async () => {
-    if (isNosql) return;
+    if (!isSql) return;
     await refetchTables();
-  }, [refetchTables, isNosql]);
+  }, [refetchTables, isSql]);
 
   const refetchTableData = useCallback(() => {
     if (!dbId || !selectedTable) return;

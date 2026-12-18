@@ -377,10 +377,10 @@ export class MigrationHandlers {
       }
 
       const { dbType } = await this.dbService.getDatabaseConnection(dbId);
-      if (dbType === "mongodb") {
+      if (dbType === "mongodb" || dbType === "redis") {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
-          message: "Migrations are not supported for MongoDB databases",
+          message: `Migrations are not supported for ${dbType === "redis" ? "Redis" : "MongoDB"} databases`,
         });
       }
       const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
@@ -424,10 +424,10 @@ export class MigrationHandlers {
       }
 
       const { dbType } = await this.dbService.getDatabaseConnection(dbId);
-      if (dbType === "mongodb") {
+      if (dbType === "mongodb" || dbType === "redis") {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
-          message: "Migrations are not supported for MongoDB databases",
+          message: `Migrations are not supported for ${dbType === "redis" ? "Redis" : "MongoDB"} databases`,
         });
       }
       const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);
@@ -478,10 +478,10 @@ export class MigrationHandlers {
       }
 
       const { conn, dbType } = await this.dbService.getDatabaseConnection(dbId);
-      if (dbType === "mongodb") {
+      if (dbType === "mongodb" || dbType === "redis") {
         return this.rpc.sendError(id, {
           code: "BAD_REQUEST",
-          message: "Migrations are not supported for MongoDB databases",
+          message: `Migrations are not supported for ${dbType === "redis" ? "Redis" : "MongoDB"} databases`,
         });
       }
       const migrationsDir = await this.resolveSqlMigrationsDir(dbId, projectId);

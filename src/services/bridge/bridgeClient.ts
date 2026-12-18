@@ -32,6 +32,30 @@ export function onConnectionStateChange(listener: ConnectionStateListener): () =
   return () => connectionStateListeners.delete(listener);
 }
 
+/**
+ * Subscribe to JSON-RPC notifications emitted by the bridge (`bridge:<method>`).
+ * Returns an unsubscribe cleanup function.
+ */
+export function onBridgeNotification<T = unknown>(
+  method: string,
+  handler: (params: T) => void,
+): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+
+  const eventName = `bridge:${method}`;
+  const listener = (event: Event) => {
+    const customEvent = event as CustomEvent<T>;
+    handler(customEvent.detail);
+  };
+
+  window.addEventListener(eventName, listener);
+  return () => {
+    window.removeEventListener(eventName, listener);
+  };
+}
+
 function notifyConnectionState(healthy: boolean) {
   if (connectionHealthy !== healthy) {
     console.log(`bridgeClient: Connection state changed: ${connectionHealthy} -> ${healthy}`);

@@ -7,10 +7,11 @@ import PostgresqlOriginal from "react-devicons/postgresql/original";
 import MysqlOriginal from "react-devicons/mysql/original";
 import MariadbOriginal from "react-devicons/mariadb/original";
 import SqliteOriginal from "react-devicons/sqlite/original";
+import RedisOriginal from "react-devicons/redis/original";
 
 export type SupportedDatabaseType = DatabaseType | "mariadb";
 
-export type DatabaseKind = "sql" | "nosql";
+export type DatabaseKind = "sql" | "nosql" | "kv";
 
 export interface DatatypeCategory {
   category: string;
@@ -29,7 +30,7 @@ export interface DatabaseConfig {
   icon: ReactNode;
   deviconClass?: string;
   kind?: DatabaseKind;
-  category: "Relational" | "Embedded" | "OLAP" | "Document";
+  category: "Relational" | "Embedded" | "OLAP" | "Document" | "Key-Value";
   description: string;
   defaultPort?: string;
   defaultUser?: string;
@@ -271,6 +272,41 @@ export const databases: DatabaseConfig[] = [
     ],
     icon: <MongodbOriginal size="100%" />,
   },
+  {
+    id: "redis",
+    type: "redis",
+    name: "Redis",
+    kind: "kv",
+    category: "Key-Value",
+    description: "In-memory key-value data store, cache, and message broker",
+    defaultPort: "6379",
+    defaultUser: "",
+    defaultDatabase: "0",
+    placeholderUrl: "redis://localhost:6379/0",
+    supportsSsl: true,
+    supportsSsh: true,
+    foreignKeySupport: {
+      supported: false,
+      notes: "Key-value data structure store; no relational foreign key constraints.",
+    },
+    acceptedDatatypes: [
+      {
+        category: "Redis Data Structures",
+        types: [
+          "String",
+          "Hash",
+          "List",
+          "Set",
+          "Sorted Set",
+          "Stream",
+          "Bitmap",
+          "HyperLogLog",
+          "Geospatial",
+        ],
+      },
+    ],
+    icon: <RedisOriginal size="100%" />,
+  },
 ];
 
 export const SUPPORTED_DATABASES = databases;
@@ -330,13 +366,21 @@ export function isDocumentDatabase(typeOrName?: string | null): boolean {
   return normalized === "mongodb";
 }
 
+export function isKeyValueDatabase(typeOrName?: string | null): boolean {
+  const normalized = typeOrName?.toLowerCase().trim();
+  return normalized === "redis";
+}
+
 export function getDatabaseKind(typeOrName?: string | null): DatabaseKind {
-  return isDocumentDatabase(typeOrName) ? "nosql" : "sql";
+  if (isKeyValueDatabase(typeOrName)) return "kv";
+  if (isDocumentDatabase(typeOrName)) return "nosql";
+  return "sql";
 }
 
 export function getDefaultColumnType(typeOrName?: string | null): string {
   const normalized = typeOrName?.toLowerCase().trim();
   if (normalized === "mongodb") return "string";
+  if (normalized === "redis") return "String";
   if (normalized === "clickhouse") return "String";
   if (normalized === "sqlite") return "INTEGER";
   return "VARCHAR";

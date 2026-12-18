@@ -11,6 +11,7 @@ import {
   DUCKDB_REQUIRED_FIELDS,
   CLICKHOUSE_REQUIRED_FIELDS,
   MONGODB_REQUIRED_FIELDS,
+  REDIS_REQUIRED_FIELDS,
   REQUIRED_FIELDS,
   SQLITE_REQUIRED_FIELDS,
 } from "../types";
@@ -21,6 +22,8 @@ import { projectService } from "@/services/bridge/project";
 import { analyticsService } from "@/services/analytics";
 import { useDeleteConnection } from "./useDeleteConnection";
 import { DatabaseConnection } from "@/features/database/types";
+import { parseRedisUrl } from "@/lib/parseConnectionUrl";
+import { buildRedisConnectionPayloadFields } from "../utils/redisConnectionPayload";
 
 export const useIndexPage = (bridgeReady: boolean) => {
   const navigate = useNavigate();
@@ -117,6 +120,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
     const isDuckDB = formData.type === "duckdb";
     const isClickHouse = formData.type === "clickhouse";
     const isMongo = formData.type === "mongodb";
+    const isRedis = formData.type === "redis";
 
     if (isClickHouse) {
       if (!formData.user) formData.user = "default";
@@ -133,11 +137,24 @@ export const useIndexPage = (bridgeReady: boolean) => {
             ? formData.url
               ? ["name", "type"]
               : MONGODB_REQUIRED_FIELDS
-            : REQUIRED_FIELDS;
+            : isRedis
+              ? formData.url
+                ? ["name", "type"]
+                : REDIS_REQUIRED_FIELDS
+              : REQUIRED_FIELDS;
     const missing = requiredFields.filter((field) => !formData[field as keyof typeof formData]);
 
     if (missing.length) {
       setConnectionError("Required fields: " + missing.join(", "));
+      return;
+    }
+
+    const parsedRedisUrl = isRedis && formData.url ? parseRedisUrl(formData.url) : null;
+    if (isRedis && formData.url && !parsedRedisUrl) {
+      const message =
+        "Invalid Redis URL. Expected redis:// or rediss:// with a valid DB index (0-15).";
+      setConnectionError(message);
+      toast.error(message);
       return;
     }
 
@@ -177,9 +194,10 @@ export const useIndexPage = (bridgeReady: boolean) => {
       const port = isFileBasedDB
         ? 0
         : parseInt(formData.port) ||
-          (isClickHouse ? (formData.ssl ? 8443 : 8123) : isMongo ? 27017 : 5432);
+          (isClickHouse ? (formData.ssl ? 8443 : 8123) : isMongo ? 27017 : isRedis ? 6379 : 5432);
 
-      const resolvedUrl = isMongo || isClickHouse ? formData.url || undefined : formData.url;
+      const resolvedUrl =
+        isMongo || isClickHouse || isRedis ? formData.url || undefined : formData.url;
 
       const payload: any = {
         ...rest,
@@ -191,6 +209,10 @@ export const useIndexPage = (bridgeReady: boolean) => {
             ? formData.sslmode || "require"
             : "disable",
       };
+
+      if (isRedis) {
+        Object.assign(payload, buildRedisConnectionPayloadFields(formData, parsedRedisUrl));
+      }
 
       if (useSsh) {
         // Only include the credential field that matches the selected auth method

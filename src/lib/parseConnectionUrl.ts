@@ -93,6 +93,44 @@ export function parseMongoUrl(url: string): ParsedConnectionUrl | null {
   };
 }
 
+export function parseRedisUrl(url: string): ParsedConnectionUrl | null {
+  try {
+    const originalUri = url.trim();
+    if (!/^rediss?:\/\//i.test(originalUri)) return null;
+
+    const parsed = new URL(originalUri);
+    const tls = parsed.protocol.toLowerCase() === "rediss:";
+    const host = parsed.hostname || "localhost";
+    const port = parsed.port || "6379";
+    const user = parsed.username ? decodeURIComponent(parsed.username) : "";
+    const password = parsed.password ? decodeURIComponent(parsed.password) : "";
+
+    const rawPath = parsed.pathname.replace(/^\//, "").trim();
+    let dbIndex = "0";
+    if (rawPath !== "") {
+      const n = Number(rawPath);
+      if (!Number.isInteger(n) || n < 0 || n > 15) {
+        return null;
+      }
+      dbIndex = String(n);
+    }
+
+    return {
+      type: "redis",
+      host,
+      port,
+      user,
+      password,
+      database: dbIndex,
+      ssl: tls,
+      sslmode: tls ? "require" : "",
+      originalUri,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function normalizeSqlitePathFromUrl(parsed: URL): string {
   const hostname = parsed.hostname || "";
   const pathname = parsed.pathname || "";
@@ -204,6 +242,10 @@ export function parseConnectionUrl(url: string): ParsedConnectionUrl | null {
 
     if (trimmed.startsWith("mongodb://") || trimmed.startsWith("mongodb+srv://")) {
       return parseMongoUrl(trimmed);
+    }
+
+    if (/^rediss?:\/\//i.test(trimmed)) {
+      return parseRedisUrl(trimmed);
     }
 
     const isExplicitOther =
@@ -329,6 +371,24 @@ export function buildConnectionUrl(params: {
     const db = params.database ? `/${encodeURIComponent(params.database)}` : "";
     const sslQuery = params.ssl ? "?tls=true" : "";
     return `mongodb://${auth}${host}${port}${db}${sslQuery}`;
+  }
+
+  if (params.type === "redis") {
+    if (params.originalUri) {
+      return params.originalUri;
+    }
+    const scheme = params.ssl ? "rediss" : "redis";
+    const auth = params.password
+      ? params.user
+        ? `${encodeURIComponent(params.user)}:${encodeURIComponent(params.password)}@`
+        : `:${encodeURIComponent(params.password)}@`
+      : params.user
+        ? `${encodeURIComponent(params.user)}@`
+        : "";
+    const host = params.host || "localhost";
+    const port = params.port ? `:${params.port}` : ":6379";
+    const dbIndex = params.database ? params.database : "0";
+    return `${scheme}://${auth}${host}${port}/${encodeURIComponent(dbIndex)}`;
   }
 
   if (params.type === "sqlite" || params.type === "duckdb") {

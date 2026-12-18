@@ -8,6 +8,12 @@ import {
   normalizeMongoUriMeta,
   buildMongoConnectionUri,
 } from "../utils/mongoUri";
+import {
+  isRedisUri,
+  extractRedisCredentials,
+  sanitizeRedisUri,
+  parseRedisUrl,
+} from "../utils/redisUri";
 import { dbStoreInstance } from "./dbStore";
 import { connectionPool, ConnectionPool } from "./connectionPool";
 import { keyringServiceInstance } from "./keyringService";
@@ -17,6 +23,12 @@ import {
   setMongoShuttingDown,
   safeMongoError,
 } from "../connectors/mongo";
+import {
+  getRedisClientKey,
+  closeAllRedisClients,
+  setRedisShuttingDown,
+  safeRedisError,
+} from "../connectors/redis";
 import logger from "./logger";
 
 export function isOfflineError(err: any): boolean {
@@ -43,7 +55,8 @@ export function isOfflineError(err: any): boolean {
     name === "MongoServerSelectionError" ||
     name === "MongoNetworkError" ||
     name === "MongoNetworkTimeoutError" ||
-    name === "MongoTopologyClosedError"
+    name === "MongoTopologyClosedError" ||
+    name === "MaxRetriesPerRequestError"
   ) {
     return true;
   }
@@ -140,6 +153,14 @@ export class DatabaseService {
               database: db.database,
             });
             this.connectionPool.registerBuildingClient(registeredClientKey);
+          } else if (dbType === DBType.REDIS && !db.ssh) {
+            const dbAny = db as any;
+            registeredClientKey = getRedisClientKey({
+              ...dbAny,
+              username: dbAny.username ?? db.user,
+              password: pwd ?? dbAny.password,
+            });
+            this.connectionPool.registerBuildingClient(registeredClientKey);
           }
 
           const res = await ConnectionBuilder.buildConnection(db, pwd, dbType);
@@ -148,6 +169,9 @@ export class DatabaseService {
 
           if (dbType === DBType.MONGODB && db.ssh && builtConfig) {
             registeredClientKey = getClientKey(builtConfig);
+            this.connectionPool.registerBuildingClient(registeredClientKey);
+          } else if (dbType === DBType.REDIS && db.ssh && builtConfig) {
+            registeredClientKey = getRedisClientKey(builtConfig);
             this.connectionPool.registerBuildingClient(registeredClientKey);
           }
 
@@ -170,6 +194,8 @@ export class DatabaseService {
 
             if (builtConfig && builtDbType === DBType.MONGODB) {
               await this.connectionPool.safeCloseMongoClient(builtConfig);
+            } else if (builtConfig && builtDbType === DBType.REDIS) {
+              await this.connectionPool.safeCloseRedisClient(builtConfig);
             }
 
             throw new Error(
@@ -202,7 +228,12 @@ export class DatabaseService {
 
   async withConnection<T>(
     dbId: string,
-    operation: (conn: any, db: any, dbType: DBType) => Promise<T>,
+    operation: (
+      conn: any,
+      db: any,
+      dbType: DBType,
+      registerRedisClientKey?: (clientKey: string) => void,
+    ) => Promise<T>,
   ): Promise<T> {
     if (this.isShuttingDown) {
       throw new Error("Bridge is shutting down: connection acquisition rejected");
@@ -219,16 +250,28 @@ export class DatabaseService {
     }
 
     const db = await dbStoreInstance.getDB(dbId);
+    const registerRedisClientKey = (clientKey: string) => {
+      this.connectionPool.registerRedisClientKeyForEntry(lease!.connection, clientKey);
+    };
 
     try {
-      return await operation(lease.connection.conn, db, lease.connection.dbType);
+      return await operation(
+        lease.connection.conn,
+        db,
+        lease.connection.dbType,
+        registerRedisClientKey,
+      );
     } catch (err: any) {
       if (this.isFatalConnectionError(err)) {
         try {
           await this.invalidateConnection(dbId);
         } catch (invalErr: any) {
           logger.error(
-            { dbId, err: safeMongoError(invalErr), originalErr: safeMongoError(err) },
+            {
+              dbId,
+              err: safeRedisError(safeMongoError(invalErr)),
+              originalErr: safeRedisError(safeMongoError(err)),
+            },
             "Failed to invalidate connection following fatal database operation error",
           );
         }
@@ -293,9 +336,10 @@ export class DatabaseService {
     );
     const isClickHouse = (payload.type as string | undefined)?.toLowerCase() === "clickhouse";
     const isMongo = (payload.type as string | undefined)?.toLowerCase() === "mongodb";
+    const isRedis = (payload.type as string | undefined)?.toLowerCase() === "redis";
     const required = isFileBasedDB
       ? ["name", "database", "type"]
-      : isClickHouse || isMongo
+      : isClickHouse || isMongo || isRedis
         ? ["name", "type"]
         : ["name", "host", "port", "user", "database", "type"];
     for (const field of required) {
@@ -353,6 +397,28 @@ export class DatabaseService {
       } else {
         payload = { ...payload, port: payload.port || 27017, database: payload.database || "" };
       }
+    } else if (isRedis) {
+      if (!payload.url && !payload.host) {
+        throw new Error("Missing required field: url");
+      }
+      if (payload.url && isRedisUri(payload.url)) {
+        const creds = extractRedisCredentials(payload.url);
+        const meta = parseRedisUrl(payload.url);
+        payload = {
+          ...payload,
+          url: sanitizeRedisUri(payload.url),
+          host: payload.host || meta.host,
+          port: payload.port || meta.port,
+          username: payload.username ?? creds.username,
+          db: payload.db ?? meta.db,
+          tls: payload.tls !== undefined ? payload.tls : meta.tls,
+        };
+        if (creds.password) {
+          payload = { ...payload, password: creds.password };
+        }
+      } else {
+        payload = { ...payload, port: payload.port || 6379, db: payload.db ?? 0 };
+      }
     }
 
     const res = await dbStoreInstance.addDB(payload as Parameters<typeof dbStoreInstance.addDB>[0]);
@@ -369,11 +435,13 @@ export class DatabaseService {
 
   async updateDatabase(id: string, payload: Record<string, any>) {
     if (!id) throw new Error("Missing id");
-    const isFileBasedDB = ["sqlite", "duckdb"].includes(
-      (payload.type as string | undefined)?.toLowerCase() || "",
-    );
-    const isClickHouse = (payload.type as string | undefined)?.toLowerCase() === "clickhouse";
-    const isMongo = (payload.type as string | undefined)?.toLowerCase() === "mongodb";
+    const existing = !payload.type ? await dbStoreInstance.getDB(id) : undefined;
+    const effectiveType =
+      ((payload.type || existing?.type) as string | undefined)?.toLowerCase() || "";
+    const isFileBasedDB = ["sqlite", "duckdb"].includes(effectiveType);
+    const isClickHouse = effectiveType === "clickhouse";
+    const isMongo = effectiveType === "mongodb";
+    const isRedis = effectiveType === "redis";
 
     const sshPwd = payload.ssh?.password;
     const sshPass = payload.ssh?.passphrase;
@@ -401,13 +469,29 @@ export class DatabaseService {
         payload = { ...payload, password: creds.password };
       }
     }
+    if (isRedis && payload.url && isRedisUri(payload.url)) {
+      const creds = extractRedisCredentials(payload.url);
+      const meta = parseRedisUrl(payload.url);
+      payload = {
+        ...payload,
+        url: sanitizeRedisUri(payload.url),
+        host: payload.host || meta.host,
+        port: payload.port || meta.port,
+        username: payload.username ?? creds.username,
+        db: payload.db ?? meta.db,
+        tls: payload.tls !== undefined ? payload.tls : (payload.ssl ?? meta.tls),
+      };
+      if (creds.password && payload.password === undefined) {
+        payload = { ...payload, password: creds.password };
+      }
+    }
     if (payload.ssh) {
       delete payload.ssh.password;
       delete payload.ssh.passphrase;
     }
 
     if (isFileBasedDB || typeof payload.database === "string") {
-      const current = await dbStoreInstance.getDB(id);
+      const current = existing ?? (await dbStoreInstance.getDB(id));
       const currentIsFileBasedDB = ["sqlite", "duckdb"].includes(
         (current?.type as string | undefined)?.toLowerCase() || "",
       );
@@ -423,42 +507,56 @@ export class DatabaseService {
       }
     }
 
-    await this.invalidateConnection(id);
-    const res = await dbStoreInstance.updateDB(
-      id,
-      payload as Parameters<typeof dbStoreInstance.updateDB>[1],
-    );
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
+    redisPubSubServiceInstance.beginDatabaseDeletion(id);
+    try {
+      await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
+      await this.invalidateConnection(id);
+      const res = await dbStoreInstance.updateDB(
+        id,
+        payload as Parameters<typeof dbStoreInstance.updateDB>[1],
+      );
 
-    if (sshPwd !== undefined) {
-      if (sshPwd) {
-        await keyringServiceInstance.storeCredential(`${id}_ssh_pwd`, sshPwd);
-      } else {
-        await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+      if (sshPwd !== undefined) {
+        if (sshPwd) {
+          await keyringServiceInstance.storeCredential(`${id}_ssh_pwd`, sshPwd);
+        } else {
+          await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+        }
       }
-    }
-    if (sshPass !== undefined) {
-      if (sshPass) {
-        await keyringServiceInstance.storeCredential(`${id}_ssh_pass`, sshPass);
-      } else {
-        await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+      if (sshPass !== undefined) {
+        if (sshPass) {
+          await keyringServiceInstance.storeCredential(`${id}_ssh_pass`, sshPass);
+        } else {
+          await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+        }
       }
-    }
 
-    return res;
+      return res;
+    } finally {
+      redisPubSubServiceInstance.endDatabaseDeletion(id);
+    }
   }
 
   async deleteDatabase(id: string) {
     if (!id) throw new Error("Missing id");
-    await this.invalidateConnection(id);
-    const res = await dbStoreInstance.deleteDB(id);
-    if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
+    redisPubSubServiceInstance.beginDatabaseDeletion(id);
+    try {
+      await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
       await this.invalidateConnection(id);
+      const res = await dbStoreInstance.deleteDB(id);
+      if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
+        await this.invalidateConnection(id);
+      }
+
+      await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+      await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+
+      return res;
+    } finally {
+      redisPubSubServiceInstance.endDatabaseDeletion(id);
     }
-
-    await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
-    await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
-
-    return res;
   }
 
   async touchDatabase(id: string) {
@@ -495,8 +593,13 @@ export class DatabaseService {
       } catch {}
     }
 
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
     const phase4Deadline = Date.now() + 100;
-    await closeAllMongoClients({ force: true, globalDeadline: phase4Deadline });
+    await Promise.allSettled([
+      closeAllMongoClients({ force: true, globalDeadline: phase4Deadline }),
+      closeAllRedisClients(),
+      redisPubSubServiceInstance.closeAll(),
+    ]);
 
     this.connectionPool.clear();
     this.activeBuilders.clear();
@@ -506,6 +609,7 @@ export class DatabaseService {
     this.isShuttingDown = true;
     this.connectionPool.setShuttingDown(true);
     setMongoShuttingDown(true);
+    setRedisShuttingDown(true);
 
     for (const dbId of Array.from(this.dbGenerations.keys())) {
       this.dbGenerations.set(dbId, (this.dbGenerations.get(dbId) || 0) + 1);

@@ -80,6 +80,7 @@ export interface ConnectionFormData {
   database: string;
   sslmode: string;
   ssl: boolean;
+  readOnly?: boolean;
   url?: string;
   useSsh: boolean;
   sshHost: string;
@@ -101,6 +102,7 @@ export const INITIAL_FORM_DATA: ConnectionFormData = {
   database: "",
   sslmode: "",
   ssl: false,
+  readOnly: false,
   url: "",
   useSsh: false,
   sshHost: "",
@@ -117,3 +119,4 @@ export const SQLITE_REQUIRED_FIELDS = ["name", "type", "database"];
 export const DUCKDB_REQUIRED_FIELDS = ["name", "type", "database"];
 export const CLICKHOUSE_REQUIRED_FIELDS = ["name", "type", "url"];
 export const MONGODB_REQUIRED_FIELDS = ["name", "type", "host", "port"];
+export const REDIS_REQUIRED_FIELDS = ["name", "type", "host", "port"];

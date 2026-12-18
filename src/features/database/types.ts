@@ -1,4 +1,5 @@
-export type DatabaseType = "postgresql" | "mysql" | "sqlite" | "duckdb" | "clickhouse" | "mongodb";
+export type DatabaseType =
+  "postgresql" | "mysql" | "sqlite" | "duckdb" | "clickhouse" | "mongodb" | "redis";
 
 export interface SSHConfig {
   host: string;
@@ -11,7 +12,8 @@ export interface SSHConfig {
 }
 
 export interface DiscoveredDatabase {
-  type: "postgresql" | "mysql" | "mariadb" | "sqlite" | "duckdb" | "clickhouse" | "mongodb";
+  type:
+    "postgresql" | "mysql" | "mariadb" | "sqlite" | "duckdb" | "clickhouse" | "mongodb" | "redis";
   host: string;
   port: number;
   source: "local" | "docker";
@@ -38,6 +40,10 @@ export interface DatabaseConnection {
   credentialId?: string;
   ssh?: SSHConfig;
   url?: string;
+  db?: number;
+  tls?: boolean;
+  readOnly?: boolean;
+  readonly?: boolean;
 }
 
 export interface AddDatabaseParams {
@@ -46,12 +52,17 @@ export interface AddDatabaseParams {
   host?: string;
   port?: number;
   user?: string;
-  database: string;
+  username?: string;
+  database?: string;
+  db?: number;
   password?: string;
   notes?: string;
   tags?: string[];
   ssl?: boolean;
+  tls?: boolean;
   sslmode?: string;
+  readOnly?: boolean;
+  readonly?: boolean;
   ssh?: SSHConfig;
   url?: string;
 }
@@ -62,10 +73,16 @@ export interface UpdateDatabaseParams {
   host?: string;
   port?: number;
   user?: string;
+  username?: string;
   database?: string;
+  db?: number;
   password?: string;
   notes?: string;
   tags?: string[];
+  ssl?: boolean;
+  tls?: boolean;
+  readOnly?: boolean;
+  readonly?: boolean;
   ssh?: SSHConfig;
   url?: string;
 }

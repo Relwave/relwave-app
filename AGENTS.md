@@ -32,6 +32,7 @@ RelWave operates as a **tri-layer desktop architecture**:
   - DuckDB: `@duckdb/node-api` (1.5.6-r.1, in-process columnar engine)
   - ClickHouse: `@clickhouse/client` (^1.24.1, HTTP/HTTPS client)
   - MongoDB: `mongodb` (^6.21.0, official driver) + BSON Canonical Extended JSON v2
+  - Redis: `ioredis` (^5.4.1 / 6.2.0) for key-value, CLI, Slowlog, and Pub/Sub
 - **Security & Version Control:**
   - Database Credential Storage: AES-256-CBC with scrypt key derivation and local 32-byte app secret (`relwave.key`) in `bridge/src/services/dbStore.ts`.
   - SSH Keychain: `@napi-rs/keyring` (used **exclusively** for SSH private key passphrases and passwords in `bridge/src/services/keyringService.ts`).
@@ -47,6 +48,7 @@ RelWave/
 │   ├── components/               # Atomic UI components (shadcn/ui, layout)
 │   ├── features/                 # Modular domain features
 │   │   ├── mongodb/              # MongoDB MQL, aggregations, bulk, BSON
+│   │   ├── redis/                # Redis Key Browser, CLI, Pub/Sub, Slowlog
 │   │   ├── workspace/            # SQL editor, query tabs, grid viewer
 │   │   ├── schema-explorer/      # Database & collection tree explorer
 │   │   ├── er-diagram/           # React Flow ER diagrams
@@ -76,7 +78,7 @@ RelWave/
 To add a new database engine:
 
 1. Define the engine in `bridge/src/types/index.ts` (`DBType`).
-2. Add the engine kind (`"sql"` or `"nosql"`) to `bridge/src/services/connectorKind.ts`.
+2. Add the engine kind (`"sql"`, `"nosql"`, or `"kv"`) to `bridge/src/services/connectorKind.ts`.
 3. Implement driver logic in `bridge/src/connectors/<engine>.ts` exporting standard functions (`testConnection`, `listTables`, `getDBStats`).
 4. Register the module in `bridge/src/services/connectorRegistry.ts`.
 5. Update `ConnectionBuilder` in `bridge/src/services/connectionBuilder.ts` to construct the engine's configuration.
@@ -84,7 +86,7 @@ To add a new database engine:
 
 ### 2. Bridge Protocol & JSON-RPC Conventions
 
-- All RPC method names follow domain prefixes: `db.*`, `query.*`, `git.*`, `migration.*`, `mongo.*`, `ai.*`.
+- All RPC method names follow domain prefixes: `db.*`, `query.*`, `git.*`, `migration.*`, `mongo.*`, `redis.*`, `ai.*`.
 - Requests require a unique `id` and return `{ jsonrpc: "2.0", id, result }` or `{ jsonrpc: "2.0", id, error: { code, message, data } }`.
 - Streaming notifications omit `id` and must include a `sessionId` or `operationId` (e.g. `query.batch`, `mongo.bulk.progress`).
 - **Never write non-protocol text to `stdout`**: All logs must use `logger` (`stderr`). Writing `console.log` to stdout corrupts the JSON-RPC framing and crashes the bridge pipe.

@@ -14,6 +14,7 @@ import * as sqliteConnector from "../connectors/sqlite";
 import * as duckdbConnector from "../connectors/duckdb";
 import * as clickhouseConnector from "../connectors/clickhouse";
 import * as mongoConnector from "../connectors/mongo";
+import * as redisConnector from "../connectors/redis";
 
 export type Connector =
   | typeof postgresConnector
@@ -22,7 +23,8 @@ export type Connector =
   | typeof sqliteConnector
   | typeof duckdbConnector
   | typeof clickhouseConnector
-  | typeof mongoConnector;
+  | typeof mongoConnector
+  | typeof redisConnector;
 
 const registry: Record<DBType, Connector> = {
   [DBType.POSTGRES]: postgresConnector,
@@ -32,6 +34,7 @@ const registry: Record<DBType, Connector> = {
   [DBType.DUCKDB]: duckdbConnector,
   [DBType.CLICKHOUSE]: clickhouseConnector,
   [DBType.MONGODB]: mongoConnector,
+  [DBType.REDIS]: redisConnector,
 };
 
 /**

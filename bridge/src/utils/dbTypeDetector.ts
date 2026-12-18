@@ -13,6 +13,7 @@ export class DBTypeDetector {
       if (normalized.includes("duckdb")) return DBType.DUCKDB;
       if (normalized.includes("clickhouse")) return DBType.CLICKHOUSE;
       if (normalized.includes("mongo")) return DBType.MONGODB;
+      if (normalized.includes("redis")) return DBType.REDIS;
     }
     return DBType.POSTGRES; // default
   }

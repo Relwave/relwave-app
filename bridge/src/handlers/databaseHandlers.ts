@@ -203,6 +203,8 @@ export class DatabaseHandlers {
           dbType = "postgres";
         } else if (connection.type?.toLowerCase().includes("sqlite")) {
           dbType = "sqlite";
+        } else if (connection.type?.toLowerCase().includes("redis")) {
+          dbType = "redis";
         } else {
           dbType = connection.type;
         }

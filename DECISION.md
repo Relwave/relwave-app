@@ -507,3 +507,19 @@ The approved isolated M3 prototype is the visual reference. Production adopts it
   - _Pros:_ Zero Obsidian plugin or local HTTP server required; user notes and frontmatter remain safe across refreshes; connection credentials from `dbStore` and SSH keychains are never written to Markdown.
   - _Cons:_ One-way sync only (edits to personal notes in Obsidian stay in Obsidian and are not synced back to RelWave metadata); saved query SQL/MQL text is exported verbatim, so any secret hardcoded directly inside a saved query would be included when `includeQueries` is enabled.
 - **Current Status:** Implemented in `bridge/src/services/obsidian/`, `bridge/src/handlers/obsidianHandlers.ts`, `src/services/bridge/obsidian.ts`, `src/features/obsidian/`, and `src/features/settings/components/ObsidianSettingsSection.tsx`.
+
+---
+
+### ADR-032: Redis Key-Value Engine Integration (`ioredis` + `"kv"` DatabaseKind)
+
+- **Decision:** Integrate Redis as RelWave's 8th engine using `ioredis` in `bridge/` and a third `DatabaseKind` value (`"kv"`) in `connectorKind.ts`, routed to a dedicated `RedisWorkspacePanel` with non-blocking `SCAN` browsing, a guarded CLI console, `SLOWLOG` diagnostics, and isolated Pub/Sub subscriber connections.
+- **Context / Problem:** Redis is an in-memory key-value/data-structure store rather than a relational SQL database or a MongoDB document database. Forcing Redis through SQL table queries or MongoDB collection semantics causes broken SQL assumptions (`query.fetchTableData`, `migration.list`) and unsafe blocking commands (`KEYS *`, unguarded `FLUSHALL`).
+- **Chosen Approach:**
+  - Extend `DatabaseKind` to `"sql" | "nosql" | "kv"` (`[DBType.REDIS]: "kv"`) and gate SQL/Mongo hooks in `useDatabaseDetails.ts` and `DatabaseDetails.tsx` on resolved `isSql` (`Boolean(databaseType) && kind === "sql"`).
+  - Use pure JS/TS `ioredis` (avoiding native C++ addon packaging issues with `@yao-pkg/pkg`), encrypting credentials in `dbStore.ts` (AES-256-CBC) and redacting Redis URIs/passwords via `redactRedisUri` / `safeRedisError`.
+  - Enforce `config.readOnly` in `redisHandlers.ts` and require explicit confirmation for destructive CLI commands (`FLUSHDB`, `FLUSHALL`, `DEL`, `UNLINK`, `CONFIG`, `EVAL`, `SHUTDOWN`) in `redisCommandGuard.ts`.
+  - Isolate `SUBSCRIBE` / `PSUBSCRIBE` sessions on dedicated `ioredis` clients in `redisPubSubService.ts` (never reusing pooled command clients) with automatic teardown on unmount, `deleteDatabase`, and bridge shutdown.
+- **Consequences and Trade-offs:**
+  - _Pros:_ Zero native addon packaging overhead; clean separation from SQL/MongoDB workspaces; safe production browsing (`SCAN`) and Pub/Sub lifecycle management.
+  - _Cons:_ Redis workspaces do not participate in SQL ER diagrams, SQL migrations, or SQL Query Builder.
+- **Current Status:** Implemented in `bridge/src/connectors/redis.ts`, `bridge/src/services/redisService.ts`, `bridge/src/services/redisCommandGuard.ts`, `bridge/src/services/redisPubSubService.ts`, `bridge/src/handlers/redisHandlers.ts`, `src/services/bridge/redis.ts`, and `src/features/redis/`.
