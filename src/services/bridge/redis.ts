@@ -190,6 +190,15 @@ export interface RedisPubSubMessage {
   timestamp: number;
 }
 
+export interface RedisPubSubEndedEvent {
+  subscriptionId: string;
+  dbId?: string;
+  reason?: string;
+  error?: string;
+  message?: string;
+  timestamp?: number;
+}
+
 export interface RedisPubSubSubscribeResult {
   subscriptionId: string;
   channels: string[];
@@ -199,6 +208,9 @@ export interface RedisPubSubSubscribeResult {
 export interface RedisPubSubUnsubscribeResult {
   ok: boolean;
   subscriptionId: string;
+  closed?: boolean;
+  remainingChannels?: string[];
+  remainingPatterns?: string[];
   channels?: string[];
   patterns?: string[];
 }
@@ -259,4 +271,13 @@ export function onRedisPubSubMessage(handler: (msg: RedisPubSubMessage) => void)
     unsubPrimary();
     unsubAlt();
   };
+}
+
+export function onRedisPubSubEnded(handler: (event: RedisPubSubEndedEvent) => void): () => void {
+  const handleEvent = (event: RedisPubSubEndedEvent | undefined) => {
+    if (event && typeof event === "object" && typeof event.subscriptionId === "string") {
+      handler(event);
+    }
+  };
+  return onBridgeNotification<RedisPubSubEndedEvent>("redis.pubsub.ended", handleEvent);
 }

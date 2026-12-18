@@ -484,6 +484,8 @@ export class DatabaseService {
       }
     }
 
+    const { redisPubSubServiceInstance } = await import("./redisPubSubService");
+    await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
     await this.invalidateConnection(id);
     const res = await dbStoreInstance.updateDB(
       id,
@@ -511,17 +513,22 @@ export class DatabaseService {
   async deleteDatabase(id: string) {
     if (!id) throw new Error("Missing id");
     const { redisPubSubServiceInstance } = await import("./redisPubSubService");
-    await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
-    await this.invalidateConnection(id);
-    const res = await dbStoreInstance.deleteDB(id);
-    if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
+    redisPubSubServiceInstance.beginDatabaseDeletion(id);
+    try {
+      await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
       await this.invalidateConnection(id);
+      const res = await dbStoreInstance.deleteDB(id);
+      if (this.connectionPool.get(id) || this.inFlightConnections.has(id)) {
+        await this.invalidateConnection(id);
+      }
+
+      await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+      await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+
+      return res;
+    } finally {
+      redisPubSubServiceInstance.endDatabaseDeletion(id);
     }
-
-    await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
-    await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
-
-    return res;
   }
 
   async touchDatabase(id: string) {

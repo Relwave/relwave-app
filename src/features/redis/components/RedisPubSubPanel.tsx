@@ -25,6 +25,7 @@ import {
   parsePubSubTargets,
 } from "@/features/redis/redisPhase5Utils";
 import {
+  onRedisPubSubEnded,
   onRedisPubSubMessage,
   publishRedisPubSub,
   subscribeRedisPubSub,
@@ -48,6 +49,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
   const [subscribedChannels, setSubscribedChannels] = useState<string[]>([]);
   const [subscribedPatterns, setSubscribedPatterns] = useState<string[]>([]);
   const [isSubscribing, setIsSubscribing] = useState<boolean>(false);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<FeedMessageItem[]>([]);
   const [channelFilter, setChannelFilter] = useState<string>("");
@@ -78,6 +80,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     generationRef.current += 1;
     mutatingRef.current = false;
     setIsSubscribing(false);
+    setSubscriptionError(null);
     setSubscriptionId(null);
     subscriptionIdRef.current = null;
     setSubscribedChannels([]);
@@ -114,6 +117,23 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     return unsubscribe;
   }, [dbId]);
 
+  // Handle unexpected server-side subscription termination
+  useEffect(() => {
+    return onRedisPubSubEnded((event) => {
+      if (event.dbId && event.dbId !== dbId) return;
+      if (!subscriptionIdRef.current || event.subscriptionId !== subscriptionIdRef.current) {
+        return;
+      }
+      subscriptionIdRef.current = null;
+      setSubscriptionId(null);
+      setSubscribedChannels([]);
+      setSubscribedPatterns([]);
+      const reason = event.error || event.message || event.reason || "Pub/Sub subscription ended";
+      setSubscriptionError(reason);
+      toast.error(reason);
+    });
+  }, [dbId]);
+
   useEffect(() => {
     if (autoScroll && feedEndRef.current) {
       feedEndRef.current.scrollIntoView({ behavior: "smooth" });
@@ -130,11 +150,11 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     const targets = parsePubSubTargets(targetInput);
     if (targets.length === 0) return;
 
-    const nextChannels =
+    const requestedChannels =
       targetType === "channel"
         ? Array.from(new Set([...subscribedChannels, ...targets]))
         : subscribedChannels;
-    const nextPatterns =
+    const requestedPatterns =
       targetType === "pattern"
         ? Array.from(new Set([...subscribedPatterns, ...targets]))
         : subscribedPatterns;
@@ -142,17 +162,25 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
     const gen = generationRef.current;
     mutatingRef.current = true;
     setIsSubscribing(true);
+    setSubscriptionError(null);
     try {
-      // Tear down previous subscription if replacing target sets
+      // Tear down previous subscription and clear active state before creating replacement
       if (subscriptionIdRef.current) {
-        await unsubscribeRedisPubSub(subscriptionIdRef.current).catch(() => {});
+        const unsubRes = await unsubscribeRedisPubSub(subscriptionIdRef.current);
         if (gen !== generationRef.current) return;
+        if (!unsubRes.ok || unsubRes.closed === false) {
+          throw new Error("Failed to close existing Pub/Sub subscription");
+        }
+        subscriptionIdRef.current = null;
+        setSubscriptionId(null);
+        setSubscribedChannels([]);
+        setSubscribedPatterns([]);
       }
 
       const res = await subscribeRedisPubSub(
         dbId,
-        nextChannels.length > 0 ? nextChannels : undefined,
-        nextPatterns.length > 0 ? nextPatterns : undefined,
+        requestedChannels.length > 0 ? requestedChannels : undefined,
+        requestedPatterns.length > 0 ? requestedPatterns : undefined,
       );
       if (gen !== generationRef.current) {
         if (res.subscriptionId) {
@@ -163,15 +191,17 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
 
       subscriptionIdRef.current = res.subscriptionId;
       setSubscriptionId(res.subscriptionId);
-      setSubscribedChannels(res.channels ?? nextChannels);
-      setSubscribedPatterns(res.patterns ?? nextPatterns);
+      setSubscribedChannels(res.channels ?? requestedChannels);
+      setSubscribedPatterns(res.patterns ?? requestedPatterns);
       setTargetInput("");
       toast.success(
         `Subscribed to ${targets.length} ${targetType}${targets.length === 1 ? "" : "s"}`,
       );
     } catch (err) {
       if (gen === generationRef.current) {
-        toast.error(err instanceof Error ? err.message : "Failed to subscribe to Pub/Sub");
+        const message = err instanceof Error ? err.message : "Failed to subscribe to Pub/Sub";
+        setSubscriptionError(message);
+        toast.error(message);
       }
     } finally {
       mutatingRef.current = false;
@@ -195,23 +225,36 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
       const gen = generationRef.current;
       mutatingRef.current = true;
       setIsSubscribing(true);
+      setSubscriptionError(null);
       try {
         if (remainingChannels.length === 0 && remainingPatterns.length === 0) {
-          await unsubscribeRedisPubSub(activeId);
+          const res = await unsubscribeRedisPubSub(activeId);
           if (gen !== generationRef.current) return;
-          subscriptionIdRef.current = null;
-          setSubscriptionId(null);
-          setSubscribedChannels([]);
-          setSubscribedPatterns([]);
+          if (res.closed !== false) {
+            subscriptionIdRef.current = null;
+            setSubscriptionId(null);
+            setSubscribedChannels([]);
+            setSubscribedPatterns([]);
+          } else {
+            setSubscribedChannels(res.channels ?? res.remainingChannels ?? []);
+            setSubscribedPatterns(res.patterns ?? res.remainingPatterns ?? []);
+          }
         } else {
-          await unsubscribeRedisPubSub(
+          const res = await unsubscribeRedisPubSub(
             activeId,
             kind === "channel" ? [target] : undefined,
             kind === "pattern" ? [target] : undefined,
           );
           if (gen !== generationRef.current) return;
-          setSubscribedChannels(remainingChannels);
-          setSubscribedPatterns(remainingPatterns);
+          if (res.closed) {
+            subscriptionIdRef.current = null;
+            setSubscriptionId(null);
+            setSubscribedChannels([]);
+            setSubscribedPatterns([]);
+          } else {
+            setSubscribedChannels(res.channels ?? res.remainingChannels ?? remainingChannels);
+            setSubscribedPatterns(res.patterns ?? res.remainingPatterns ?? remainingPatterns);
+          }
         }
       } catch (err) {
         if (gen === generationRef.current) {
@@ -391,6 +434,23 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
                 </button>
               </Badge>
             ))}
+          </div>
+        )}
+
+        {subscriptionError && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+          >
+            <span>{subscriptionError}</span>
+            <button
+              type="button"
+              onClick={() => setSubscriptionError(null)}
+              aria-label="Dismiss subscription status"
+              className="rounded-sm p-0.5 hover:bg-destructive/15"
+            >
+              <X className="h-3 w-3" />
+            </button>
           </div>
         )}
       </div>

@@ -10,6 +10,7 @@ import {
 import { getDatabasePanelItems } from "@/components/layout/panelItems";
 import { buildConnectionUrl, parseConnectionUrl, parseRedisUrl } from "@/lib/parseConnectionUrl";
 import { REDIS_REQUIRED_FIELDS } from "@/features/home/types";
+import { buildRedisConnectionPayloadFields } from "@/features/home/utils/redisConnectionPayload";
 import { formatDbType } from "@/lib/utils";
 
 describe("Redis Engine Metadata, Kind Mapping & Connection Helpers", () => {
@@ -112,5 +113,47 @@ describe("Redis Engine Metadata, Kind Mapping & Connection Helpers", () => {
       ssl: true,
     });
     assert.strictEqual(built, "rediss://default:secret@127.0.0.1:6379/2");
+  });
+
+  it("ignores stale parameter-mode fields when building Redis payload in URL mode", () => {
+    const parsedPlain = parseRedisUrl("redis://redis.internal:6380/3");
+    assert.ok(parsedPlain);
+
+    const urlPayload = buildRedisConnectionPayloadFields(
+      {
+        user: "staleUser",
+        database: "12",
+        ssl: true,
+        readOnly: false,
+      },
+      parsedPlain,
+    );
+
+    assert.strictEqual(urlPayload.host, "redis.internal");
+    assert.strictEqual(urlPayload.port, 6380);
+    assert.strictEqual(urlPayload.user, "");
+    assert.strictEqual(urlPayload.username, "");
+    assert.strictEqual(urlPayload.password, "");
+    assert.strictEqual(urlPayload.database, "3");
+    assert.strictEqual(urlPayload.db, 3);
+    assert.strictEqual(urlPayload.tls, false);
+    assert.strictEqual(urlPayload.ssl, false);
+    assert.strictEqual(urlPayload.sslmode, "disable");
+    assert.strictEqual(urlPayload.url, "redis://redis.internal:6380/3");
+
+    const paramPayload = buildRedisConnectionPayloadFields(
+      {
+        user: "paramUser",
+        database: "7",
+        ssl: true,
+        readOnly: true,
+      },
+      null,
+    );
+    assert.strictEqual(paramPayload.db, 7);
+    assert.strictEqual(paramPayload.database, "7");
+    assert.strictEqual(paramPayload.username, "paramUser");
+    assert.strictEqual(paramPayload.tls, true);
+    assert.strictEqual(paramPayload.readOnly, true);
   });
 });

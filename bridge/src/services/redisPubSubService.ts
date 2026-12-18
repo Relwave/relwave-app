@@ -2,8 +2,14 @@ import { randomUUID } from "crypto";
 import type Redis from "ioredis";
 import { DBType } from "../types";
 import type { RedisConfig } from "../types/redis";
-import { createRedisClient, ensureConnected, getOrCreateRedisClient } from "../connectors/redis";
+import {
+  createRedisClient,
+  ensureConnected,
+  getOrCreateRedisClient,
+  getRedisClientKey,
+} from "../connectors/redis";
 import { safeRedisError } from "../utils/redisUri";
+import { connectionPool } from "./connectionPool";
 import { databaseServiceInstance, type DatabaseService } from "./databaseService";
 import logger from "./logger";
 
@@ -47,6 +53,7 @@ interface SubscriptionEntry {
   channels: Set<string>;
   patterns: Set<string>;
   releaseLease: () => void;
+  intentionalClose: boolean;
 }
 
 interface PendingSubscription {
@@ -102,9 +109,21 @@ export class RedisPubSubService {
   private subscriptions = new Map<string, SubscriptionEntry>();
   private pendingSubscriptions = new Map<string, PendingSubscription>();
   private dbTeardownEpochs = new Map<string, number>();
+  private deletingDatabases = new Set<string>();
   private teardownEpoch = 0;
 
-  constructor(private dbService?: DatabaseService) {}
+  constructor(
+    private dbService?: DatabaseService,
+    private setupTimeoutMs = 25_000,
+  ) {}
+
+  beginDatabaseDeletion(dbId: string): void {
+    this.deletingDatabases.add(dbId);
+  }
+
+  endDatabaseDeletion(dbId: string): void {
+    this.deletingDatabases.delete(dbId);
+  }
 
   private getDbService(): DatabaseService {
     return this.dbService ?? databaseServiceInstance;
@@ -126,6 +145,9 @@ export class RedisPubSubService {
     if (!dbId || typeof dbId !== "string") {
       throw createCodedError("VALIDATION_ERROR", "Missing or invalid dbId");
     }
+    if (this.deletingDatabases.has(dbId)) {
+      throw createCodedError("REDIS_PUBSUB_ERROR", "Database profile is being deleted");
+    }
     if (channels.length === 0 && patterns.length === 0) {
       throw createCodedError(
         "VALIDATION_ERROR",
@@ -145,6 +167,7 @@ export class RedisPubSubService {
 
     const isAborted = (): boolean =>
       pending.aborted ||
+      this.deletingDatabases.has(dbId) ||
       this.teardownEpoch !== startEpoch ||
       (this.dbTeardownEpochs.get(dbId) ?? 0) !== startDbEpoch;
 
@@ -203,11 +226,18 @@ export class RedisPubSubService {
         channels: new Set(channels),
         patterns: new Set(patterns),
         releaseLease,
+        intentionalClose: false,
       };
+
+      let lastError: string | undefined;
+      client.on("error", (err: unknown) => {
+        lastError = safeRedisError(err);
+      });
 
       client.on("message", (channel: string, message: string) => {
         notify("redis.pubsub.message", {
           subscriptionId,
+          sessionId: subscriptionId,
           dbId,
           channel,
           message,
@@ -218,6 +248,7 @@ export class RedisPubSubService {
       client.on("pmessage", (pattern: string, channel: string, message: string) => {
         notify("redis.pubsub.message", {
           subscriptionId,
+          sessionId: subscriptionId,
           dbId,
           channel,
           pattern,
@@ -227,29 +258,56 @@ export class RedisPubSubService {
       });
 
       client.on("end", () => {
-        if (this.subscriptions.get(subscriptionId) === entry) {
+        const wasActive = this.subscriptions.get(subscriptionId) === entry;
+        if (wasActive) {
           this.subscriptions.delete(subscriptionId);
         }
         releaseLease();
+        if (wasActive && !entry.intentionalClose) {
+          notify("redis.pubsub.ended", {
+            subscriptionId,
+            sessionId: subscriptionId,
+            dbId,
+            reason: lastError ?? "Connection ended",
+          });
+        }
       });
 
+      let setupTimer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await ensureConnected(client);
-        if (isAborted()) {
-          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
-        }
-        if (channels.length > 0) {
-          await client.subscribe(...channels);
-        }
-        if (isAborted()) {
-          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
-        }
-        if (patterns.length > 0) {
-          await client.psubscribe(...patterns);
-        }
-        if (isAborted()) {
-          throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
-        }
+        const setupPromise = (async () => {
+          await ensureConnected(client);
+          if (isAborted()) {
+            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          }
+          if (channels.length > 0) {
+            await client.subscribe(...channels);
+          }
+          if (isAborted()) {
+            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          }
+          if (patterns.length > 0) {
+            await client.psubscribe(...patterns);
+          }
+          if (isAborted()) {
+            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          }
+        })();
+
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setupTimer = setTimeout(() => {
+            pending.aborted = true;
+            reject(
+              createCodedError(
+                "REDIS_PUBSUB_ERROR",
+                `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`,
+              ),
+            );
+          }, this.setupTimeoutMs);
+          setupTimer.unref?.();
+        });
+
+        await Promise.race([setupPromise, timeoutPromise]);
       } catch (err) {
         this.pendingSubscriptions.delete(subscriptionId);
         await disconnectSubscriberClient(client);
@@ -263,6 +321,17 @@ export class RedisPubSubService {
           throw err;
         }
         throw createCodedError("REDIS_PUBSUB_ERROR", safeRedisError(err));
+      } finally {
+        if (setupTimer) {
+          clearTimeout(setupTimer);
+        }
+      }
+
+      if (isAborted()) {
+        this.pendingSubscriptions.delete(subscriptionId);
+        await disconnectSubscriberClient(client);
+        releaseLease();
+        throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
       }
 
       this.pendingSubscriptions.delete(subscriptionId);
@@ -386,6 +455,7 @@ export class RedisPubSubService {
         );
       }
 
+      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(cfg));
       const client = getOrCreateRedisClient(cfg);
       await ensureConnected(client);
       const receivers = await client.publish(channel, message);
@@ -434,6 +504,7 @@ export class RedisPubSubService {
   }
 
   private async closeEntry(entry: SubscriptionEntry): Promise<void> {
+    entry.intentionalClose = true;
     this.subscriptions.delete(entry.subscriptionId);
     try {
       if (entry.channels.size > 0 && entry.client.status === "ready") {

@@ -30,6 +30,7 @@ export interface PoolEntry {
   tunnel?: TunnelInfo;
   activeOperations: number;
   disposed: boolean;
+  redisClientKeys?: Set<string>;
 }
 
 export interface ConnectionLease {
@@ -142,7 +143,7 @@ export class ConnectionPool {
         if (entry.dbType === DBType.MONGODB && entry.conn) {
           await this.safeCloseMongoClient(entry.conn);
         } else if (entry.dbType === DBType.REDIS && entry.conn) {
-          await this.safeCloseRedisClient(entry.conn);
+          await this.safeCloseRedisClient(entry.conn, entry.redisClientKeys);
         }
       } catch (err: any) {
         const safeErr = entry.dbType === DBType.REDIS ? safeRedisError(err) : safeMongoError(err);
@@ -180,42 +181,60 @@ export class ConnectionPool {
     await closeMongoClientByKey(clientKey, { force: true });
   }
 
+  registerRedisClientKey(dbId: string, clientKey: string): void {
+    const entry = this.pool.get(dbId);
+    if (!entry || entry.disposed || entry.dbType !== DBType.REDIS) return;
+    if (!entry.redisClientKeys) {
+      entry.redisClientKeys = new Set();
+    }
+    entry.redisClientKeys.add(clientKey);
+  }
+
   getRedisClient(dbId: string): Redis | null {
     const entry = this.get(dbId);
     if (!entry || entry.dbType !== DBType.REDIS || !entry.conn) {
       return null;
     }
-    return getOrCreateRedisClient(entry.conn as RedisConfig);
+    const cfg = entry.conn as RedisConfig;
+    this.registerRedisClientKey(dbId, getRedisClientKey(cfg));
+    return getOrCreateRedisClient(cfg);
   }
 
-  async safeCloseRedisClient(cfg: any): Promise<void> {
-    if (this._isForcedTeardownInitiated) return;
-    const clientKey = getRedisClientKey(cfg);
+  private entryReferencesRedisKey(entry: PoolEntry, clientKey: string): boolean {
+    if (entry.dbType !== DBType.REDIS || !entry.conn) return false;
+    if (entry.redisClientKeys) {
+      return entry.redisClientKeys.has(clientKey);
+    }
+    return getRedisClientKey(entry.conn, "default") === clientKey;
+  }
 
+  private isRedisKeyInUse(clientKey: string): boolean {
     const inPool = Array.from(this.pool.values()).some(
-      (e) =>
-        !e.disposed &&
-        e.dbType === DBType.REDIS &&
-        e.conn &&
-        getRedisClientKey(e.conn) === clientKey,
+      (e) => !e.disposed && this.entryReferencesRedisKey(e, clientKey),
     );
     const inPending = Array.from(this.pendingDisposal).some(
-      (e) =>
-        e.activeOperations > 0 &&
-        e.dbType === DBType.REDIS &&
-        e.conn &&
-        getRedisClientKey(e.conn) === clientKey,
+      (e) => e.activeOperations > 0 && this.entryReferencesRedisKey(e, clientKey),
     );
     const buildingCount = this.buildingClientKeys.get(clientKey) || 0;
+    return inPool || inPending || buildingCount > 0;
+  }
 
-    if (inPool || inPending || buildingCount > 0) {
-      return;
+  async safeCloseRedisClient(cfg: any, ownedKeys?: Iterable<string>): Promise<void> {
+    if (this._isForcedTeardownInitiated) return;
+    const candidateKeys = new Set<string>([
+      getRedisClientKey(cfg, "default"),
+      getRedisClientKey(cfg, "cli"),
+    ]);
+    if (ownedKeys) {
+      for (const key of ownedKeys) {
+        candidateKeys.add(key);
+      }
     }
 
-    await Promise.all([
-      closeRedisClientByKey(clientKey),
-      closeRedisClientByKey(getRedisClientKey(cfg, "cli")),
-    ]);
+    const keysToClose = Array.from(candidateKeys).filter((key) => !this.isRedisKeyInUse(key));
+    if (keysToClose.length === 0) return;
+
+    await Promise.all(keysToClose.map((key) => closeRedisClientByKey(key)));
   }
 
   async closeAll(): Promise<void> {
@@ -251,6 +270,9 @@ export class ConnectionPool {
       tunnel,
       activeOperations: 0,
       disposed: false,
+      ...(dbType === DBType.REDIS && conn
+        ? { redisClientKeys: new Set([getRedisClientKey(conn as RedisConfig)]) }
+        : {}),
     });
   }
 

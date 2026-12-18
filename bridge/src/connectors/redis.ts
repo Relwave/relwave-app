@@ -71,11 +71,11 @@ export function setRedisShuttingDown(val: boolean): void {
   isRedisShuttingDown = val;
 }
 
-/** Build a credential-free canonical registry key for a Redis config. */
-export function getRedisClientKey(
-  cfg: Partial<RedisConfig>,
-  role: "default" | "cli" = "default",
-): string {
+function getRedisProfileParts(cfg: Partial<RedisConfig>): {
+  prefix: string;
+  suffix: string;
+  db: number;
+} {
   let host = cfg.host;
   let port = cfg.port;
   let username = cfg.username;
@@ -109,9 +109,22 @@ export function getRedisClientKey(
     ? `${username ?? ""}\0${password ?? ""}`
     : `${username ?? ""}\0${password ?? ""}\0${cfg.url ?? ""}`;
   const authDigest = createHash("sha256").update(authMaterial).digest("hex").slice(0, 12);
-  const roleSuffix = role === "cli" ? "::cli" : "";
 
-  return `${scheme}://${userPart}${normalizedHost}:${normalizedPort}/${normalizedDb}${sniPart}#auth=${authDigest}${roleSuffix}`;
+  return {
+    prefix: `${scheme}://${userPart}${normalizedHost}:${normalizedPort}/`,
+    suffix: `${sniPart}#auth=${authDigest}`,
+    db: normalizedDb,
+  };
+}
+
+/** Build a credential-free canonical registry key for a Redis config. */
+export function getRedisClientKey(
+  cfg: Partial<RedisConfig>,
+  role: "default" | "cli" = "default",
+): string {
+  const { prefix, suffix, db } = getRedisProfileParts(cfg);
+  const roleSuffix = role === "cli" ? "::cli" : "";
+  return `${prefix}${db}${suffix}${roleSuffix}`;
 }
 
 /** Create a new `ioredis` client configured with RelWave's connection defaults. */
@@ -199,10 +212,25 @@ export async function closeRedisClient(clientOrCfg: Redis | RedisConfig): Promis
     return;
   }
 
-  await Promise.all([
-    closeRedisClientByKey(getRedisClientKey(clientOrCfg, "default")),
-    closeRedisClientByKey(getRedisClientKey(clientOrCfg, "cli")),
-  ]);
+  const { prefix, suffix } = getRedisProfileParts(clientOrCfg);
+  const matchingKeys = Array.from(clientRegistry.keys()).filter((key) => {
+    if (!key.startsWith(prefix)) return false;
+    const rest = key.slice(prefix.length);
+    const dbMatch = rest.match(/^\d+(.*)$/);
+    if (!dbMatch) return false;
+    const tail = dbMatch[1];
+    return tail === suffix || tail === `${suffix}::cli`;
+  });
+
+  if (matchingKeys.length === 0) {
+    await Promise.all([
+      closeRedisClientByKey(getRedisClientKey(clientOrCfg, "default")),
+      closeRedisClientByKey(getRedisClientKey(clientOrCfg, "cli")),
+    ]);
+    return;
+  }
+
+  await Promise.all(matchingKeys.map((key) => closeRedisClientByKey(key)));
 }
 
 /** Close and remove a pooled Redis client by its canonical key. */

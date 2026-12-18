@@ -11,6 +11,7 @@ import {
 import { ConnectionPool } from "../../src/services/connectionPool";
 import {
   closeAllRedisClients,
+  closeRedisClient,
   createRedisClient,
   getOrCreateRedisClient,
   getRedisClientKey,
@@ -201,5 +202,60 @@ describe("Redis connection lifecycle", () => {
     } finally {
       tunnelSpy.mockRestore();
     }
+  });
+
+  test("ConnectionPool tracks DB-override clients per profile and preserves clients shared with active profiles", async () => {
+    const pool = new ConnectionPool();
+    const cfgProfileA: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6397,
+      db: 0,
+      url: "redis://127.0.0.1:6397/0",
+    };
+    const cfgProfileB: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6397,
+      db: 1,
+      url: "redis://127.0.0.1:6397/1",
+    };
+
+    pool.set("profile-a", cfgProfileA, DBType.REDIS);
+    pool.set("profile-b", cfgProfileB, DBType.REDIS);
+
+    // Profile A opens its default (/0), a logical-DB override (/1), and a CLI override (/1::cli)
+    const clientA0 = pool.getRedisClient("profile-a")!;
+    const clientA1 = getOrCreateRedisClient({ ...cfgProfileA, db: 1 });
+    pool.registerRedisClientKey("profile-a", getRedisClientKey({ ...cfgProfileA, db: 1 }));
+    const clientA1Cli = getOrCreateRedisClient({ ...cfgProfileA, db: 1 }, "cli");
+    pool.registerRedisClientKey("profile-a", getRedisClientKey({ ...cfgProfileA, db: 1 }, "cli"));
+
+    // Profile B owns /1 by default
+    const clientB1 = pool.getRedisClient("profile-b")!;
+    expect(clientB1).toBe(clientA1);
+
+    const spyA0 = jest.spyOn(clientA0, "disconnect");
+    const spyA1Cli = jest.spyOn(clientA1Cli, "disconnect");
+    const spyB1 = jest.spyOn(clientB1, "disconnect");
+
+    // Invalidate Profile A: /0 and /1::cli must close, while /1 must remain open for Profile B
+    await pool.invalidate("profile-a");
+    await Promise.allSettled(Array.from(pool.getInProgressCleanups()));
+
+    expect(spyA0).toHaveBeenCalled();
+    expect(spyA1Cli).toHaveBeenCalled();
+    expect(spyB1).not.toHaveBeenCalled();
+
+    // Now invalidate Profile B -> /1 closes
+    await pool.invalidate("profile-b");
+    await Promise.allSettled(Array.from(pool.getInProgressCleanups()));
+    expect(spyB1).toHaveBeenCalled();
+
+    // closeRedisClient(cfg) also closes logical-DB override CLI clients
+    const overrideCli = getOrCreateRedisClient({ ...cfgProfileA, db: 2 }, "cli");
+    const spyOverrideCli = jest.spyOn(overrideCli, "disconnect");
+    await closeRedisClient(cfgProfileA);
+    expect(spyOverrideCli).toHaveBeenCalled();
+
+    pool.destroy();
   });
 });

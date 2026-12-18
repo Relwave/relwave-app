@@ -64,6 +64,7 @@ function createMockRedisClient() {
     zrem: jest.fn(async () => 1),
     info: jest.fn(async () => ""),
     call: jest.fn(async () => "OK"),
+    eval: jest.fn(async () => "OK"),
     pipeline: jest.fn(() => pipeline),
     multi: jest.fn(() => multi),
     _pipeline: pipeline,
@@ -503,19 +504,37 @@ describe("RedisService & RedisHandlers", () => {
     });
   });
 
-  test("setKey inspects pipeline.exec() errors across collection types", async () => {
-    mockClient._pipeline.exec.mockResolvedValueOnce(null);
+  test("setKey propagates Lua eval() errors across collection types", async () => {
+    mockClient.eval.mockRejectedValueOnce(new Error("NOSCRIPT No matching script"));
     await expect(
       service.setKey("redis-db-1", { key: "h1", type: "hash", value: { a: "1" } }),
-    ).rejects.toThrow("Redis pipeline execution was aborted");
+    ).rejects.toThrow("NOSCRIPT");
 
-    mockClient._pipeline.exec.mockResolvedValueOnce([
-      [null, 1],
-      [new Error("WRONGTYPE Operation against a key holding the wrong kind of value"), null],
-    ]);
+    mockClient.eval.mockRejectedValueOnce(
+      new Error("WRONGTYPE Operation against a key holding the wrong kind of value"),
+    );
     await expect(
       service.setKey("redis-db-1", { key: "l1", type: "list", value: ["x"] }),
     ).rejects.toThrow("WRONGTYPE");
+  });
+
+  test("setKey rejects empty hash, list, set, and zset values when createOnly is true before touching Redis", async () => {
+    for (const [type, value] of [
+      ["hash", {}],
+      ["list", []],
+      ["set", []],
+      ["zset", []],
+    ] as const) {
+      await expect(
+        service.setKey("redis-db-1", {
+          key: `empty:${type}`,
+          type,
+          value,
+          createOnly: true,
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
+    expect(mockClient.eval).not.toHaveBeenCalled();
   });
 
   test("setKey supports atomic preserveTtl and createOnly on strings and collections", async () => {
@@ -541,21 +560,48 @@ describe("RedisService & RedisHandlers", () => {
     ).rejects.toMatchObject({ code: "KEY_EXISTS" });
     expect(mockClient.set).toHaveBeenCalledWith("s2", "v", "EX", 30, "NX");
 
-    // Collection preserveTtl -> reads PTTL and applies PEXPIRE
-    mockClient.pttl.mockResolvedValueOnce(45000);
+    // Collection preserveTtl -> atomic Lua script (no separate PTTL/DEL/PEXPIRE calls)
     await service.setKey("redis-db-1", {
       key: "h1",
       type: "hash",
       value: { f: "v" },
       preserveTtl: true,
     });
-    expect(mockClient._pipeline.del).toHaveBeenCalledWith("h1");
-    expect(mockClient._pipeline.pexpire).toHaveBeenCalledWith("h1", 45000);
+    expect(mockClient.pttl).not.toHaveBeenCalled();
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("PTTL"),
+      1,
+      "h1",
+      "HSET",
+      "0",
+      "1",
+      "",
+      "f",
+      "v",
+    );
 
-    // Collection createOnly -> WATCH + EXISTS + MULTI (never DEL)
-    mockClient.del.mockClear();
-    mockClient._pipeline.del.mockClear();
-    mockClient.exists.mockResolvedValueOnce(1);
+    // Explicit ttlSeconds overrides preserveTtl
+    await service.setKey("redis-db-1", {
+      key: "l1",
+      type: "list",
+      value: ["a", "b"],
+      preserveTtl: true,
+      ttlSeconds: 60,
+    });
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("EXPIRE"),
+      1,
+      "l1",
+      "RPUSH",
+      "0",
+      "1",
+      "60",
+      "a",
+      "b",
+    );
+
+    // Collection createOnly -> atomic Lua script returns KEY_EXISTS (never WATCH/MULTI/DEL)
+    mockClient.eval.mockResolvedValueOnce("KEY_EXISTS");
     await expect(
       service.setKey("redis-db-1", {
         key: "set1",
@@ -564,20 +610,65 @@ describe("RedisService & RedisHandlers", () => {
         createOnly: true,
       }),
     ).rejects.toMatchObject({ code: "KEY_EXISTS" });
-    expect(mockClient.watch).toHaveBeenCalledWith("set1");
-    expect(mockClient.unwatch).toHaveBeenCalled();
-    expect(mockClient._pipeline.del).not.toHaveBeenCalled();
+    expect(mockClient.watch).not.toHaveBeenCalled();
+    expect(mockClient.unwatch).not.toHaveBeenCalled();
+    expect(mockClient.del).not.toHaveBeenCalled();
 
     // Collection createOnly succeeds when key does not exist
-    mockClient.exists.mockResolvedValueOnce(0);
-    mockClient._multi._setResults([[null, 1]]);
+    mockClient.eval.mockResolvedValueOnce("OK");
     await service.setKey("redis-db-1", {
       key: "z1",
       type: "zset",
       value: [{ member: "m1", score: 10 }],
       createOnly: true,
     });
-    expect(mockClient._multi.zadd).toHaveBeenCalledWith("z1", 10, "m1");
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("EXISTS"),
+      1,
+      "z1",
+      "ZADD",
+      "1",
+      "0",
+      "",
+      "10",
+      "m1",
+    );
+  });
+
+  test("mutateCollection removes list element at exact index atomically and preserves TTL", async () => {
+    const state = {
+      items: ["A", "B", "A"],
+      pttl: 45000,
+    };
+
+    mockClient.eval.mockImplementationOnce(
+      async (_script: string, _numKeys: number, _key: string, idxStr: string) => {
+        const idx = Number(idxStr);
+        const preservedPttl = state.pttl;
+        state.items.splice(idx, 1);
+        state.pttl = preservedPttl;
+        return 1;
+      },
+    );
+
+    const res = await service.mutateCollection("redis-db-1", {
+      key: "dup-list",
+      type: "list",
+      action: "lrem",
+      index: 2,
+      value: "A",
+    });
+
+    expect(res).toEqual({ ok: true, key: "dup-list" });
+    expect(mockClient.lrem).not.toHaveBeenCalled();
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("LRANGE"),
+      1,
+      "dup-list",
+      "2",
+    );
+    expect(state.items).toEqual(["A", "B"]);
+    expect(state.pttl).toBe(45000);
   });
 
   test("RedisHandlers.handleMutateCollection maps frontend op payload and preserves type/action", async () => {

@@ -23,6 +23,7 @@ import { analyticsService } from "@/services/analytics";
 import { useDeleteConnection } from "./useDeleteConnection";
 import { DatabaseConnection } from "@/features/database/types";
 import { parseRedisUrl } from "@/lib/parseConnectionUrl";
+import { buildRedisConnectionPayloadFields } from "../utils/redisConnectionPayload";
 
 export const useIndexPage = (bridgeReady: boolean) => {
   const navigate = useNavigate();
@@ -210,25 +211,7 @@ export const useIndexPage = (bridgeReady: boolean) => {
       };
 
       if (isRedis) {
-        if (parsedRedisUrl) {
-          payload.host = parsedRedisUrl.host;
-          payload.port = parseInt(parsedRedisUrl.port, 10) || 6379;
-          payload.user = parsedRedisUrl.user || formData.user || "";
-          payload.password = parsedRedisUrl.password || formData.password || "";
-          payload.database = parsedRedisUrl.database;
-          payload.db = Number.parseInt(parsedRedisUrl.database, 10) || 0;
-          payload.username = parsedRedisUrl.user || formData.user || undefined;
-          payload.tls = parsedRedisUrl.ssl || Boolean(formData.ssl);
-          payload.ssl = parsedRedisUrl.ssl || Boolean(formData.ssl);
-          payload.url = parsedRedisUrl.originalUri;
-        } else {
-          const parsedDb = Number.parseInt(formData.database || "0", 10);
-          payload.db = Number.isInteger(parsedDb) && parsedDb >= 0 && parsedDb <= 15 ? parsedDb : 0;
-          payload.database = String(payload.db);
-          payload.username = formData.user || undefined;
-          payload.tls = Boolean(formData.ssl);
-        }
-        payload.readOnly = Boolean(formData.readOnly);
+        Object.assign(payload, buildRedisConnectionPayloadFields(formData, parsedRedisUrl));
       }
 
       if (useSsh) {

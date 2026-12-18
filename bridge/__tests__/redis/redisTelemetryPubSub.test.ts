@@ -152,6 +152,7 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
         method: "redis.pubsub.message",
         params: expect.objectContaining({
           subscriptionId: subRes.subscriptionId,
+          sessionId: subRes.subscriptionId,
           dbId: "redis-db-1",
           channel: "orders",
           message: '{"id":1}',
@@ -162,6 +163,7 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
         method: "redis.pubsub.message",
         params: expect.objectContaining({
           subscriptionId: subRes.subscriptionId,
+          sessionId: subRes.subscriptionId,
           dbId: "redis-db-1",
           channel: "user:42",
           pattern: "user:*",
@@ -285,6 +287,7 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
         "redis.pubsub.message",
         expect.objectContaining({
           subscriptionId: subPayload.subscriptionId,
+          sessionId: subPayload.subscriptionId,
           dbId: "redis-db-1",
           channel: "news",
           message: "hello",
@@ -428,6 +431,13 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
             resolveSubscribe = resolve;
           }),
       );
+      let resolveQuit!: (val: string) => void;
+      subClient.quit = jest.fn(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveQuit = resolve;
+          }),
+      );
       jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
 
       let leaseActive = false;
@@ -452,7 +462,19 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
       await Promise.resolve();
       await Promise.resolve();
 
-      await pubSub.closeForDatabase("redis-db-1");
+      let closeSettled = false;
+      const closePromise = pubSub.closeForDatabase("redis-db-1").then(() => {
+        closeSettled = true;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(closeSettled).toBe(false);
+
+      subClient.status = "end";
+      resolveQuit("OK");
+      await closePromise;
+      expect(closeSettled).toBe(true);
+
       resolveSubscribe(1);
 
       await expect(subscribePromise).rejects.toThrow("Subscription cancelled during teardown");
@@ -460,6 +482,134 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
       expect(subClient.disconnect).toHaveBeenCalled();
       await Promise.resolve();
       expect(leaseActive).toBe(false);
+    });
+
+    test("emits redis.pubsub.ended only on unexpected terminal end, not transient disconnect or intentional close", async () => {
+      const subClient = createMockSubscriberClient();
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      let leaseActive = false;
+      const leaseTrackingDbService = {
+        withConnection: jest.fn(async (_dbId: string, op: any) => {
+          leaseActive = true;
+          try {
+            return await op(mockCfg, mockDbRecord, DBType.REDIS);
+          } finally {
+            leaseActive = false;
+          }
+        }),
+      } as unknown as DatabaseService;
+
+      const pubSub = new RedisPubSubService(leaseTrackingDbService);
+      const notifications: Array<{ method: string; params: any }> = [];
+      const subRes = await pubSub.subscribe({ dbId: "redis-db-1", channels: ["events"] }, (m, p) =>
+        notifications.push({ method: m, params: p }),
+      );
+
+      // Transient disconnect events must NOT emit redis.pubsub.ended
+      subClient.emit("close");
+      subClient.emit("reconnecting", 200);
+      expect(notifications).toHaveLength(0);
+      expect(pubSub.getActiveSubscriptionCount()).toBe(1);
+
+      // Unexpected terminal end after error emits redis.pubsub.ended and releases lease
+      subClient.emit("error", new Error("ECONNRESET"));
+      subClient.emit("end");
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(pubSub.getActiveSubscriptionCount()).toBe(0);
+      expect(leaseActive).toBe(false);
+      expect(notifications).toEqual([
+        {
+          method: "redis.pubsub.ended",
+          params: {
+            subscriptionId: subRes.subscriptionId,
+            sessionId: subRes.subscriptionId,
+            dbId: "redis-db-1",
+            reason: "ECONNRESET",
+          },
+        },
+      ]);
+
+      // Intentional unsubscribe must NOT emit redis.pubsub.ended even when quit triggers end
+      const subClient2 = createMockSubscriberClient();
+      subClient2.quit = jest.fn(async () => {
+        subClient2.status = "end";
+        subClient2.emit("end");
+        return "OK";
+      });
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient2);
+      const notifications2: Array<{ method: string; params: any }> = [];
+      const subRes2 = await pubSub.subscribe({ dbId: "redis-db-1", channels: ["events"] }, (m, p) =>
+        notifications2.push({ method: m, params: p }),
+      );
+      await pubSub.unsubscribe({ subscriptionId: subRes2.subscriptionId });
+      expect(notifications2).toHaveLength(0);
+    });
+
+    test("times out hanging subscribe setup, disconnects client, releases lease, and ignores late ack", async () => {
+      const subClient = createMockSubscriberClient();
+      let resolveSubscribe!: (val: number) => void;
+      subClient.subscribe = jest.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveSubscribe = resolve;
+          }),
+      );
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      let leaseActive = false;
+      const leaseTrackingDbService = {
+        withConnection: jest.fn(async (_dbId: string, op: any) => {
+          leaseActive = true;
+          try {
+            return await op(mockCfg, mockDbRecord, DBType.REDIS);
+          } finally {
+            leaseActive = false;
+          }
+        }),
+      } as unknown as DatabaseService;
+
+      const pubSub = new RedisPubSubService(leaseTrackingDbService, 25);
+      await expect(
+        pubSub.subscribe({ dbId: "redis-db-1", channels: ["events"] }, () => undefined),
+      ).rejects.toMatchObject({
+        code: "REDIS_PUBSUB_ERROR",
+        message: expect.stringContaining("timed out"),
+      });
+
+      expect(subClient.quit).toHaveBeenCalled();
+      expect(subClient.status).toBe("end");
+      expect(pubSub.getActiveSubscriptionCount()).toBe(0);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(leaseActive).toBe(false);
+
+      // Late acknowledgment must not register the client
+      resolveSubscribe(1);
+      await Promise.resolve();
+      expect(pubSub.getActiveSubscriptionCount()).toBe(0);
+    });
+
+    test("deletion admission guard blocks concurrent subscribe until deletion finishes", async () => {
+      const subClient = createMockSubscriberClient();
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      const pubSub = new RedisPubSubService(mockDbService);
+      pubSub.beginDatabaseDeletion("redis-db-1");
+      await expect(
+        pubSub.subscribe({ dbId: "redis-db-1", channels: ["events"] }, () => undefined),
+      ).rejects.toMatchObject({
+        code: "REDIS_PUBSUB_ERROR",
+        message: "Database profile is being deleted",
+      });
+
+      pubSub.endDatabaseDeletion("redis-db-1");
+      const subRes = await pubSub.subscribe(
+        { dbId: "redis-db-1", channels: ["events"] },
+        () => undefined,
+      );
+      expect(subRes.dbId).toBe("redis-db-1");
+      await pubSub.unsubscribe({ subscriptionId: subRes.subscriptionId });
     });
   });
 });

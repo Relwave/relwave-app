@@ -52,6 +52,22 @@ describe("formatJsonLossless", () => {
   it("throws on invalid JSON", () => {
     assert.throws(() => formatJsonLossless("{bad json"));
   });
+
+  it("bounds indentation depth and output size on deeply nested JSON while preserving numeric tokens", () => {
+    const deepNested = "[".repeat(8000) + "9007199254740993" + "]".repeat(8000);
+    const bounded = formatJsonLossless(deepNested);
+    assert.ok(bounded.length <= 512_000, `Expected bounded output, got ${bounded.length}`);
+    assert.ok(bounded.includes("9007199254740993"));
+
+    const depth40 = "[".repeat(40) + "9007199254740993" + "]".repeat(40);
+    const formattedDepth40 = formatJsonLossless(depth40);
+    const numberLine = formattedDepth40
+      .split("\n")
+      .find((line) => line.includes("9007199254740993"));
+    assert.ok(numberLine);
+    const leadingSpaces = numberLine.length - numberLine.trimStart().length;
+    assert.strictEqual(leadingSpaces, 64); // MAX_INDENT_DEPTH (32) * indentSize (2)
+  });
 });
 
 describe("Redis collection payload unwrapping", () => {

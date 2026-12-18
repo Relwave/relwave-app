@@ -1,7 +1,13 @@
 import type Redis from "ioredis";
 import { DBType } from "../types";
 import type { RedisConfig } from "../types/redis";
-import { ensureConnected, getOrCreateRedisClient, parseRedisInfo } from "../connectors/redis";
+import {
+  ensureConnected,
+  getOrCreateRedisClient,
+  getRedisClientKey,
+  parseRedisInfo,
+} from "../connectors/redis";
+import { connectionPool } from "./connectionPool";
 import { databaseServiceInstance, type DatabaseService } from "./databaseService";
 import {
   assertRedisCommandAllowed,
@@ -174,72 +180,107 @@ function assertValidDbIndex(db?: number): void {
   }
 }
 
-function assertPipelineSuccess(results: Array<[Error | null, unknown]> | null): void {
-  if (!results) {
-    throw createCodedError("REDIS_ERROR", "Redis pipeline execution was aborted");
-  }
-  for (const [err] of results) {
-    if (err) {
-      throw err;
-    }
-  }
-}
+const WRITE_COLLECTION_LUA = `
+local key = KEYS[1]
+local cmd = ARGV[1]
+local createOnly = ARGV[2] == '1'
+local preserveTtl = ARGV[3] == '1'
+local ttlSeconds = tonumber(ARGV[4])
+
+if createOnly then
+  if redis.call('EXISTS', key) == 1 then
+    return 'KEY_EXISTS'
+  end
+  if #ARGV < 5 then
+    return { err = 'EMPTY_COLLECTION' }
+  end
+else
+  local preservedPttl = -1
+  if preserveTtl and not ttlSeconds then
+    preservedPttl = redis.call('PTTL', key)
+  end
+  redis.call('DEL', key)
+  if #ARGV >= 5 then
+    for i = 5, #ARGV, 1000 do
+      local last = math.min(i + 999, #ARGV)
+      redis.call(cmd, key, unpack(ARGV, i, last))
+    end
+    if ttlSeconds and ttlSeconds > 0 then
+      redis.call('EXPIRE', key, ttlSeconds)
+    elseif preservedPttl and preservedPttl > 0 then
+      redis.call('PEXPIRE', key, preservedPttl)
+    end
+  end
+  return 'OK'
+end
+
+for i = 5, #ARGV, 1000 do
+  local last = math.min(i + 999, #ARGV)
+  redis.call(cmd, key, unpack(ARGV, i, last))
+end
+if ttlSeconds and ttlSeconds > 0 then
+  redis.call('EXPIRE', key, ttlSeconds)
+end
+return 'OK'
+`;
+
+const LIST_REMOVE_AT_INDEX_LUA = `
+local key = KEYS[1]
+local idx = tonumber(ARGV[1])
+if not idx or idx < 0 then
+  return { err = 'INVALID_INDEX' }
+end
+local items = redis.call('LRANGE', key, 0, -1)
+local luaIdx = idx + 1
+if luaIdx > #items then
+  return 0
+end
+local pttl = redis.call('PTTL', key)
+table.remove(items, luaIdx)
+redis.call('DEL', key)
+if #items > 0 then
+  for i = 1, #items, 1000 do
+    local last = math.min(i + 999, #items)
+    redis.call('RPUSH', key, unpack(items, i, last))
+  end
+  if pttl and pttl > 0 then
+    redis.call('PEXPIRE', key, pttl)
+  end
+end
+return 1
+`;
 
 async function writeCollectionKey(
   client: Redis,
   key: string,
+  writeCmd: "HSET" | "RPUSH" | "SADD" | "ZADD",
+  args: Array<string | number>,
   opts: {
     createOnly?: boolean;
     preserveTtl?: boolean;
     ttlInt?: number;
   },
-  enqueueWrite: (tx: ReturnType<Redis["pipeline"]>) => boolean,
 ): Promise<void> {
   const { createOnly, preserveTtl, ttlInt } = opts;
 
-  if (createOnly) {
-    await client.watch(key);
-    try {
-      const exists = await client.exists(key);
-      if (exists > 0) {
-        throw createCodedError("KEY_EXISTS", "Key already exists");
-      }
-      const multi = client.multi();
-      const hasData = enqueueWrite(multi as unknown as ReturnType<Redis["pipeline"]>);
-      if (hasData && ttlInt !== undefined) {
-        multi.expire(key, ttlInt);
-      }
-      const execRes = await multi.exec();
-      if (execRes === null) {
-        throw createCodedError("KEY_EXISTS", "Key already exists");
-      }
-      assertPipelineSuccess(execRes);
-    } catch (err) {
-      await client.unwatch().catch(() => undefined);
-      throw err;
-    }
-    return;
+  if (createOnly && args.length === 0) {
+    throw createCodedError("VALIDATION_ERROR", "Cannot create an empty collection key");
   }
 
-  let preservedPttlMs: number | undefined;
-  if (preserveTtl && ttlInt === undefined) {
-    const pttl = await client.pttl(key);
-    if (typeof pttl === "number" && pttl > 0) {
-      preservedPttlMs = pttl;
-    }
-  }
+  const res = await client.eval(
+    WRITE_COLLECTION_LUA,
+    1,
+    key,
+    writeCmd,
+    createOnly ? "1" : "0",
+    preserveTtl ? "1" : "0",
+    ttlInt !== undefined ? String(ttlInt) : "",
+    ...args.map(String),
+  );
 
-  const pipeline = client.pipeline();
-  pipeline.del(key);
-  const hasData = enqueueWrite(pipeline);
-  if (hasData) {
-    if (ttlInt !== undefined) {
-      pipeline.expire(key, ttlInt);
-    } else if (preservedPttlMs !== undefined) {
-      pipeline.pexpire(key, preservedPttlMs);
-    }
+  if (res === "KEY_EXISTS") {
+    throw createCodedError("KEY_EXISTS", "Key already exists");
   }
-  assertPipelineSuccess(await pipeline.exec());
 }
 
 function isScanTypeUnsupportedError(err: unknown): boolean {
@@ -290,17 +331,23 @@ function normalizeZsetEntries(value: unknown): Array<string | number> {
 export class RedisService {
   constructor(private dbService: DatabaseService = databaseServiceInstance) {}
 
-  private async getClient(cfg: RedisConfig, db?: number): Promise<Redis> {
+  private async getClient(cfg: RedisConfig, db?: number, dbId?: string): Promise<Redis> {
     assertValidDbIndex(db);
     const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
+    if (dbId) {
+      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(effectiveCfg));
+    }
     const client = getOrCreateRedisClient(effectiveCfg);
     await ensureConnected(client);
     return client;
   }
 
-  private async getCliClient(cfg: RedisConfig, db?: number): Promise<Redis> {
+  private async getCliClient(cfg: RedisConfig, db?: number, dbId?: string): Promise<Redis> {
     assertValidDbIndex(db);
     const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
+    if (dbId) {
+      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(effectiveCfg, "cli"));
+    }
     const client = getOrCreateRedisClient(effectiveCfg, "cli");
     await ensureConnected(client);
     return client;
@@ -310,7 +357,7 @@ export class RedisService {
   async scanKeys(dbId: string, params: RedisScanKeysParams = {}): Promise<RedisScanKeysResult> {
     return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
       assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, params.db);
+      const client = await this.getClient(conn as RedisConfig, params.db, dbId);
 
       const cursor = params.cursor ?? "0";
       const count = Math.min(Math.max(Number(params.count) || 100, 1), 1000);
@@ -401,7 +448,7 @@ export class RedisService {
 
     return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
       assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, db);
+      const client = await this.getClient(conn as RedisConfig, db, dbId);
 
       const metaPipeline = client.pipeline();
       metaPipeline.type(key);
@@ -521,7 +568,7 @@ export class RedisService {
       assertRedisDbType(dbType);
       const cfg = conn as RedisConfig;
       assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db);
+      const client = await this.getClient(cfg, db, dbId);
 
       const hasTtl =
         typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds > 0;
@@ -557,11 +604,7 @@ export class RedisService {
           for (const [k, v] of entries) {
             flatArgs.push(k, v === undefined || v === null ? "" : String(v));
           }
-          await writeCollectionKey(client, key, writeOpts, (tx) => {
-            if (flatArgs.length === 0) return false;
-            tx.hset(key, ...flatArgs);
-            return true;
-          });
+          await writeCollectionKey(client, key, "HSET", flatArgs, writeOpts);
           break;
         }
         case "list": {
@@ -571,11 +614,7 @@ export class RedisService {
           const items = value.map((item) =>
             item === undefined || item === null ? "" : String(item),
           );
-          await writeCollectionKey(client, key, writeOpts, (tx) => {
-            if (items.length === 0) return false;
-            tx.rpush(key, ...items);
-            return true;
-          });
+          await writeCollectionKey(client, key, "RPUSH", items, writeOpts);
           break;
         }
         case "set": {
@@ -585,20 +624,12 @@ export class RedisService {
           const members = value.map((item) =>
             item === undefined || item === null ? "" : String(item),
           );
-          await writeCollectionKey(client, key, writeOpts, (tx) => {
-            if (members.length === 0) return false;
-            tx.sadd(key, ...members);
-            return true;
-          });
+          await writeCollectionKey(client, key, "SADD", members, writeOpts);
           break;
         }
         case "zset": {
           const zsetArgs = normalizeZsetEntries(value);
-          await writeCollectionKey(client, key, writeOpts, (tx) => {
-            if (zsetArgs.length === 0) return false;
-            tx.zadd(key, ...(zsetArgs as [number, string]));
-            return true;
-          });
+          await writeCollectionKey(client, key, "ZADD", zsetArgs, writeOpts);
           break;
         }
         default:
@@ -624,7 +655,7 @@ export class RedisService {
         return { deletedCount: 0 };
       }
 
-      const client = await this.getClient(cfg, db);
+      const client = await this.getClient(cfg, db, dbId);
       const deletedCount = await client.del(...keys);
       return { deletedCount };
     });
@@ -645,7 +676,7 @@ export class RedisService {
       assertRedisDbType(dbType);
       const cfg = conn as RedisConfig;
       assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db);
+      const client = await this.getClient(cfg, db, dbId);
 
       if (ttlSeconds === null || ttlSeconds < 0) {
         await client.persist(key);
@@ -675,7 +706,7 @@ export class RedisService {
       assertRedisDbType(dbType);
       const cfg = conn as RedisConfig;
       assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db);
+      const client = await this.getClient(cfg, db, dbId);
 
       const strVal = value === undefined || value === null ? "" : String(value);
 
@@ -704,7 +735,11 @@ export class RedisService {
             }
             await client.lset(key, index, strVal);
           } else if (action === "remove" || action === "lrem") {
-            await client.lrem(key, 1, strVal);
+            if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
+              await client.eval(LIST_REMOVE_AT_INDEX_LUA, 1, key, String(index));
+            } else {
+              await client.lrem(key, 1, strVal);
+            }
           } else {
             throw createCodedError("VALIDATION_ERROR", `Unsupported list action: ${action}`);
           }
@@ -748,7 +783,7 @@ export class RedisService {
   async getServerInfo(dbId: string): Promise<RedisServerInfo> {
     return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
       assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig);
+      const client = await this.getClient(conn as RedisConfig, undefined, dbId);
 
       const infoText = await client.info();
       const info = parseRedisInfo(infoText);
@@ -811,7 +846,7 @@ export class RedisService {
         confirmDestructive: Boolean(params.confirmDestructive),
       });
 
-      const client = await this.getCliClient(cfg, params.db);
+      const client = await this.getCliClient(cfg, params.db, dbId);
       const startedAt = Date.now();
       const result = await client.call(cmd, ...args);
       const durationMs = Date.now() - startedAt;
@@ -837,7 +872,7 @@ export class RedisService {
 
     return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
       assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig);
+      const client = await this.getClient(conn as RedisConfig, undefined, dbId);
 
       const [rawEntries, rawLen] = await Promise.all([
         client.call("SLOWLOG", "GET", resolvedCount),
