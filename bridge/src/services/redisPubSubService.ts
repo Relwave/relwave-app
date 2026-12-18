@@ -158,6 +158,9 @@ export class RedisPubSubService {
     const startEpoch = this.teardownEpoch;
     const startDbEpoch = this.dbTeardownEpochs.get(dbId) ?? 0;
     const subscriptionId = randomUUID();
+    const deadline = Date.now() + this.setupTimeoutMs;
+    const getRemainingMs = () => deadline - Date.now();
+
     const pending: PendingSubscription = {
       subscriptionId,
       dbId,
@@ -189,6 +192,30 @@ export class RedisPubSubService {
       };
     });
 
+    let outerSetupTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearOuterSetupTimer = () => {
+      if (outerSetupTimer) {
+        clearTimeout(outerSetupTimer);
+        outerSetupTimer = undefined;
+      }
+    };
+
+    outerSetupTimer = setTimeout(() => {
+      pending.aborted = true;
+      this.pendingSubscriptions.delete(subscriptionId);
+      if (pending.client) {
+        void disconnectSubscriberClient(pending.client);
+      }
+      pending.releaseLease?.();
+      rejectReady(
+        createCodedError(
+          "REDIS_PUBSUB_ERROR",
+          `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`,
+        ),
+      );
+    }, this.setupTimeoutMs);
+    outerSetupTimer.unref?.();
+
     const leaseTask = this.getDbService().withConnection(dbId, async (conn, _dbRecord, dbType) => {
       if (dbType !== DBType.REDIS) {
         throw createCodedError(
@@ -210,9 +237,15 @@ export class RedisPubSubService {
       };
       pending.releaseLease = releaseLease;
 
-      if (isAborted()) {
+      if (isAborted() || getRemainingMs() <= 0) {
+        this.pendingSubscriptions.delete(subscriptionId);
         releaseLease();
-        throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+        throw createCodedError(
+          "REDIS_PUBSUB_ERROR",
+          getRemainingMs() <= 0
+            ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+            : "Subscription cancelled during teardown",
+        );
       }
 
       const cfg = conn as RedisConfig;
@@ -275,22 +308,47 @@ export class RedisPubSubService {
 
       let setupTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        const remainingMs = getRemainingMs();
+        if (isAborted() || remainingMs <= 0) {
+          throw createCodedError(
+            "REDIS_PUBSUB_ERROR",
+            remainingMs <= 0
+              ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+              : "Subscription cancelled during teardown",
+          );
+        }
+
         const setupPromise = (async () => {
           await ensureConnected(client);
-          if (isAborted()) {
-            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          if (isAborted() || getRemainingMs() <= 0) {
+            throw createCodedError(
+              "REDIS_PUBSUB_ERROR",
+              getRemainingMs() <= 0
+                ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+                : "Subscription cancelled during teardown",
+            );
           }
           if (channels.length > 0) {
             await client.subscribe(...channels);
           }
-          if (isAborted()) {
-            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          if (isAborted() || getRemainingMs() <= 0) {
+            throw createCodedError(
+              "REDIS_PUBSUB_ERROR",
+              getRemainingMs() <= 0
+                ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+                : "Subscription cancelled during teardown",
+            );
           }
           if (patterns.length > 0) {
             await client.psubscribe(...patterns);
           }
-          if (isAborted()) {
-            throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+          if (isAborted() || getRemainingMs() <= 0) {
+            throw createCodedError(
+              "REDIS_PUBSUB_ERROR",
+              getRemainingMs() <= 0
+                ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+                : "Subscription cancelled during teardown",
+            );
           }
         })();
 
@@ -303,7 +361,7 @@ export class RedisPubSubService {
                 `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`,
               ),
             );
-          }, this.setupTimeoutMs);
+          }, remainingMs);
           setupTimer.unref?.();
         });
 
@@ -327,11 +385,18 @@ export class RedisPubSubService {
         }
       }
 
-      if (isAborted()) {
+      clearOuterSetupTimer();
+
+      if (isAborted() || getRemainingMs() <= 0) {
         this.pendingSubscriptions.delete(subscriptionId);
         await disconnectSubscriberClient(client);
         releaseLease();
-        throw createCodedError("REDIS_PUBSUB_ERROR", "Subscription cancelled during teardown");
+        throw createCodedError(
+          "REDIS_PUBSUB_ERROR",
+          getRemainingMs() <= 0
+            ? `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`
+            : "Subscription cancelled during teardown",
+        );
       }
 
       this.pendingSubscriptions.delete(subscriptionId);
@@ -348,6 +413,7 @@ export class RedisPubSubService {
     });
 
     leaseTask.catch((err) => {
+      clearOuterSetupTimer();
       this.pendingSubscriptions.delete(subscriptionId);
       pending.releaseLease?.();
       rejectReady(err);
@@ -356,6 +422,7 @@ export class RedisPubSubService {
     try {
       return await readyPromise;
     } finally {
+      clearOuterSetupTimer();
       this.pendingSubscriptions.delete(subscriptionId);
     }
   }
@@ -440,27 +507,35 @@ export class RedisPubSubService {
       throw createCodedError("VALIDATION_ERROR", "Message must be a string");
     }
 
-    return this.getDbService().withConnection(dbId, async (conn, dbRecord, dbType) => {
-      if (dbType !== DBType.REDIS) {
-        throw createCodedError(
-          "VALIDATION_ERROR",
-          `Database is not a Redis connection (${dbType})`,
-        );
-      }
-      const cfg = conn as RedisConfig;
-      if (cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly) {
-        throw createCodedError(
-          "READ_ONLY_VIOLATION",
-          "Operation blocked: connection is in read-only mode",
-        );
-      }
+    return this.getDbService().withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        if (dbType !== DBType.REDIS) {
+          throw createCodedError(
+            "VALIDATION_ERROR",
+            `Database is not a Redis connection (${dbType})`,
+          );
+        }
+        const cfg = conn as RedisConfig;
+        if (cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly) {
+          throw createCodedError(
+            "READ_ONLY_VIOLATION",
+            "Operation blocked: connection is in read-only mode",
+          );
+        }
 
-      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(cfg));
-      const client = getOrCreateRedisClient(cfg);
-      await ensureConnected(client);
-      const receivers = await client.publish(channel, message);
-      return { receivers };
-    });
+        const clientKey = getRedisClientKey(cfg);
+        if (registerClientKey) {
+          registerClientKey(clientKey);
+        } else {
+          connectionPool.registerRedisClientKey(dbId, clientKey);
+        }
+        const client = getOrCreateRedisClient(cfg);
+        await ensureConnected(client);
+        const receivers = await client.publish(channel, message);
+        return { receivers };
+      },
+    );
   }
 
   /** Cleanly unsubscribe and close all subscriber connections associated with a database. */

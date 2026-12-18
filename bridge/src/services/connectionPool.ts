@@ -181,13 +181,18 @@ export class ConnectionPool {
     await closeMongoClientByKey(clientKey, { force: true });
   }
 
-  registerRedisClientKey(dbId: string, clientKey: string): void {
-    const entry = this.pool.get(dbId);
-    if (!entry || entry.disposed || entry.dbType !== DBType.REDIS) return;
+  registerRedisClientKeyForEntry(entry: PoolEntry, clientKey: string): void {
+    if (entry.dbType !== DBType.REDIS) return;
     if (!entry.redisClientKeys) {
       entry.redisClientKeys = new Set();
     }
     entry.redisClientKeys.add(clientKey);
+  }
+
+  registerRedisClientKey(dbId: string, clientKey: string): void {
+    const entry = this.pool.get(dbId);
+    if (!entry || entry.disposed) return;
+    this.registerRedisClientKeyForEntry(entry, clientKey);
   }
 
   getRedisClient(dbId: string): Redis | null {

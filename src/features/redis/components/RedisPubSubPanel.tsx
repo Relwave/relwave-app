@@ -193,6 +193,7 @@ export function RedisPubSubPanel({ dbId, isReadOnly = false }: RedisPubSubPanelP
       setSubscriptionId(res.subscriptionId);
       setSubscribedChannels(res.channels ?? requestedChannels);
       setSubscribedPatterns(res.patterns ?? requestedPatterns);
+      setSubscriptionError(null);
       setTargetInput("");
       toast.success(
         `Subscribed to ${targets.length} ${targetType}${targets.length === 1 ? "" : "s"}`,

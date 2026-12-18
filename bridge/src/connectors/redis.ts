@@ -121,10 +121,14 @@ function getRedisProfileParts(cfg: Partial<RedisConfig>): {
 export function getRedisClientKey(
   cfg: Partial<RedisConfig>,
   role: "default" | "cli" = "default",
+  profileId?: string,
 ): string {
   const { prefix, suffix, db } = getRedisProfileParts(cfg);
-  const roleSuffix = role === "cli" ? "::cli" : "";
-  return `${prefix}${db}${suffix}${roleSuffix}`;
+  if (role === "cli") {
+    const profilePart = profileId ? `:${encodeURIComponent(profileId)}` : "";
+    return `${prefix}${db}${suffix}::cli${profilePart}`;
+  }
+  return `${prefix}${db}${suffix}`;
 }
 
 /** Create a new `ioredis` client configured with RelWave's connection defaults. */
@@ -167,11 +171,12 @@ export function createRedisClient(cfg: RedisConfig): Redis {
 export function getOrCreateRedisClient(
   cfg: RedisConfig,
   role: "default" | "cli" = "default",
+  profileId?: string,
 ): Redis {
   if (isRedisShuttingDown) {
     throw new Error("Bridge is shutting down: Redis client acquisition rejected");
   }
-  const key = getRedisClientKey(cfg, role);
+  const key = getRedisClientKey(cfg, role, profileId);
   let client = clientRegistry.get(key);
   if (!client || client.status === "end") {
     client = createRedisClient(cfg);
@@ -219,7 +224,7 @@ export async function closeRedisClient(clientOrCfg: Redis | RedisConfig): Promis
     const dbMatch = rest.match(/^\d+(.*)$/);
     if (!dbMatch) return false;
     const tail = dbMatch[1];
-    return tail === suffix || tail === `${suffix}::cli`;
+    return tail === suffix || tail === `${suffix}::cli` || tail.startsWith(`${suffix}::cli:`);
   });
 
   if (matchingKeys.length === 0) {

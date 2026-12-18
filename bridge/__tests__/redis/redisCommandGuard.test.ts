@@ -83,6 +83,7 @@ describe("redisCommandGuard", () => {
         "SLAVEOF",
         "REPLICAOF",
         "FAILOVER",
+        "SELECT",
       ]) {
         expect(classifyRedisCommand(cmd)).toBe("blocked");
       }
@@ -142,7 +143,6 @@ describe("redisCommandGuard", () => {
         "SLOWLOG",
         "MEMORY",
         "OBJECT",
-        "SELECT",
         "COMMAND",
       ]) {
         expect(classifyRedisCommand(cmd)).toBe("read");
@@ -192,6 +192,15 @@ describe("redisCommandGuard", () => {
       expect(() =>
         assertRedisCommandAllowed("MONITOR", [], { readOnly: false, confirmDestructive: true }),
       ).toThrow(expect.objectContaining({ code: "BLOCKED_COMMAND" }));
+      expect(() =>
+        assertRedisCommandAllowed("SELECT", ["1"], { readOnly: false, confirmDestructive: true }),
+      ).toThrow(
+        expect.objectContaining({
+          code: "BLOCKED_COMMAND",
+          message:
+            "Use the workspace DB selector (db0–db15) to switch databases instead of raw SELECT",
+        }),
+      );
     });
 
     test("throws DESTRUCTIVE_CONFIRMATION_REQUIRED unless confirmDestructive is true", () => {

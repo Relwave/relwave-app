@@ -32,6 +32,7 @@ const BLOCKED_COMMANDS = new Set([
   "SLAVEOF",
   "REPLICAOF",
   "FAILOVER",
+  "SELECT",
 ]);
 
 const CLUSTER_READ_SUBCOMMANDS = new Set([
@@ -131,7 +132,6 @@ const READ_COMMANDS = new Set([
   "SLOWLOG",
   "MEMORY",
   "OBJECT",
-  "SELECT",
   "COMMAND",
   "PFCOUNT",
   "GEOPOS",
@@ -273,6 +273,12 @@ export function assertRedisCommandAllowed(
   const classification = classifyRedisCommand(upperCmd, args);
 
   if (classification === "blocked") {
+    if (upperCmd === "SELECT") {
+      throw createCodedError(
+        "BLOCKED_COMMAND",
+        "Use the workspace DB selector (db0–db15) to switch databases instead of raw SELECT",
+      );
+    }
     throw createCodedError(
       "BLOCKED_COMMAND",
       `Command '${upperCmd}' is blocked in the interactive console`,

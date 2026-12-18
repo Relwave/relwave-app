@@ -435,6 +435,7 @@ describe("RedisService & RedisHandlers", () => {
     expect(redisConnector.getOrCreateRedisClient).toHaveBeenCalledWith(
       expect.objectContaining({ host: "127.0.0.1", port: 6379, db: 3 }),
       "cli",
+      "redis-db-1",
     );
     expect(mockClient.call).toHaveBeenCalledWith("GET", "foo key");
     expect(readRes).toEqual({
@@ -635,6 +636,36 @@ describe("RedisService & RedisHandlers", () => {
     );
   });
 
+  test("setKey rejects subsecond TTLs before touching Redis", async () => {
+    await expect(
+      service.setKey("redis-db-1", {
+        key: "subsec:str",
+        type: "string",
+        value: "v",
+        ttlSeconds: 0.5,
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: "TTL must be at least 1 second",
+    });
+
+    await expect(
+      service.setKey("redis-db-1", {
+        key: "subsec:hash",
+        type: "hash",
+        value: { f: "v" },
+        ttlSeconds: 0.25,
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: "TTL must be at least 1 second",
+    });
+
+    expect(mockDbService.withConnection).not.toHaveBeenCalled();
+    expect(mockClient.set).not.toHaveBeenCalled();
+    expect(mockClient.eval).not.toHaveBeenCalled();
+  });
+
   test("mutateCollection removes list element at exact index atomically and preserves TTL", async () => {
     const state = {
       items: ["A", "B", "A"],
@@ -642,8 +673,18 @@ describe("RedisService & RedisHandlers", () => {
     };
 
     mockClient.eval.mockImplementationOnce(
-      async (_script: string, _numKeys: number, _key: string, idxStr: string) => {
+      async (
+        _script: string,
+        _numKeys: number,
+        _key: string,
+        _tmpKey: string,
+        idxStr: string,
+        expectedValue: string,
+      ) => {
         const idx = Number(idxStr);
+        if (state.items[idx] !== expectedValue) {
+          throw new Error("CONFLICT: List element at index changed; refresh and retry");
+        }
         const preservedPttl = state.pttl;
         state.items.splice(idx, 1);
         state.pttl = preservedPttl;
@@ -662,13 +703,66 @@ describe("RedisService & RedisHandlers", () => {
     expect(res).toEqual({ ok: true, key: "dup-list" });
     expect(mockClient.lrem).not.toHaveBeenCalled();
     expect(mockClient.eval).toHaveBeenCalledWith(
-      expect.stringContaining("LRANGE"),
-      1,
+      expect.stringContaining("RENAME"),
+      2,
       "dup-list",
+      expect.stringMatching(/^__relwave:tmp:lrem:/),
       "2",
+      "A",
     );
     expect(state.items).toEqual(["A", "B"]);
     expect(state.pttl).toBe(45000);
+  });
+
+  test("mutateCollection uses head LPOP for index 0 and detects conflicts or oversized lists", async () => {
+    // Head LPOP at index 0
+    mockClient.eval.mockResolvedValueOnce(1);
+    await service.mutateCollection("redis-db-1", {
+      key: "head-list",
+      type: "list",
+      action: "lrem",
+      index: 0,
+      value: "first",
+    });
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("LPOP"),
+      2,
+      "head-list",
+      expect.stringMatching(/^__relwave:tmp:lrem:/),
+      "0",
+      "first",
+    );
+
+    // Conflict when element at index changed
+    mockClient.eval.mockRejectedValueOnce(
+      new Error("CONFLICT: List element at index changed; refresh and retry"),
+    );
+    await expect(
+      service.mutateCollection("redis-db-1", {
+        key: "head-list",
+        type: "list",
+        action: "lrem",
+        index: 1,
+        value: "stale",
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "List element at index changed; refresh and retry",
+    });
+
+    // Oversized list guard
+    mockClient.eval.mockRejectedValueOnce(new Error("LIST_TOO_LARGE: List exceeds 5000 elements"));
+    await expect(
+      service.mutateCollection("redis-db-1", {
+        key: "big-list",
+        type: "list",
+        action: "lrem",
+        index: 10,
+        value: "x",
+      }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
   });
 
   test("RedisHandlers.handleMutateCollection maps frontend op payload and preserves type/action", async () => {

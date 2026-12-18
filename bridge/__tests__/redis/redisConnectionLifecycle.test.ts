@@ -258,4 +258,62 @@ describe("Redis connection lifecycle", () => {
 
     pool.destroy();
   });
+
+  test("CLI clients are isolated per profileId even with identical host/port/auth/db", async () => {
+    const sharedCfg: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6396,
+      db: 0,
+      username: "default",
+      password: "pw",
+    };
+
+    const cliKey1 = getRedisClientKey(sharedCfg, "cli", "profile-1");
+    const cliKey2 = getRedisClientKey(sharedCfg, "cli", "profile-2");
+    expect(cliKey1).not.toBe(cliKey2);
+
+    const cliClient1 = getOrCreateRedisClient(sharedCfg, "cli", "profile-1");
+    const cliClient2 = getOrCreateRedisClient(sharedCfg, "cli", "profile-2");
+    expect(cliClient1).not.toBe(cliClient2);
+
+    const spy1 = jest.spyOn(cliClient1, "disconnect");
+    const spy2 = jest.spyOn(cliClient2, "disconnect");
+    await closeRedisClient(sharedCfg);
+    expect(spy1).toHaveBeenCalled();
+    expect(spy2).toHaveBeenCalled();
+  });
+
+  test("registerRedisClientKeyForEntry tracks client keys on retired lease entry until release", async () => {
+    const pool = new ConnectionPool();
+    const cfg: RedisConfig = {
+      host: "127.0.0.1",
+      port: 6395,
+      db: 0,
+      url: "redis://127.0.0.1:6395/0",
+    };
+
+    pool.set("lease-profile", cfg, DBType.REDIS);
+    const lease = pool.acquire("lease-profile")!;
+    expect(lease).not.toBeNull();
+
+    // Retire the pool entry while the lease is still active
+    await pool.invalidate("lease-profile");
+    expect(pool.get("lease-profile")).toBeNull();
+
+    const overrideCfg: RedisConfig = { ...cfg, db: 4 };
+    const overrideKey = getRedisClientKey(overrideCfg);
+    const overrideClient = getOrCreateRedisClient(overrideCfg);
+    const disconnectSpy = jest.spyOn(overrideClient, "disconnect");
+
+    // Register against the retired lease entry -> must still be tracked
+    pool.registerRedisClientKeyForEntry(lease.connection, overrideKey);
+    expect(disconnectSpy).not.toHaveBeenCalled();
+
+    // Releasing the lease triggers deferred cleanup for the override key
+    lease.release();
+    await Promise.allSettled(Array.from(pool.getInProgressCleanups()));
+    expect(disconnectSpy).toHaveBeenCalled();
+
+    pool.destroy();
+  });
 });

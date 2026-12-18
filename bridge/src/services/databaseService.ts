@@ -228,7 +228,12 @@ export class DatabaseService {
 
   async withConnection<T>(
     dbId: string,
-    operation: (conn: any, db: any, dbType: DBType) => Promise<T>,
+    operation: (
+      conn: any,
+      db: any,
+      dbType: DBType,
+      registerRedisClientKey?: (clientKey: string) => void,
+    ) => Promise<T>,
   ): Promise<T> {
     if (this.isShuttingDown) {
       throw new Error("Bridge is shutting down: connection acquisition rejected");
@@ -245,9 +250,17 @@ export class DatabaseService {
     }
 
     const db = await dbStoreInstance.getDB(dbId);
+    const registerRedisClientKey = (clientKey: string) => {
+      this.connectionPool.registerRedisClientKeyForEntry(lease!.connection, clientKey);
+    };
 
     try {
-      return await operation(lease.connection.conn, db, lease.connection.dbType);
+      return await operation(
+        lease.connection.conn,
+        db,
+        lease.connection.dbType,
+        registerRedisClientKey,
+      );
     } catch (err: any) {
       if (this.isFatalConnectionError(err)) {
         try {

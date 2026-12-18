@@ -252,6 +252,42 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
       expect(sub2.quit).toHaveBeenCalled();
       expect(pubSub.getActiveSubscriptionCount()).toBe(0);
     });
+
+    test("includes connection acquisition in subscribe deadline and releases late lease", async () => {
+      let resolveAcquire!: () => void;
+      const acquireGate = new Promise<void>((resolve) => {
+        resolveAcquire = resolve;
+      });
+      let leaseReleased = false;
+      const slowDbService = {
+        withConnection: jest.fn(async (_dbId: string, op: any) => {
+          await acquireGate;
+          try {
+            return await op(mockCfg, mockDbRecord, DBType.REDIS);
+          } finally {
+            leaseReleased = true;
+          }
+        }),
+      } as unknown as DatabaseService;
+
+      const createClientSpy = jest.spyOn(redisConnector, "createRedisClient");
+      const pubSub = new RedisPubSubService(slowDbService, 50);
+
+      await expect(
+        pubSub.subscribe({ dbId: "redis-db-1", channels: ["orders"] }, jest.fn()),
+      ).rejects.toMatchObject({
+        code: "REDIS_PUBSUB_ERROR",
+        message: "Redis Pub/Sub subscribe timed out after 50ms",
+      });
+
+      // Late lease resolves after deadline -> must be released immediately without creating a subscriber
+      resolveAcquire();
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(createClientSpy).not.toHaveBeenCalled();
+      expect(leaseReleased).toBe(true);
+      expect(pubSub.getActiveSubscriptionCount()).toBe(0);
+    });
   });
 
   describe("RedisHandlers M5 RPCs", () => {

@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import type Redis from "ioredis";
 import { DBType } from "../types";
 import type { RedisConfig } from "../types/redis";
@@ -226,27 +227,69 @@ return 'OK'
 
 const LIST_REMOVE_AT_INDEX_LUA = `
 local key = KEYS[1]
+local tmpKey = KEYS[2]
 local idx = tonumber(ARGV[1])
+local expectedValue = ARGV[2]
+
 if not idx or idx < 0 then
   return { err = 'INVALID_INDEX' }
 end
+
+if idx == 0 then
+  local head = redis.call('LINDEX', key, 0)
+  if head == false or head ~= expectedValue then
+    return { err = 'CONFLICT: List element at index changed; refresh and retry' }
+  end
+  redis.call('LPOP', key)
+  return 1
+end
+
+local len = redis.call('LLEN', key)
+if idx >= len then
+  return { err = 'CONFLICT: List element at index changed; refresh and retry' }
+end
+if len > 5000 then
+  return { err = 'LIST_TOO_LARGE: List exceeds 5000 elements' }
+end
+
 local items = redis.call('LRANGE', key, 0, -1)
 local luaIdx = idx + 1
-if luaIdx > #items then
-  return 0
+if luaIdx > #items or items[luaIdx] ~= expectedValue then
+  return { err = 'CONFLICT: List element at index changed; refresh and retry' }
 end
+
 local pttl = redis.call('PTTL', key)
 table.remove(items, luaIdx)
-redis.call('DEL', key)
-if #items > 0 then
-  for i = 1, #items, 1000 do
-    local last = math.min(i + 999, #items)
-    redis.call('RPUSH', key, unpack(items, i, last))
-  end
-  if pttl and pttl > 0 then
-    redis.call('PEXPIRE', key, pttl)
+
+if #items == 0 then
+  redis.call('DEL', key)
+  return 1
+end
+
+redis.call('DEL', tmpKey)
+for i = 1, #items, 1000 do
+  local last = math.min(i + 999, #items)
+  local rpushRes = redis.pcall('RPUSH', tmpKey, unpack(items, i, last))
+  if type(rpushRes) == 'table' and rpushRes.err then
+    redis.pcall('DEL', tmpKey)
+    return rpushRes
   end
 end
+
+if pttl and pttl > 0 then
+  local pexpireRes = redis.pcall('PEXPIRE', tmpKey, pttl)
+  if type(pexpireRes) == 'table' and pexpireRes.err then
+    redis.pcall('DEL', tmpKey)
+    return pexpireRes
+  end
+end
+
+local renameRes = redis.pcall('RENAME', tmpKey, key)
+if type(renameRes) == 'table' and renameRes.err then
+  redis.pcall('DEL', tmpKey)
+  return renameRes
+end
+
 return 1
 `;
 
@@ -331,113 +374,137 @@ function normalizeZsetEntries(value: unknown): Array<string | number> {
 export class RedisService {
   constructor(private dbService: DatabaseService = databaseServiceInstance) {}
 
-  private async getClient(cfg: RedisConfig, db?: number, dbId?: string): Promise<Redis> {
+  private async getClient(
+    cfg: RedisConfig,
+    db?: number,
+    dbId?: string,
+    registerClientKey?: (clientKey: string) => void,
+  ): Promise<Redis> {
     assertValidDbIndex(db);
     const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
-    if (dbId) {
-      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(effectiveCfg));
+    const clientKey = getRedisClientKey(effectiveCfg);
+    if (registerClientKey) {
+      registerClientKey(clientKey);
+    } else if (dbId) {
+      connectionPool.registerRedisClientKey(dbId, clientKey);
     }
     const client = getOrCreateRedisClient(effectiveCfg);
     await ensureConnected(client);
     return client;
   }
 
-  private async getCliClient(cfg: RedisConfig, db?: number, dbId?: string): Promise<Redis> {
+  private async getCliClient(
+    cfg: RedisConfig,
+    db?: number,
+    dbId?: string,
+    registerClientKey?: (clientKey: string) => void,
+  ): Promise<Redis> {
     assertValidDbIndex(db);
     const effectiveCfg: RedisConfig = db !== undefined ? { ...cfg, db } : cfg;
-    if (dbId) {
-      connectionPool.registerRedisClientKey(dbId, getRedisClientKey(effectiveCfg, "cli"));
+    const clientKey = getRedisClientKey(effectiveCfg, "cli", dbId);
+    if (registerClientKey) {
+      registerClientKey(clientKey);
+    } else if (dbId) {
+      connectionPool.registerRedisClientKey(dbId, clientKey);
     }
-    const client = getOrCreateRedisClient(effectiveCfg, "cli");
+    const client = getOrCreateRedisClient(effectiveCfg, "cli", dbId);
     await ensureConnected(client);
     return client;
   }
 
   /** Non-blocking key scan using `SCAN` + pipelined `TYPE` and `TTL`. */
   async scanKeys(dbId: string, params: RedisScanKeysParams = {}): Promise<RedisScanKeysResult> {
-    return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, params.db, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, _dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const client = await this.getClient(
+          conn as RedisConfig,
+          params.db,
+          dbId,
+          registerClientKey,
+        );
 
-      const cursor = params.cursor ?? "0";
-      const count = Math.min(Math.max(Number(params.count) || 100, 1), 1000);
-      const pattern = params.pattern?.trim();
-      const typeFilter = params.type && params.type !== "all" ? String(params.type) : undefined;
+        const cursor = params.cursor ?? "0";
+        const count = Math.min(Math.max(Number(params.count) || 100, 1), 1000);
+        const pattern = params.pattern?.trim();
+        const typeFilter = params.type && params.type !== "all" ? String(params.type) : undefined;
 
-      const baseArgs: Array<string | number> = [];
-      if (pattern && pattern !== "*") {
-        baseArgs.push("MATCH", pattern);
-      }
-      baseArgs.push("COUNT", count);
+        const baseArgs: Array<string | number> = [];
+        if (pattern && pattern !== "*") {
+          baseArgs.push("MATCH", pattern);
+        }
+        baseArgs.push("COUNT", count);
 
-      let nextCursor = "0";
-      let rawKeys: string[] = [];
-      let usedServerTypeFilter = false;
+        let nextCursor = "0";
+        let rawKeys: string[] = [];
+        let usedServerTypeFilter = false;
 
-      if (typeFilter) {
-        try {
-          const res = (await (client as any).scan(cursor, ...baseArgs, "TYPE", typeFilter)) as [
-            string,
-            string[],
-          ];
-          nextCursor = String(res[0] ?? "0");
-          rawKeys = Array.isArray(res[1]) ? res[1] : [];
-          usedServerTypeFilter = true;
-        } catch (err) {
-          if (!isScanTypeUnsupportedError(err)) {
-            throw err;
+        if (typeFilter) {
+          try {
+            const res = (await (client as any).scan(cursor, ...baseArgs, "TYPE", typeFilter)) as [
+              string,
+              string[],
+            ];
+            nextCursor = String(res[0] ?? "0");
+            rawKeys = Array.isArray(res[1]) ? res[1] : [];
+            usedServerTypeFilter = true;
+          } catch (err) {
+            if (!isScanTypeUnsupportedError(err)) {
+              throw err;
+            }
+            const res = (await (client as any).scan(cursor, ...baseArgs)) as [string, string[]];
+            nextCursor = String(res[0] ?? "0");
+            rawKeys = Array.isArray(res[1]) ? res[1] : [];
           }
+        } else {
           const res = (await (client as any).scan(cursor, ...baseArgs)) as [string, string[]];
           nextCursor = String(res[0] ?? "0");
           rawKeys = Array.isArray(res[1]) ? res[1] : [];
         }
-      } else {
-        const res = (await (client as any).scan(cursor, ...baseArgs)) as [string, string[]];
-        nextCursor = String(res[0] ?? "0");
-        rawKeys = Array.isArray(res[1]) ? res[1] : [];
-      }
 
-      if (rawKeys.length === 0) {
-        return {
-          cursor: nextCursor,
-          keys: [],
-          hasMore: nextCursor !== "0",
-        };
-      }
-
-      const pipeline = client.pipeline();
-      for (const k of rawKeys) {
-        pipeline.type(k);
-        pipeline.ttl(k);
-      }
-      const results = await pipeline.exec();
-
-      const keys: RedisKeySummary[] = [];
-      for (let i = 0; i < rawKeys.length; i++) {
-        const typeRes = results?.[i * 2];
-        const ttlRes = results?.[i * 2 + 1];
-        const keyType = (
-          !typeRes?.[0] && typeof typeRes?.[1] === "string" ? typeRes[1] : "none"
-        ) as RedisKeyType;
-        const ttl = !ttlRes?.[0] && typeof ttlRes?.[1] === "number" ? ttlRes[1] : -1;
-
-        if (typeFilter && !usedServerTypeFilter && keyType !== typeFilter) {
-          continue;
+        if (rawKeys.length === 0) {
+          return {
+            cursor: nextCursor,
+            keys: [],
+            hasMore: nextCursor !== "0",
+          };
         }
 
-        keys.push({
-          key: rawKeys[i],
-          type: keyType,
-          ttl,
-        });
-      }
+        const pipeline = client.pipeline();
+        for (const k of rawKeys) {
+          pipeline.type(k);
+          pipeline.ttl(k);
+        }
+        const results = await pipeline.exec();
 
-      return {
-        cursor: nextCursor,
-        keys,
-        hasMore: nextCursor !== "0",
-      };
-    });
+        const keys: RedisKeySummary[] = [];
+        for (let i = 0; i < rawKeys.length; i++) {
+          const typeRes = results?.[i * 2];
+          const ttlRes = results?.[i * 2 + 1];
+          const keyType = (
+            !typeRes?.[0] && typeof typeRes?.[1] === "string" ? typeRes[1] : "none"
+          ) as RedisKeyType;
+          const ttl = !ttlRes?.[0] && typeof ttlRes?.[1] === "number" ? ttlRes[1] : -1;
+
+          if (typeFilter && !usedServerTypeFilter && keyType !== typeFilter) {
+            continue;
+          }
+
+          keys.push({
+            key: rawKeys[i],
+            type: keyType,
+            ttl,
+          });
+        }
+
+        return {
+          cursor: nextCursor,
+          keys,
+          hasMore: nextCursor !== "0",
+        };
+      },
+    );
   }
 
   /** Fetch key metadata (`TYPE`, `TTL`, optional `MEMORY USAGE`) and type-specific value. */
@@ -446,115 +513,118 @@ export class RedisService {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
 
-    return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, db, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, _dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const client = await this.getClient(conn as RedisConfig, db, dbId, registerClientKey);
 
-      const metaPipeline = client.pipeline();
-      metaPipeline.type(key);
-      metaPipeline.ttl(key);
-      metaPipeline.call("MEMORY", "USAGE", key);
-      const metaResults = await metaPipeline.exec();
+        const metaPipeline = client.pipeline();
+        metaPipeline.type(key);
+        metaPipeline.ttl(key);
+        metaPipeline.call("MEMORY", "USAGE", key);
+        const metaResults = await metaPipeline.exec();
 
-      const keyType = (
-        !metaResults?.[0]?.[0] && typeof metaResults?.[0]?.[1] === "string"
-          ? metaResults[0][1]
-          : "none"
-      ) as RedisKeyType;
-      const ttl =
-        !metaResults?.[1]?.[0] && typeof metaResults?.[1]?.[1] === "number"
-          ? metaResults[1][1]
-          : -1;
-      const memoryBytes =
-        !metaResults?.[2]?.[0] && typeof metaResults?.[2]?.[1] === "number"
-          ? metaResults[2][1]
-          : undefined;
+        const keyType = (
+          !metaResults?.[0]?.[0] && typeof metaResults?.[0]?.[1] === "string"
+            ? metaResults[0][1]
+            : "none"
+        ) as RedisKeyType;
+        const ttl =
+          !metaResults?.[1]?.[0] && typeof metaResults?.[1]?.[1] === "number"
+            ? metaResults[1][1]
+            : -1;
+        const memoryBytes =
+          !metaResults?.[2]?.[0] && typeof metaResults?.[2]?.[1] === "number"
+            ? metaResults[2][1]
+            : undefined;
 
-      let value: unknown = null;
+        let value: unknown = null;
 
-      switch (keyType) {
-        case "none":
-          value = null;
-          break;
-        case "string":
-          value = await client.get(key);
-          break;
-        case "hash":
-          value = await client.hgetall(key);
-          break;
-        case "list": {
-          const listPipe = client.pipeline();
-          listPipe.lrange(key, 0, 499);
-          listPipe.llen(key);
-          const listRes = await listPipe.exec();
-          const items = (
-            !listRes?.[0]?.[0] && Array.isArray(listRes[0][1]) ? listRes[0][1] : []
-          ) as string[];
-          const totalLength =
-            !listRes?.[1]?.[0] && typeof listRes?.[1]?.[1] === "number"
-              ? listRes[1][1]
-              : items.length;
-          value = { items, totalLength };
-          break;
-        }
-        case "set":
-          value = await client.smembers(key);
-          break;
-        case "zset": {
-          const zsetPipe = client.pipeline();
-          zsetPipe.zrange(key, 0, 499, "WITHSCORES");
-          zsetPipe.zcard(key);
-          const zsetRes = await zsetPipe.exec();
-          const rawZ = (
-            !zsetRes?.[0]?.[0] && Array.isArray(zsetRes[0][1]) ? zsetRes[0][1] : []
-          ) as string[];
-          const members: Array<{ member: string; score: number }> = [];
-          for (let i = 0; i < rawZ.length; i += 2) {
-            members.push({ member: rawZ[i], score: Number(rawZ[i + 1]) });
+        switch (keyType) {
+          case "none":
+            value = null;
+            break;
+          case "string":
+            value = await client.get(key);
+            break;
+          case "hash":
+            value = await client.hgetall(key);
+            break;
+          case "list": {
+            const listPipe = client.pipeline();
+            listPipe.lrange(key, 0, 499);
+            listPipe.llen(key);
+            const listRes = await listPipe.exec();
+            const items = (
+              !listRes?.[0]?.[0] && Array.isArray(listRes[0][1]) ? listRes[0][1] : []
+            ) as string[];
+            const totalLength =
+              !listRes?.[1]?.[0] && typeof listRes?.[1]?.[1] === "number"
+                ? listRes[1][1]
+                : items.length;
+            value = { items, totalLength };
+            break;
           }
-          const totalLength =
-            !zsetRes?.[1]?.[0] && typeof zsetRes?.[1]?.[1] === "number"
-              ? zsetRes[1][1]
-              : members.length;
-          value = { members, totalLength };
-          break;
-        }
-        case "stream": {
-          const streamPipe = client.pipeline();
-          streamPipe.xrange(key, "-", "+", "COUNT", 100);
-          streamPipe.xlen(key);
-          const streamRes = await streamPipe.exec();
-          const rawEntries = (
-            !streamRes?.[0]?.[0] && Array.isArray(streamRes[0][1]) ? streamRes[0][1] : []
-          ) as Array<[string, string[]]>;
-          const entries = rawEntries.map(([entryId, fieldsArr]) => {
-            const fields: Record<string, string> = {};
-            if (Array.isArray(fieldsArr)) {
-              for (let i = 0; i < fieldsArr.length; i += 2) {
-                fields[fieldsArr[i]] = fieldsArr[i + 1] ?? "";
-              }
+          case "set":
+            value = await client.smembers(key);
+            break;
+          case "zset": {
+            const zsetPipe = client.pipeline();
+            zsetPipe.zrange(key, 0, 499, "WITHSCORES");
+            zsetPipe.zcard(key);
+            const zsetRes = await zsetPipe.exec();
+            const rawZ = (
+              !zsetRes?.[0]?.[0] && Array.isArray(zsetRes[0][1]) ? zsetRes[0][1] : []
+            ) as string[];
+            const members: Array<{ member: string; score: number }> = [];
+            for (let i = 0; i < rawZ.length; i += 2) {
+              members.push({ member: rawZ[i], score: Number(rawZ[i + 1]) });
             }
-            return { id: entryId, fields };
-          });
-          const totalLength =
-            !streamRes?.[1]?.[0] && typeof streamRes?.[1]?.[1] === "number"
-              ? streamRes[1][1]
-              : entries.length;
-          value = { entries, totalLength };
-          break;
+            const totalLength =
+              !zsetRes?.[1]?.[0] && typeof zsetRes?.[1]?.[1] === "number"
+                ? zsetRes[1][1]
+                : members.length;
+            value = { members, totalLength };
+            break;
+          }
+          case "stream": {
+            const streamPipe = client.pipeline();
+            streamPipe.xrange(key, "-", "+", "COUNT", 100);
+            streamPipe.xlen(key);
+            const streamRes = await streamPipe.exec();
+            const rawEntries = (
+              !streamRes?.[0]?.[0] && Array.isArray(streamRes[0][1]) ? streamRes[0][1] : []
+            ) as Array<[string, string[]]>;
+            const entries = rawEntries.map(([entryId, fieldsArr]) => {
+              const fields: Record<string, string> = {};
+              if (Array.isArray(fieldsArr)) {
+                for (let i = 0; i < fieldsArr.length; i += 2) {
+                  fields[fieldsArr[i]] = fieldsArr[i + 1] ?? "";
+                }
+              }
+              return { id: entryId, fields };
+            });
+            const totalLength =
+              !streamRes?.[1]?.[0] && typeof streamRes?.[1]?.[1] === "number"
+                ? streamRes[1][1]
+                : entries.length;
+            value = { entries, totalLength };
+            break;
+          }
+          default:
+            value = null;
         }
-        default:
-          value = null;
-      }
 
-      return {
-        key,
-        type: keyType,
-        ttl,
-        ...(memoryBytes !== undefined ? { memoryBytes } : {}),
-        value,
-      };
-    });
+        return {
+          key,
+          type: keyType,
+          ttl,
+          ...(memoryBytes !== undefined ? { memoryBytes } : {}),
+          value,
+        };
+      },
+    );
   }
 
   /** Create or replace a Redis key (`string`, `hash`, `list`, `set`, `zset`) with optional TTL. */
@@ -563,81 +633,95 @@ export class RedisService {
     if (!key) {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
-
-    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const cfg = conn as RedisConfig;
-      assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db, dbId);
-
-      const hasTtl =
-        typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds > 0;
-      const ttlInt = hasTtl ? Math.floor(ttlSeconds) : undefined;
-      const writeOpts = { createOnly, preserveTtl, ttlInt };
-
-      switch (type) {
-        case "string": {
-          const strVal = typeof value === "string" ? value : JSON.stringify(value ?? "");
-          if (createOnly) {
-            const setRes =
-              ttlInt !== undefined
-                ? await client.set(key, strVal, "EX", ttlInt, "NX")
-                : await client.set(key, strVal, "NX");
-            if (setRes === null) {
-              throw createCodedError("KEY_EXISTS", "Key already exists");
-            }
-          } else if (ttlInt !== undefined) {
-            await client.set(key, strVal, "EX", ttlInt);
-          } else if (preserveTtl) {
-            await client.set(key, strVal, "KEEPTTL");
-          } else {
-            await client.set(key, strVal);
-          }
-          break;
-        }
-        case "hash": {
-          if (!value || typeof value !== "object" || Array.isArray(value)) {
-            throw createCodedError("VALIDATION_ERROR", "Hash value must be an object");
-          }
-          const entries = Object.entries(value as Record<string, unknown>);
-          const flatArgs: string[] = [];
-          for (const [k, v] of entries) {
-            flatArgs.push(k, v === undefined || v === null ? "" : String(v));
-          }
-          await writeCollectionKey(client, key, "HSET", flatArgs, writeOpts);
-          break;
-        }
-        case "list": {
-          if (!Array.isArray(value)) {
-            throw createCodedError("VALIDATION_ERROR", "List value must be an array");
-          }
-          const items = value.map((item) =>
-            item === undefined || item === null ? "" : String(item),
-          );
-          await writeCollectionKey(client, key, "RPUSH", items, writeOpts);
-          break;
-        }
-        case "set": {
-          if (!Array.isArray(value)) {
-            throw createCodedError("VALIDATION_ERROR", "Set value must be an array");
-          }
-          const members = value.map((item) =>
-            item === undefined || item === null ? "" : String(item),
-          );
-          await writeCollectionKey(client, key, "SADD", members, writeOpts);
-          break;
-        }
-        case "zset": {
-          const zsetArgs = normalizeZsetEntries(value);
-          await writeCollectionKey(client, key, "ZADD", zsetArgs, writeOpts);
-          break;
-        }
-        default:
-          throw createCodedError("VALIDATION_ERROR", `Unsupported Redis key type: ${String(type)}`);
+    if (ttlSeconds !== undefined && ttlSeconds !== null) {
+      if (typeof ttlSeconds !== "number" || !Number.isFinite(ttlSeconds)) {
+        throw createCodedError("VALIDATION_ERROR", "Invalid TTL value");
       }
+      if (ttlSeconds > 0 && ttlSeconds < 1) {
+        throw createCodedError("VALIDATION_ERROR", "TTL must be at least 1 second");
+      }
+    }
 
-      return { ok: true, key };
-    });
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const cfg = conn as RedisConfig;
+        assertWritable(cfg, dbRecord);
+        const client = await this.getClient(cfg, db, dbId, registerClientKey);
+
+        const hasTtl =
+          typeof ttlSeconds === "number" && Number.isFinite(ttlSeconds) && ttlSeconds > 0;
+        const ttlInt = hasTtl ? Math.floor(ttlSeconds) : undefined;
+        const writeOpts = { createOnly, preserveTtl, ttlInt };
+
+        switch (type) {
+          case "string": {
+            const strVal = typeof value === "string" ? value : JSON.stringify(value ?? "");
+            if (createOnly) {
+              const setRes =
+                ttlInt !== undefined
+                  ? await client.set(key, strVal, "EX", ttlInt, "NX")
+                  : await client.set(key, strVal, "NX");
+              if (setRes === null) {
+                throw createCodedError("KEY_EXISTS", "Key already exists");
+              }
+            } else if (ttlInt !== undefined) {
+              await client.set(key, strVal, "EX", ttlInt);
+            } else if (preserveTtl) {
+              await client.set(key, strVal, "KEEPTTL");
+            } else {
+              await client.set(key, strVal);
+            }
+            break;
+          }
+          case "hash": {
+            if (!value || typeof value !== "object" || Array.isArray(value)) {
+              throw createCodedError("VALIDATION_ERROR", "Hash value must be an object");
+            }
+            const entries = Object.entries(value as Record<string, unknown>);
+            const flatArgs: string[] = [];
+            for (const [k, v] of entries) {
+              flatArgs.push(k, v === undefined || v === null ? "" : String(v));
+            }
+            await writeCollectionKey(client, key, "HSET", flatArgs, writeOpts);
+            break;
+          }
+          case "list": {
+            if (!Array.isArray(value)) {
+              throw createCodedError("VALIDATION_ERROR", "List value must be an array");
+            }
+            const items = value.map((item) =>
+              item === undefined || item === null ? "" : String(item),
+            );
+            await writeCollectionKey(client, key, "RPUSH", items, writeOpts);
+            break;
+          }
+          case "set": {
+            if (!Array.isArray(value)) {
+              throw createCodedError("VALIDATION_ERROR", "Set value must be an array");
+            }
+            const members = value.map((item) =>
+              item === undefined || item === null ? "" : String(item),
+            );
+            await writeCollectionKey(client, key, "SADD", members, writeOpts);
+            break;
+          }
+          case "zset": {
+            const zsetArgs = normalizeZsetEntries(value);
+            await writeCollectionKey(client, key, "ZADD", zsetArgs, writeOpts);
+            break;
+          }
+          default:
+            throw createCodedError(
+              "VALIDATION_ERROR",
+              `Unsupported Redis key type: ${String(type)}`,
+            );
+        }
+
+        return { ok: true, key };
+      },
+    );
   }
 
   /** Delete one or more Redis keys via `DEL`. */
@@ -646,19 +730,22 @@ export class RedisService {
       throw createCodedError("VALIDATION_ERROR", "keys must be an array of strings");
     }
 
-    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const cfg = conn as RedisConfig;
-      assertWritable(cfg, dbRecord);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const cfg = conn as RedisConfig;
+        assertWritable(cfg, dbRecord);
 
-      if (keys.length === 0) {
-        return { deletedCount: 0 };
-      }
+        if (keys.length === 0) {
+          return { deletedCount: 0 };
+        }
 
-      const client = await this.getClient(cfg, db, dbId);
-      const deletedCount = await client.del(...keys);
-      return { deletedCount };
-    });
+        const client = await this.getClient(cfg, db, dbId, registerClientKey);
+        const deletedCount = await client.del(...keys);
+        return { deletedCount };
+      },
+    );
   }
 
   /** Update key expiration (`EXPIRE`) or remove expiration (`PERSIST` when null or < 0). */
@@ -672,24 +759,27 @@ export class RedisService {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
 
-    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const cfg = conn as RedisConfig;
-      assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const cfg = conn as RedisConfig;
+        assertWritable(cfg, dbRecord);
+        const client = await this.getClient(cfg, db, dbId, registerClientKey);
 
-      if (ttlSeconds === null || ttlSeconds < 0) {
-        await client.persist(key);
-        return { ok: true, ttl: -1 };
-      }
+        if (ttlSeconds === null || ttlSeconds < 0) {
+          await client.persist(key);
+          return { ok: true, ttl: -1 };
+        }
 
-      const seconds = Math.floor(ttlSeconds);
-      const res = await client.expire(key, seconds);
-      return {
-        ok: res === 1,
-        ttl: res === 1 ? seconds : -2,
-      };
-    });
+        const seconds = Math.floor(ttlSeconds);
+        const res = await client.expire(key, seconds);
+        return {
+          ok: res === 1,
+          ttl: res === 1 ? seconds : -2,
+        };
+      },
+    );
   }
 
   /** Inline add/update/remove mutations on `hash`, `list`, `set`, and `zset` keys. */
@@ -702,132 +792,168 @@ export class RedisService {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
 
-    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const cfg = conn as RedisConfig;
-      assertWritable(cfg, dbRecord);
-      const client = await this.getClient(cfg, db, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const cfg = conn as RedisConfig;
+        assertWritable(cfg, dbRecord);
+        const client = await this.getClient(cfg, db, dbId, registerClientKey);
 
-      const strVal = value === undefined || value === null ? "" : String(value);
+        const strVal = value === undefined || value === null ? "" : String(value);
 
-      switch (type) {
-        case "hash": {
-          if (!field) {
-            throw createCodedError("VALIDATION_ERROR", "Missing field for hash mutation");
-          }
-          if (action === "add" || action === "update" || action === "hset") {
-            await client.hset(key, field, strVal);
-          } else if (action === "remove" || action === "hdel") {
-            await client.hdel(key, field);
-          } else {
-            throw createCodedError("VALIDATION_ERROR", `Unsupported hash action: ${action}`);
-          }
-          break;
-        }
-        case "list": {
-          if (action === "lpush") {
-            await client.lpush(key, strVal);
-          } else if (action === "add" || action === "rpush") {
-            await client.rpush(key, strVal);
-          } else if (action === "update" || action === "lset") {
-            if (typeof index !== "number" || !Number.isInteger(index)) {
-              throw createCodedError("VALIDATION_ERROR", "Valid integer index required for LSET");
+        switch (type) {
+          case "hash": {
+            if (!field) {
+              throw createCodedError("VALIDATION_ERROR", "Missing field for hash mutation");
             }
-            await client.lset(key, index, strVal);
-          } else if (action === "remove" || action === "lrem") {
-            if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
-              await client.eval(LIST_REMOVE_AT_INDEX_LUA, 1, key, String(index));
+            if (action === "add" || action === "update" || action === "hset") {
+              await client.hset(key, field, strVal);
+            } else if (action === "remove" || action === "hdel") {
+              await client.hdel(key, field);
             } else {
-              await client.lrem(key, 1, strVal);
+              throw createCodedError("VALIDATION_ERROR", `Unsupported hash action: ${action}`);
             }
-          } else {
-            throw createCodedError("VALIDATION_ERROR", `Unsupported list action: ${action}`);
+            break;
           }
-          break;
-        }
-        case "set": {
-          if (action === "add" || action === "sadd") {
-            await client.sadd(key, strVal);
-          } else if (action === "remove" || action === "srem") {
-            await client.srem(key, strVal);
-          } else {
-            throw createCodedError("VALIDATION_ERROR", `Unsupported set action: ${action}`);
-          }
-          break;
-        }
-        case "zset": {
-          if (action === "add" || action === "update" || action === "zadd") {
-            if (typeof score !== "number" || !Number.isFinite(score)) {
-              throw createCodedError("VALIDATION_ERROR", "Valid numeric score required for ZADD");
+          case "list": {
+            if (action === "lpush") {
+              await client.lpush(key, strVal);
+            } else if (action === "add" || action === "rpush") {
+              await client.rpush(key, strVal);
+            } else if (action === "update" || action === "lset") {
+              if (typeof index !== "number" || !Number.isInteger(index)) {
+                throw createCodedError("VALIDATION_ERROR", "Valid integer index required for LSET");
+              }
+              await client.lset(key, index, strVal);
+            } else if (action === "remove" || action === "lrem") {
+              if (typeof index === "number" && Number.isInteger(index) && index >= 0) {
+                const tempKey = `__relwave:tmp:lrem:${randomUUID()}`;
+                try {
+                  await client.eval(
+                    LIST_REMOVE_AT_INDEX_LUA,
+                    2,
+                    key,
+                    tempKey,
+                    String(index),
+                    strVal,
+                  );
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  if (msg.includes("CONFLICT:")) {
+                    throw createCodedError(
+                      "CONFLICT",
+                      "List element at index changed; refresh and retry",
+                    );
+                  }
+                  if (msg.includes("LIST_TOO_LARGE")) {
+                    throw createCodedError(
+                      "VALIDATION_ERROR",
+                      "List exceeds 5000 elements; remove by value instead",
+                    );
+                  }
+                  throw err;
+                }
+              } else {
+                await client.lrem(key, 1, strVal);
+              }
+            } else {
+              throw createCodedError("VALIDATION_ERROR", `Unsupported list action: ${action}`);
             }
-            await client.zadd(key, score, strVal);
-          } else if (action === "remove" || action === "zrem") {
-            await client.zrem(key, strVal);
-          } else {
-            throw createCodedError("VALIDATION_ERROR", `Unsupported zset action: ${action}`);
+            break;
           }
-          break;
+          case "set": {
+            if (action === "add" || action === "sadd") {
+              await client.sadd(key, strVal);
+            } else if (action === "remove" || action === "srem") {
+              await client.srem(key, strVal);
+            } else {
+              throw createCodedError("VALIDATION_ERROR", `Unsupported set action: ${action}`);
+            }
+            break;
+          }
+          case "zset": {
+            if (action === "add" || action === "update" || action === "zadd") {
+              if (typeof score !== "number" || !Number.isFinite(score)) {
+                throw createCodedError("VALIDATION_ERROR", "Valid numeric score required for ZADD");
+              }
+              await client.zadd(key, score, strVal);
+            } else if (action === "remove" || action === "zrem") {
+              await client.zrem(key, strVal);
+            } else {
+              throw createCodedError("VALIDATION_ERROR", `Unsupported zset action: ${action}`);
+            }
+            break;
+          }
+          default:
+            throw createCodedError(
+              "VALIDATION_ERROR",
+              `Unsupported collection type: ${String(type)}`,
+            );
         }
-        default:
-          throw createCodedError(
-            "VALIDATION_ERROR",
-            `Unsupported collection type: ${String(type)}`,
-          );
-      }
 
-      return { ok: true, key };
-    });
+        return { ok: true, key };
+      },
+    );
   }
 
   /** Return parsed `INFO` summary including version, memory, ops/sec, hit rate, and keyspace. */
   async getServerInfo(dbId: string): Promise<RedisServerInfo> {
-    return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, undefined, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, _dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const client = await this.getClient(
+          conn as RedisConfig,
+          undefined,
+          dbId,
+          registerClientKey,
+        );
 
-      const infoText = await client.info();
-      const info = parseRedisInfo(infoText);
+        const infoText = await client.info();
+        const info = parseRedisInfo(infoText);
 
-      const keyspace: NonNullable<RedisServerInfo["keyspace"]> = [];
-      let totalKeys = 0;
+        const keyspace: NonNullable<RedisServerInfo["keyspace"]> = [];
+        let totalKeys = 0;
 
-      for (const [k, v] of Object.entries(info)) {
-        if (!/^db\d+$/i.test(k)) continue;
-        const keysMatch = v.match(/keys=(\d+)/i);
-        const expiresMatch = v.match(/expires=(\d+)/i);
-        const avgTtlMatch = v.match(/avg_ttl=(\d+)/i);
-        const keysCount = keysMatch ? Number(keysMatch[1]) : 0;
-        const expiresCount = expiresMatch ? Number(expiresMatch[1]) : 0;
-        const avgTtl = avgTtlMatch ? Number(avgTtlMatch[1]) : undefined;
-        totalKeys += keysCount;
-        keyspace.push({
-          db: k.toLowerCase(),
-          keys: keysCount,
-          expires: expiresCount,
-          ...(avgTtl !== undefined ? { avgTtl } : {}),
-        });
-      }
+        for (const [k, v] of Object.entries(info)) {
+          if (!/^db\d+$/i.test(k)) continue;
+          const keysMatch = v.match(/keys=(\d+)/i);
+          const expiresMatch = v.match(/expires=(\d+)/i);
+          const avgTtlMatch = v.match(/avg_ttl=(\d+)/i);
+          const keysCount = keysMatch ? Number(keysMatch[1]) : 0;
+          const expiresCount = expiresMatch ? Number(expiresMatch[1]) : 0;
+          const avgTtl = avgTtlMatch ? Number(avgTtlMatch[1]) : undefined;
+          totalKeys += keysCount;
+          keyspace.push({
+            db: k.toLowerCase(),
+            keys: keysCount,
+            expires: expiresCount,
+            ...(avgTtl !== undefined ? { avgTtl } : {}),
+          });
+        }
 
-      const hits = Number(info.keyspace_hits || 0) || 0;
-      const misses = Number(info.keyspace_misses || 0) || 0;
-      const hitRate =
-        hits + misses > 0 ? Number(((hits / (hits + misses)) * 100).toFixed(2)) : undefined;
+        const hits = Number(info.keyspace_hits || 0) || 0;
+        const misses = Number(info.keyspace_misses || 0) || 0;
+        const hitRate =
+          hits + misses > 0 ? Number(((hits / (hits + misses)) * 100).toFixed(2)) : undefined;
 
-      return {
-        version: info.redis_version || "unknown",
-        mode: info.redis_mode || "standalone",
-        uptimeSeconds: info.uptime_in_seconds ? Number(info.uptime_in_seconds) : undefined,
-        connectedClients: Number(info.connected_clients || 0) || 0,
-        usedMemoryBytes: Number(info.used_memory || 0) || 0,
-        usedMemoryHuman: info.used_memory_human || undefined,
-        peakMemoryBytes: info.used_memory_peak ? Number(info.used_memory_peak) : undefined,
-        opsPerSec: Number(info.instantaneous_ops_per_sec || 0) || 0,
-        ...(hitRate !== undefined ? { hitRate } : {}),
-        evictedKeys: info.evicted_keys !== undefined ? Number(info.evicted_keys) : undefined,
-        totalKeys,
-        keyspace,
-      };
-    });
+        return {
+          version: info.redis_version || "unknown",
+          mode: info.redis_mode || "standalone",
+          uptimeSeconds: info.uptime_in_seconds ? Number(info.uptime_in_seconds) : undefined,
+          connectedClients: Number(info.connected_clients || 0) || 0,
+          usedMemoryBytes: Number(info.used_memory || 0) || 0,
+          usedMemoryHuman: info.used_memory_human || undefined,
+          peakMemoryBytes: info.used_memory_peak ? Number(info.used_memory_peak) : undefined,
+          opsPerSec: Number(info.instantaneous_ops_per_sec || 0) || 0,
+          ...(hitRate !== undefined ? { hitRate } : {}),
+          evictedKeys: info.evicted_keys !== undefined ? Number(info.evicted_keys) : undefined,
+          totalKeys,
+          keyspace,
+        };
+      },
+    );
   }
 
   /** Tokenize, classify, guard, and execute a raw Redis CLI command via `client.call`. */
@@ -835,29 +961,32 @@ export class RedisService {
     dbId: string,
     params: RedisExecuteCommandParams,
   ): Promise<RedisExecuteCommandResult> {
-    return this.dbService.withConnection(dbId, async (conn, dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const [rawCmd, ...args] = tokenizeRedisCommand(params.command);
-      const cmd = rawCmd.toUpperCase();
-      const cfg = conn as RedisConfig;
-      const readOnly = Boolean(cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly);
-      const classification = assertRedisCommandAllowed(cmd, args, {
-        readOnly,
-        confirmDestructive: Boolean(params.confirmDestructive),
-      });
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const [rawCmd, ...args] = tokenizeRedisCommand(params.command);
+        const cmd = rawCmd.toUpperCase();
+        const cfg = conn as RedisConfig;
+        const readOnly = Boolean(cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly);
+        const classification = assertRedisCommandAllowed(cmd, args, {
+          readOnly,
+          confirmDestructive: Boolean(params.confirmDestructive),
+        });
 
-      const client = await this.getCliClient(cfg, params.db, dbId);
-      const startedAt = Date.now();
-      const result = await client.call(cmd, ...args);
-      const durationMs = Date.now() - startedAt;
+        const client = await this.getCliClient(cfg, params.db, dbId, registerClientKey);
+        const startedAt = Date.now();
+        const result = await client.call(cmd, ...args);
+        const durationMs = Date.now() - startedAt;
 
-      return {
-        command: params.command.trim(),
-        result,
-        durationMs,
-        classification,
-      };
-    });
+        return {
+          command: params.command.trim(),
+          result,
+          durationMs,
+          classification,
+        };
+      },
+    );
   }
 
   /** Fetch recent slowlog entries (`SLOWLOG GET <count>`) and total slowlog length (`SLOWLOG LEN`). */
@@ -870,52 +999,60 @@ export class RedisService {
     }
     const resolvedCount = Math.min(Math.floor(count), 1000);
 
-    return this.dbService.withConnection(dbId, async (conn, _dbRecord, dbType) => {
-      assertRedisDbType(dbType);
-      const client = await this.getClient(conn as RedisConfig, undefined, dbId);
+    return this.dbService.withConnection(
+      dbId,
+      async (conn, _dbRecord, dbType, registerClientKey) => {
+        assertRedisDbType(dbType);
+        const client = await this.getClient(
+          conn as RedisConfig,
+          undefined,
+          dbId,
+          registerClientKey,
+        );
 
-      const [rawEntries, rawLen] = await Promise.all([
-        client.call("SLOWLOG", "GET", resolvedCount),
-        client.call("SLOWLOG", "LEN"),
-      ]);
+        const [rawEntries, rawLen] = await Promise.all([
+          client.call("SLOWLOG", "GET", resolvedCount),
+          client.call("SLOWLOG", "LEN"),
+        ]);
 
-      const entries: RedisSlowlogEntry[] = [];
-      if (Array.isArray(rawEntries)) {
-        for (const item of rawEntries) {
-          if (!Array.isArray(item)) continue;
-          const rawArgs = Array.isArray(item[3]) ? item[3] : [];
-          const args = rawArgs.map((arg: unknown) =>
-            Buffer.isBuffer(arg) ? arg.toString("utf8") : String(arg),
-          );
-          const clientAddr =
-            item[4] !== undefined && item[4] !== null
-              ? Buffer.isBuffer(item[4])
-                ? item[4].toString("utf8")
-                : String(item[4])
-              : "";
-          const clientName =
-            item[5] !== undefined && item[5] !== null
-              ? Buffer.isBuffer(item[5])
-                ? item[5].toString("utf8")
-                : String(item[5])
-              : "";
+        const entries: RedisSlowlogEntry[] = [];
+        if (Array.isArray(rawEntries)) {
+          for (const item of rawEntries) {
+            if (!Array.isArray(item)) continue;
+            const rawArgs = Array.isArray(item[3]) ? item[3] : [];
+            const args = rawArgs.map((arg: unknown) =>
+              Buffer.isBuffer(arg) ? arg.toString("utf8") : String(arg),
+            );
+            const clientAddr =
+              item[4] !== undefined && item[4] !== null
+                ? Buffer.isBuffer(item[4])
+                  ? item[4].toString("utf8")
+                  : String(item[4])
+                : "";
+            const clientName =
+              item[5] !== undefined && item[5] !== null
+                ? Buffer.isBuffer(item[5])
+                  ? item[5].toString("utf8")
+                  : String(item[5])
+                : "";
 
-          entries.push({
-            id: Number(item[0] ?? 0),
-            timestamp: Number(item[1] ?? 0),
-            durationUs: Number(item[2] ?? 0),
-            args,
-            ...(clientAddr ? { clientAddr } : {}),
-            ...(clientName ? { clientName } : {}),
-          });
+            entries.push({
+              id: Number(item[0] ?? 0),
+              timestamp: Number(item[1] ?? 0),
+              durationUs: Number(item[2] ?? 0),
+              args,
+              ...(clientAddr ? { clientAddr } : {}),
+              ...(clientName ? { clientName } : {}),
+            });
+          }
         }
-      }
 
-      return {
-        entries,
-        totalLen: Number(rawLen ?? 0) || 0,
-      };
-    });
+        return {
+          entries,
+          totalLen: Number(rawLen ?? 0) || 0,
+        };
+      },
+    );
   }
 }
 
