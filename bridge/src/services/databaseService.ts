@@ -435,12 +435,13 @@ export class DatabaseService {
 
   async updateDatabase(id: string, payload: Record<string, any>) {
     if (!id) throw new Error("Missing id");
-    const isFileBasedDB = ["sqlite", "duckdb"].includes(
-      (payload.type as string | undefined)?.toLowerCase() || "",
-    );
-    const isClickHouse = (payload.type as string | undefined)?.toLowerCase() === "clickhouse";
-    const isMongo = (payload.type as string | undefined)?.toLowerCase() === "mongodb";
-    const isRedis = (payload.type as string | undefined)?.toLowerCase() === "redis";
+    const existing = !payload.type ? await dbStoreInstance.getDB(id) : undefined;
+    const effectiveType =
+      ((payload.type || existing?.type) as string | undefined)?.toLowerCase() || "";
+    const isFileBasedDB = ["sqlite", "duckdb"].includes(effectiveType);
+    const isClickHouse = effectiveType === "clickhouse";
+    const isMongo = effectiveType === "mongodb";
+    const isRedis = effectiveType === "redis";
 
     const sshPwd = payload.ssh?.password;
     const sshPass = payload.ssh?.passphrase;
@@ -470,7 +471,16 @@ export class DatabaseService {
     }
     if (isRedis && payload.url && isRedisUri(payload.url)) {
       const creds = extractRedisCredentials(payload.url);
-      payload = { ...payload, url: sanitizeRedisUri(payload.url) };
+      const meta = parseRedisUrl(payload.url);
+      payload = {
+        ...payload,
+        url: sanitizeRedisUri(payload.url),
+        host: payload.host || meta.host,
+        port: payload.port || meta.port,
+        username: payload.username ?? creds.username,
+        db: payload.db ?? meta.db,
+        tls: payload.tls !== undefined ? payload.tls : (payload.ssl ?? meta.tls),
+      };
       if (creds.password && payload.password === undefined) {
         payload = { ...payload, password: creds.password };
       }
@@ -481,7 +491,7 @@ export class DatabaseService {
     }
 
     if (isFileBasedDB || typeof payload.database === "string") {
-      const current = await dbStoreInstance.getDB(id);
+      const current = existing ?? (await dbStoreInstance.getDB(id));
       const currentIsFileBasedDB = ["sqlite", "duckdb"].includes(
         (current?.type as string | undefined)?.toLowerCase() || "",
       );
@@ -498,29 +508,34 @@ export class DatabaseService {
     }
 
     const { redisPubSubServiceInstance } = await import("./redisPubSubService");
-    await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
-    await this.invalidateConnection(id);
-    const res = await dbStoreInstance.updateDB(
-      id,
-      payload as Parameters<typeof dbStoreInstance.updateDB>[1],
-    );
+    redisPubSubServiceInstance.beginDatabaseDeletion(id);
+    try {
+      await redisPubSubServiceInstance.closeForDatabase(id).catch(() => undefined);
+      await this.invalidateConnection(id);
+      const res = await dbStoreInstance.updateDB(
+        id,
+        payload as Parameters<typeof dbStoreInstance.updateDB>[1],
+      );
 
-    if (sshPwd !== undefined) {
-      if (sshPwd) {
-        await keyringServiceInstance.storeCredential(`${id}_ssh_pwd`, sshPwd);
-      } else {
-        await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+      if (sshPwd !== undefined) {
+        if (sshPwd) {
+          await keyringServiceInstance.storeCredential(`${id}_ssh_pwd`, sshPwd);
+        } else {
+          await keyringServiceInstance.deleteCredential(`${id}_ssh_pwd`);
+        }
       }
-    }
-    if (sshPass !== undefined) {
-      if (sshPass) {
-        await keyringServiceInstance.storeCredential(`${id}_ssh_pass`, sshPass);
-      } else {
-        await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+      if (sshPass !== undefined) {
+        if (sshPass) {
+          await keyringServiceInstance.storeCredential(`${id}_ssh_pass`, sshPass);
+        } else {
+          await keyringServiceInstance.deleteCredential(`${id}_ssh_pass`);
+        }
       }
-    }
 
-    return res;
+      return res;
+    } finally {
+      redisPubSubServiceInstance.endDatabaseDeletion(id);
+    }
   }
 
   async deleteDatabase(id: string) {

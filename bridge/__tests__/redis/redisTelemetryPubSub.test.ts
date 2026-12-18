@@ -647,5 +647,42 @@ describe("Phase M5: Redis Slowlog, Pub/Sub & Monitoring", () => {
       expect(subRes.dbId).toBe("redis-db-1");
       await pubSub.unsubscribe({ subscriptionId: subRes.subscriptionId });
     });
+
+    test("timeout keeps pending subscriber tracked until disconnect completes", async () => {
+      const subClient = createMockSubscriberClient();
+      let resolveQuit!: (val: string) => void;
+      subClient.quit = jest.fn(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveQuit = resolve;
+          }),
+      );
+      subClient.subscribe = jest.fn(() => new Promise<number>(() => undefined));
+      jest.spyOn(redisConnector, "createRedisClient").mockReturnValue(subClient);
+
+      const pubSub = new RedisPubSubService(mockDbService, 20);
+      let settled = false;
+      const subPromise = pubSub
+        .subscribe({ dbId: "redis-db-1", channels: ["events"] }, () => undefined)
+        .then(
+          () => {
+            settled = true;
+          },
+          (err) => {
+            settled = true;
+            throw err;
+          },
+        );
+
+      // Wait for timeout to trigger quit()
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      expect(subClient.quit).toHaveBeenCalled();
+      expect(settled).toBe(false);
+      expect((pubSub as any).pendingSubscriptions.size).toBe(1);
+
+      resolveQuit("OK");
+      await expect(subPromise).rejects.toMatchObject({ code: "REDIS_PUBSUB_ERROR" });
+      expect((pubSub as any).pendingSubscriptions.size).toBe(0);
+    });
   });
 });

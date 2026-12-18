@@ -33,6 +33,19 @@ const BLOCKED_COMMANDS = new Set([
   "REPLICAOF",
   "FAILOVER",
   "SELECT",
+  "BLPOP",
+  "BRPOP",
+  "BLMOVE",
+  "BZPOPMIN",
+  "BZPOPMAX",
+  "BLMPOP",
+  "BZMPOP",
+  "MULTI",
+  "EXEC",
+  "DISCARD",
+  "WATCH",
+  "UNWATCH",
+  "AUTH",
 ]);
 
 const CLUSTER_READ_SUBCOMMANDS = new Set([
@@ -247,6 +260,34 @@ export function classifyRedisCommand(cmd: string, args: string[] = []): RedisCom
     return CLUSTER_READ_SUBCOMMANDS.has(sub) ? "read" : "blocked";
   }
 
+  if (upperCmd === "FUNCTION") {
+    const sub = (args[0] ?? "").trim().toUpperCase();
+    if (sub === "FLUSH" || sub === "DELETE" || sub === "RESTORE") {
+      return "destructive";
+    }
+    if (sub === "LIST" || sub === "DUMP" || sub === "STATS") {
+      return "read";
+    }
+    return "write";
+  }
+
+  if (upperCmd === "XREAD" || upperCmd === "XREADGROUP") {
+    const upperArgs = args.map((a) => a.trim().toUpperCase());
+    const streamsIdx = upperArgs.indexOf("STREAMS");
+    const optionArgs = streamsIdx === -1 ? upperArgs : upperArgs.slice(0, streamsIdx);
+    if (optionArgs.includes("BLOCK")) {
+      return "blocked";
+    }
+    return upperCmd === "XREAD" ? "read" : "write";
+  }
+
+  if (upperCmd === "HELLO") {
+    if (args.some((a) => a.trim().toUpperCase() === "AUTH")) {
+      return "blocked";
+    }
+    return "read";
+  }
+
   if (DESTRUCTIVE_COMMANDS.has(upperCmd)) {
     return "destructive";
   }
@@ -292,7 +333,7 @@ export function assertRedisCommandAllowed(
     );
   }
 
-  if (classification === "destructive" && !options.confirmDestructive) {
+  if (classification === "destructive" && options.confirmDestructive !== true) {
     throw createCodedError(
       "DESTRUCTIVE_CONFIRMATION_REQUIRED",
       `Command '${upperCmd}' is destructive and requires confirmation`,

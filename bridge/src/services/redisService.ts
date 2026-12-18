@@ -181,8 +181,23 @@ function assertValidDbIndex(db?: number): void {
   }
 }
 
+function unwrapPipelineResult<T>(
+  entry: [Error | null, unknown] | undefined,
+  commandName: string,
+): T {
+  if (!entry) {
+    throw createCodedError("REDIS_ERROR", `Missing pipeline result for ${commandName}`);
+  }
+  const [err, value] = entry;
+  if (err) {
+    throw err;
+  }
+  return value as T;
+}
+
 const WRITE_COLLECTION_LUA = `
 local key = KEYS[1]
+local tmpKey = KEYS[2]
 local cmd = ARGV[1]
 local createOnly = ARGV[2] == '1'
 local preserveTtl = ARGV[3] == '1'
@@ -195,34 +210,66 @@ if createOnly then
   if #ARGV < 5 then
     return { err = 'EMPTY_COLLECTION' }
   end
-else
-  local preservedPttl = -1
-  if preserveTtl and not ttlSeconds then
-    preservedPttl = redis.call('PTTL', key)
+  for i = 5, #ARGV, 1000 do
+    local last = math.min(i + 999, #ARGV)
+    redis.call(cmd, key, unpack(ARGV, i, last))
   end
-  redis.call('DEL', key)
-  if #ARGV >= 5 then
-    for i = 5, #ARGV, 1000 do
-      local last = math.min(i + 999, #ARGV)
-      redis.call(cmd, key, unpack(ARGV, i, last))
-    end
-    if ttlSeconds and ttlSeconds > 0 then
-      redis.call('EXPIRE', key, ttlSeconds)
-    elseif preservedPttl and preservedPttl > 0 then
-      redis.call('PEXPIRE', key, preservedPttl)
-    end
+  if ttlSeconds and ttlSeconds > 0 then
+    redis.call('EXPIRE', key, ttlSeconds)
   end
   return 'OK'
 end
 
+if #ARGV < 5 then
+  redis.call('DEL', key)
+  return 'OK'
+end
+
+local preservedPttl = -1
+if preserveTtl and not ttlSeconds then
+  preservedPttl = redis.call('PTTL', key)
+end
+
+redis.call('DEL', tmpKey)
 for i = 5, #ARGV, 1000 do
   local last = math.min(i + 999, #ARGV)
-  redis.call(cmd, key, unpack(ARGV, i, last))
+  local writeRes = redis.pcall(cmd, tmpKey, unpack(ARGV, i, last))
+  if type(writeRes) == 'table' and writeRes.err then
+    redis.pcall('DEL', tmpKey)
+    return writeRes
+  end
 end
+
 if ttlSeconds and ttlSeconds > 0 then
-  redis.call('EXPIRE', key, ttlSeconds)
+  local expRes = redis.pcall('PEXPIRE', tmpKey, ttlSeconds * 1000)
+  if type(expRes) == 'table' and expRes.err then
+    redis.pcall('DEL', tmpKey)
+    return expRes
+  end
+elseif preservedPttl and preservedPttl > 0 then
+  local pexpRes = redis.pcall('PEXPIRE', tmpKey, preservedPttl)
+  if type(pexpRes) == 'table' and pexpRes.err then
+    redis.pcall('DEL', tmpKey)
+    return pexpRes
+  end
 end
+
+local renameRes = redis.pcall('RENAME', tmpKey, key)
+if type(renameRes) == 'table' and renameRes.err then
+  redis.pcall('DEL', tmpKey)
+  return renameRes
+end
+
 return 'OK'
+`;
+
+const PERSIST_KEY_LUA = `
+local key = KEYS[1]
+if redis.call('EXISTS', key) == 0 then
+  return -2
+end
+redis.call('PERSIST', key)
+return -1
 `;
 
 const LIST_REMOVE_AT_INDEX_LUA = `
@@ -310,10 +357,12 @@ async function writeCollectionKey(
     throw createCodedError("VALIDATION_ERROR", "Cannot create an empty collection key");
   }
 
+  const tmpKey = `__relwave:tmp:set:${randomUUID()}`;
   const res = await client.eval(
     WRITE_COLLECTION_LUA,
-    1,
+    2,
     key,
+    tmpKey,
     writeCmd,
     createOnly ? "1" : "0",
     preserveTtl ? "1" : "0",
@@ -480,12 +529,10 @@ export class RedisService {
 
         const keys: RedisKeySummary[] = [];
         for (let i = 0; i < rawKeys.length; i++) {
-          const typeRes = results?.[i * 2];
-          const ttlRes = results?.[i * 2 + 1];
-          const keyType = (
-            !typeRes?.[0] && typeof typeRes?.[1] === "string" ? typeRes[1] : "none"
-          ) as RedisKeyType;
-          const ttl = !ttlRes?.[0] && typeof ttlRes?.[1] === "number" ? ttlRes[1] : -1;
+          const rawType = unwrapPipelineResult<unknown>(results?.[i * 2], "TYPE");
+          const rawTtl = unwrapPipelineResult<unknown>(results?.[i * 2 + 1], "TTL");
+          const keyType = (typeof rawType === "string" ? rawType : "none") as RedisKeyType;
+          const ttl = typeof rawTtl === "number" ? rawTtl : -1;
 
           if (typeFilter && !usedServerTypeFilter && keyType !== typeFilter) {
             continue;
@@ -525,15 +572,10 @@ export class RedisService {
         metaPipeline.call("MEMORY", "USAGE", key);
         const metaResults = await metaPipeline.exec();
 
-        const keyType = (
-          !metaResults?.[0]?.[0] && typeof metaResults?.[0]?.[1] === "string"
-            ? metaResults[0][1]
-            : "none"
-        ) as RedisKeyType;
-        const ttl =
-          !metaResults?.[1]?.[0] && typeof metaResults?.[1]?.[1] === "number"
-            ? metaResults[1][1]
-            : -1;
+        const rawType = unwrapPipelineResult<unknown>(metaResults?.[0], "TYPE");
+        const rawTtl = unwrapPipelineResult<unknown>(metaResults?.[1], "TTL");
+        const keyType = (typeof rawType === "string" ? rawType : "none") as RedisKeyType;
+        const ttl = typeof rawTtl === "number" ? rawTtl : -1;
         const memoryBytes =
           !metaResults?.[2]?.[0] && typeof metaResults?.[2]?.[1] === "number"
             ? metaResults[2][1]
@@ -556,13 +598,10 @@ export class RedisService {
             listPipe.lrange(key, 0, 499);
             listPipe.llen(key);
             const listRes = await listPipe.exec();
-            const items = (
-              !listRes?.[0]?.[0] && Array.isArray(listRes[0][1]) ? listRes[0][1] : []
-            ) as string[];
-            const totalLength =
-              !listRes?.[1]?.[0] && typeof listRes?.[1]?.[1] === "number"
-                ? listRes[1][1]
-                : items.length;
+            const rawItems = unwrapPipelineResult<unknown>(listRes?.[0], "LRANGE");
+            const rawLen = unwrapPipelineResult<unknown>(listRes?.[1], "LLEN");
+            const items = (Array.isArray(rawItems) ? rawItems : []) as string[];
+            const totalLength = typeof rawLen === "number" ? rawLen : items.length;
             value = { items, totalLength };
             break;
           }
@@ -574,17 +613,14 @@ export class RedisService {
             zsetPipe.zrange(key, 0, 499, "WITHSCORES");
             zsetPipe.zcard(key);
             const zsetRes = await zsetPipe.exec();
-            const rawZ = (
-              !zsetRes?.[0]?.[0] && Array.isArray(zsetRes[0][1]) ? zsetRes[0][1] : []
-            ) as string[];
+            const rawZVal = unwrapPipelineResult<unknown>(zsetRes?.[0], "ZRANGE");
+            const rawZCard = unwrapPipelineResult<unknown>(zsetRes?.[1], "ZCARD");
+            const rawZ = (Array.isArray(rawZVal) ? rawZVal : []) as string[];
             const members: Array<{ member: string; score: number }> = [];
             for (let i = 0; i < rawZ.length; i += 2) {
               members.push({ member: rawZ[i], score: Number(rawZ[i + 1]) });
             }
-            const totalLength =
-              !zsetRes?.[1]?.[0] && typeof zsetRes?.[1]?.[1] === "number"
-                ? zsetRes[1][1]
-                : members.length;
+            const totalLength = typeof rawZCard === "number" ? rawZCard : members.length;
             value = { members, totalLength };
             break;
           }
@@ -593,9 +629,11 @@ export class RedisService {
             streamPipe.xrange(key, "-", "+", "COUNT", 100);
             streamPipe.xlen(key);
             const streamRes = await streamPipe.exec();
-            const rawEntries = (
-              !streamRes?.[0]?.[0] && Array.isArray(streamRes[0][1]) ? streamRes[0][1] : []
-            ) as Array<[string, string[]]>;
+            const rawStreamVal = unwrapPipelineResult<unknown>(streamRes?.[0], "XRANGE");
+            const rawStreamLen = unwrapPipelineResult<unknown>(streamRes?.[1], "XLEN");
+            const rawEntries = (Array.isArray(rawStreamVal) ? rawStreamVal : []) as Array<
+              [string, string[]]
+            >;
             const entries = rawEntries.map(([entryId, fieldsArr]) => {
               const fields: Record<string, string> = {};
               if (Array.isArray(fieldsArr)) {
@@ -605,10 +643,7 @@ export class RedisService {
               }
               return { id: entryId, fields };
             });
-            const totalLength =
-              !streamRes?.[1]?.[0] && typeof streamRes?.[1]?.[1] === "number"
-                ? streamRes[1][1]
-                : entries.length;
+            const totalLength = typeof rawStreamLen === "number" ? rawStreamLen : entries.length;
             value = { entries, totalLength };
             break;
           }
@@ -758,6 +793,14 @@ export class RedisService {
     if (!key) {
       throw createCodedError("VALIDATION_ERROR", "Missing key");
     }
+    if (ttlSeconds !== null) {
+      if (typeof ttlSeconds !== "number" || !Number.isFinite(ttlSeconds)) {
+        throw createCodedError("VALIDATION_ERROR", "Invalid TTL value");
+      }
+      if (ttlSeconds > 0 && ttlSeconds < 1) {
+        throw createCodedError("VALIDATION_ERROR", "TTL must be at least 1 second");
+      }
+    }
 
     return this.dbService.withConnection(
       dbId,
@@ -768,7 +811,10 @@ export class RedisService {
         const client = await this.getClient(cfg, db, dbId, registerClientKey);
 
         if (ttlSeconds === null || ttlSeconds < 0) {
-          await client.persist(key);
+          const res = Number(await client.eval(PERSIST_KEY_LUA, 1, key));
+          if (res === -2) {
+            return { ok: false, ttl: -2 };
+          }
           return { ok: true, ttl: -1 };
         }
 
@@ -969,9 +1015,18 @@ export class RedisService {
         const cmd = rawCmd.toUpperCase();
         const cfg = conn as RedisConfig;
         const readOnly = Boolean(cfg.readOnly || dbRecord?.readOnly || dbRecord?.readonly);
+        if (
+          params.confirmDestructive !== undefined &&
+          typeof params.confirmDestructive !== "boolean"
+        ) {
+          throw createCodedError(
+            "VALIDATION_ERROR",
+            "confirmDestructive must be a boolean when provided",
+          );
+        }
         const classification = assertRedisCommandAllowed(cmd, args, {
           readOnly,
-          confirmDestructive: Boolean(params.confirmDestructive),
+          confirmDestructive: params.confirmDestructive === true,
         });
 
         const client = await this.getCliClient(cfg, params.db, dbId, registerClientKey);

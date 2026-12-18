@@ -17,9 +17,13 @@ import {
   getRedisClientKey,
 } from "../../src/connectors/redis";
 import { sshTunnelServiceInstance } from "../../src/services/sshTunnelService";
+import { databaseServiceInstance } from "../../src/services/databaseService";
+import { dbStoreInstance } from "../../src/services/dbStore";
+import { redisPubSubServiceInstance } from "../../src/services/redisPubSubService";
 
 describe("Redis connection lifecycle", () => {
   afterEach(async () => {
+    jest.restoreAllMocks();
     await closeAllRedisClients();
   });
 
@@ -315,5 +319,59 @@ describe("Redis connection lifecycle", () => {
     expect(disconnectSpy).toHaveBeenCalled();
 
     pool.destroy();
+  });
+
+  test("updateDatabase sanitizes and normalizes Redis URL using stored profile type and holds Pub/Sub guard", async () => {
+    const events: string[] = [];
+
+    jest.spyOn(dbStoreInstance, "getDB").mockResolvedValue({
+      id: "redis-upd-1",
+      name: "My Redis",
+      type: "redis",
+      host: "old-host",
+      port: 6379,
+      db: 0,
+    } as any);
+
+    const updateDbSpy = jest.spyOn(dbStoreInstance, "updateDB").mockImplementation((async (
+      _id: string,
+      data: any,
+    ) => {
+      events.push("updateDB");
+      return { id: "redis-upd-1", ...data };
+    }) as any);
+
+    jest.spyOn(redisPubSubServiceInstance, "beginDatabaseDeletion").mockImplementation(() => {
+      events.push("beginGuard");
+    });
+    jest.spyOn(redisPubSubServiceInstance, "closeForDatabase").mockImplementation(async () => {
+      events.push("closePubSub");
+    });
+    jest.spyOn(redisPubSubServiceInstance, "endDatabaseDeletion").mockImplementation(() => {
+      events.push("endGuard");
+    });
+
+    // Omit payload.type; pass rediss:// URL with credentials and explicit port override
+    await databaseServiceInstance.updateDatabase("redis-upd-1", {
+      url: "rediss://alice:s3cr3t@new-redis.example.com:6380/5",
+      port: 6381,
+    });
+
+    expect(updateDbSpy).toHaveBeenCalledWith(
+      "redis-upd-1",
+      expect.objectContaining({
+        url: "rediss://alice@new-redis.example.com:6380/5",
+        host: "new-redis.example.com",
+        port: 6381,
+        username: "alice",
+        password: "s3cr3t",
+        db: 5,
+        tls: true,
+      }),
+    );
+
+    expect(events.indexOf("beginGuard")).toBeLessThan(events.indexOf("closePubSub"));
+    expect(events.indexOf("closePubSub")).toBeLessThan(events.indexOf("updateDB"));
+    expect(events.indexOf("updateDB")).toBeLessThan(events.indexOf("endGuard"));
   });
 });

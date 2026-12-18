@@ -202,17 +202,23 @@ export class RedisPubSubService {
 
     outerSetupTimer = setTimeout(() => {
       pending.aborted = true;
-      this.pendingSubscriptions.delete(subscriptionId);
-      if (pending.client) {
-        void disconnectSubscriberClient(pending.client);
-      }
-      pending.releaseLease?.();
-      rejectReady(
-        createCodedError(
-          "REDIS_PUBSUB_ERROR",
-          `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`,
-        ),
+      const timeoutErr = createCodedError(
+        "REDIS_PUBSUB_ERROR",
+        `Redis Pub/Sub subscribe timed out after ${this.setupTimeoutMs}ms`,
       );
+      if (pending.client) {
+        void disconnectSubscriberClient(pending.client)
+          .catch(() => undefined)
+          .finally(() => {
+            this.pendingSubscriptions.delete(subscriptionId);
+            pending.releaseLease?.();
+            rejectReady(timeoutErr);
+          });
+      } else {
+        this.pendingSubscriptions.delete(subscriptionId);
+        pending.releaseLease?.();
+        rejectReady(timeoutErr);
+      }
     }, this.setupTimeoutMs);
     outerSetupTimer.unref?.();
 
@@ -367,9 +373,12 @@ export class RedisPubSubService {
 
         await Promise.race([setupPromise, timeoutPromise]);
       } catch (err) {
-        this.pendingSubscriptions.delete(subscriptionId);
-        await disconnectSubscriberClient(client);
-        releaseLease();
+        try {
+          await disconnectSubscriberClient(client);
+        } finally {
+          this.pendingSubscriptions.delete(subscriptionId);
+          releaseLease();
+        }
         if (
           err &&
           typeof err === "object" &&
@@ -388,9 +397,12 @@ export class RedisPubSubService {
       clearOuterSetupTimer();
 
       if (isAborted() || getRemainingMs() <= 0) {
-        this.pendingSubscriptions.delete(subscriptionId);
-        await disconnectSubscriberClient(client);
-        releaseLease();
+        try {
+          await disconnectSubscriberClient(client);
+        } finally {
+          this.pendingSubscriptions.delete(subscriptionId);
+          releaseLease();
+        }
         throw createCodedError(
           "REDIS_PUBSUB_ERROR",
           getRemainingMs() <= 0

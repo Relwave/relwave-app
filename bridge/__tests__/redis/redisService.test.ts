@@ -273,18 +273,42 @@ describe("RedisService & RedisHandlers", () => {
     ).rejects.toMatchObject({ code: "READ_ONLY_VIOLATION" });
   });
 
-  test("setTtl calls EXPIRE for positive TTL and PERSIST for null or negative TTL", async () => {
+  test("setTtl calls EXPIRE for positive TTL, atomic PERSIST Lua for null/negative, and validates TTL", async () => {
     const expRes = await service.setTtl("redis-db-1", "session:1", 120);
     expect(mockClient.expire).toHaveBeenCalledWith("session:1", 120);
     expect(expRes).toEqual({ ok: true, ttl: 120 });
 
+    mockClient.eval.mockResolvedValueOnce(-1);
     const persistNull = await service.setTtl("redis-db-1", "session:1", null);
-    expect(mockClient.persist).toHaveBeenCalledWith("session:1");
+    expect(mockClient.eval).toHaveBeenCalledWith(
+      expect.stringContaining("PERSIST"),
+      1,
+      "session:1",
+    );
     expect(persistNull).toEqual({ ok: true, ttl: -1 });
 
+    mockClient.eval.mockResolvedValueOnce(-1);
     const persistNeg = await service.setTtl("redis-db-1", "session:1", -1);
-    expect(mockClient.persist).toHaveBeenCalledTimes(2);
     expect(persistNeg).toEqual({ ok: true, ttl: -1 });
+
+    // Missing key returns { ok: false, ttl: -2 }
+    mockClient.eval.mockResolvedValueOnce(-2);
+    const persistMissing = await service.setTtl("redis-db-1", "missing:key", null);
+    expect(persistMissing).toEqual({ ok: false, ttl: -2 });
+
+    // Subsecond and non-finite TTLs are rejected with VALIDATION_ERROR before EXPIRE
+    await expect(service.setTtl("redis-db-1", "session:1", 0.5)).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(service.setTtl("redis-db-1", "session:1", Number.NaN)).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    await expect(
+      service.setTtl("redis-db-1", "session:1", Number.POSITIVE_INFINITY),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+    expect(mockClient.expire).toHaveBeenCalledTimes(1);
   });
 
   test("mutateCollection executes hash, list, set, and zset commands", async () => {
@@ -561,7 +585,7 @@ describe("RedisService & RedisHandlers", () => {
     ).rejects.toMatchObject({ code: "KEY_EXISTS" });
     expect(mockClient.set).toHaveBeenCalledWith("s2", "v", "EX", 30, "NX");
 
-    // Collection preserveTtl -> atomic Lua script (no separate PTTL/DEL/PEXPIRE calls)
+    // Collection preserveTtl -> atomic temp-key Lua script (no separate PTTL/DEL/PEXPIRE calls)
     await service.setKey("redis-db-1", {
       key: "h1",
       type: "hash",
@@ -570,9 +594,10 @@ describe("RedisService & RedisHandlers", () => {
     });
     expect(mockClient.pttl).not.toHaveBeenCalled();
     expect(mockClient.eval).toHaveBeenCalledWith(
-      expect.stringContaining("PTTL"),
-      1,
+      expect.stringContaining("RENAME"),
+      2,
       "h1",
+      expect.stringMatching(/^__relwave:tmp:set:/),
       "HSET",
       "0",
       "1",
@@ -590,9 +615,10 @@ describe("RedisService & RedisHandlers", () => {
       ttlSeconds: 60,
     });
     expect(mockClient.eval).toHaveBeenCalledWith(
-      expect.stringContaining("EXPIRE"),
-      1,
+      expect.stringContaining("PEXPIRE"),
+      2,
       "l1",
+      expect.stringMatching(/^__relwave:tmp:set:/),
       "RPUSH",
       "0",
       "1",
@@ -625,8 +651,9 @@ describe("RedisService & RedisHandlers", () => {
     });
     expect(mockClient.eval).toHaveBeenCalledWith(
       expect.stringContaining("EXISTS"),
-      1,
+      2,
       "z1",
+      expect.stringMatching(/^__relwave:tmp:set:/),
       "ZADD",
       "1",
       "0",
@@ -791,5 +818,77 @@ describe("RedisService & RedisHandlers", () => {
       code: "VALIDATION_ERROR",
       message: "Unsupported collection op: bogus_op",
     });
+  });
+
+  test("scanKeys and getKey propagate required pipeline errors while keeping MEMORY USAGE fallback", async () => {
+    mockClient.scan.mockResolvedValueOnce(["0", ["k1"]]);
+    mockClient._pipeline._setResults([
+      [new Error("WRONGTYPE Operation against a key"), null],
+      [null, -1],
+    ]);
+    await expect(service.scanKeys("redis-db-1", {})).rejects.toThrow(
+      "WRONGTYPE Operation against a key",
+    );
+
+    // getKey propagates TYPE / TTL / LRANGE errors
+    mockClient._pipeline._setResults([
+      [null, "string"],
+      [new Error("ERR ttl failure"), null],
+      [new Error("ERR unknown command MEMORY"), null],
+    ]);
+    await expect(service.getKey("redis-db-1", "k1")).rejects.toThrow("ERR ttl failure");
+
+    // getKey preserves valid TYPE === "none" and TTL === -2 and tolerates MEMORY USAGE error
+    mockClient._pipeline._setResults([
+      [null, "none"],
+      [null, -2],
+      [new Error("ERR unknown command MEMORY"), null],
+    ]);
+    const missing = await service.getKey("redis-db-1", "missing");
+    expect(missing).toEqual({
+      key: "missing",
+      type: "none",
+      ttl: -2,
+      value: null,
+    });
+
+    // getKey propagates list LRANGE/LLEN pipeline errors
+    mockClient._pipeline.exec
+      .mockResolvedValueOnce([
+        [null, "list"],
+        [null, -1],
+        [null, 64],
+      ])
+      .mockResolvedValueOnce([
+        [null, ["a"]],
+        [new Error("ERR llen failed"), null],
+      ]);
+    await expect(service.getKey("redis-db-1", "mylist")).rejects.toThrow("ERR llen failed");
+  });
+
+  test("executeCommand and handleExecuteCommand reject non-boolean confirmDestructive", async () => {
+    await expect(
+      service.executeCommand("redis-db-1", {
+        command: "DEL k1",
+        confirmDestructive: "false" as unknown as boolean,
+      }),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+    const rpc = {
+      sendResponse: jest.fn(),
+      sendError: jest.fn(),
+    };
+    const logger = { error: jest.fn() } as any;
+    const handlers = new RedisHandlers(rpc, logger, service);
+
+    await handlers.handleExecuteCommand(
+      { dbId: "redis-db-1", command: "DEL k1", confirmDestructive: "false" },
+      30,
+    );
+    expect(rpc.sendError).toHaveBeenCalledWith(30, {
+      code: "VALIDATION_ERROR",
+      message: "Invalid parameter: confirmDestructive must be a boolean",
+    });
+    expect(mockClient.call).not.toHaveBeenCalled();
   });
 });

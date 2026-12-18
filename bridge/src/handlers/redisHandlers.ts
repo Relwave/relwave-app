@@ -217,6 +217,12 @@ export class RedisHandlers {
           message: "Missing or invalid required parameters: dbId, command",
         });
       }
+      if (confirmDestructive !== undefined && typeof confirmDestructive !== "boolean") {
+        return this.rpc.sendError(id, {
+          code: "VALIDATION_ERROR",
+          message: "Invalid parameter: confirmDestructive must be a boolean",
+        });
+      }
       const result = await this.redisService.executeCommand(dbId, {
         command,
         db,

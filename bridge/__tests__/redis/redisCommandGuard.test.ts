@@ -172,6 +172,60 @@ describe("redisCommandGuard", () => {
       }
       expect(classifyRedisCommand("SLOWLOG", ["RESET"])).toBe("write");
     });
+
+    test("classifies FUNCTION subcommands, blocking commands, transactions, and AUTH forms", () => {
+      expect(classifyRedisCommand("FUNCTION", ["FLUSH"])).toBe("destructive");
+      expect(classifyRedisCommand("FUNCTION", ["DELETE", "mylib"])).toBe("destructive");
+      expect(classifyRedisCommand("FUNCTION", ["RESTORE", "payload"])).toBe("destructive");
+      expect(classifyRedisCommand("FUNCTION", ["LIST"])).toBe("read");
+      expect(classifyRedisCommand("FUNCTION", ["DUMP"])).toBe("read");
+      expect(classifyRedisCommand("FUNCTION", ["STATS"])).toBe("read");
+      expect(classifyRedisCommand("FUNCTION", ["LOAD", "code"])).toBe("write");
+      expect(classifyRedisCommand("FUNCTION", ["KILL"])).toBe("write");
+
+      for (const cmd of [
+        "BLPOP",
+        "BRPOP",
+        "BLMOVE",
+        "BZPOPMIN",
+        "BZPOPMAX",
+        "BLMPOP",
+        "BZMPOP",
+        "MULTI",
+        "EXEC",
+        "DISCARD",
+        "WATCH",
+        "UNWATCH",
+        "AUTH",
+      ]) {
+        expect(classifyRedisCommand(cmd)).toBe("blocked");
+      }
+
+      expect(classifyRedisCommand("XREAD", ["COUNT", "10", "STREAMS", "s1", "0"])).toBe("read");
+      expect(classifyRedisCommand("XREAD", ["STREAMS", "block", "0"])).toBe("read");
+      expect(classifyRedisCommand("XREAD", ["BLOCK", "1000", "STREAMS", "s1", "0"])).toBe(
+        "blocked",
+      );
+
+      expect(classifyRedisCommand("XREADGROUP", ["GROUP", "g1", "c1", "STREAMS", "s1", ">"])).toBe(
+        "write",
+      );
+      expect(
+        classifyRedisCommand("XREADGROUP", [
+          "GROUP",
+          "g1",
+          "c1",
+          "BLOCK",
+          "5000",
+          "STREAMS",
+          "s1",
+          ">",
+        ]),
+      ).toBe("blocked");
+
+      expect(classifyRedisCommand("HELLO", ["3"])).toBe("read");
+      expect(classifyRedisCommand("HELLO", ["3", "AUTH", "default", "secret"])).toBe("blocked");
+    });
   });
 
   describe("assertRedisCommandAllowed", () => {
@@ -203,9 +257,16 @@ describe("redisCommandGuard", () => {
       );
     });
 
-    test("throws DESTRUCTIVE_CONFIRMATION_REQUIRED unless confirmDestructive is true", () => {
+    test("throws DESTRUCTIVE_CONFIRMATION_REQUIRED unless confirmDestructive is strictly true", () => {
       expect(() =>
         assertRedisCommandAllowed("DEL", ["k1"], { readOnly: false, confirmDestructive: false }),
+      ).toThrow(expect.objectContaining({ code: "DESTRUCTIVE_CONFIRMATION_REQUIRED" }));
+
+      expect(() =>
+        assertRedisCommandAllowed("DEL", ["k1"], {
+          readOnly: false,
+          confirmDestructive: "false" as unknown as boolean,
+        }),
       ).toThrow(expect.objectContaining({ code: "DESTRUCTIVE_CONFIRMATION_REQUIRED" }));
 
       expect(
